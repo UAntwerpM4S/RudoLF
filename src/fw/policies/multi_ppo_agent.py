@@ -61,11 +61,12 @@ class MultiPPOAgent(BasePPOAgent):
 
         super().__init__(profile, *args, **kwargs)
 
-        self.agents = agents
-        self.num_envs = len(self.env.sub_environments)
-
+        # Type check first: other envs have no sub_environments.
         if not isinstance(self.env, MultiSimEnv):
             raise TypeError("MultiPPOAgent requires MultiSimEnv")
+
+        self.agents = agents
+        self.num_envs = len(self.env.sub_environments)
 
         if len(agents) != self.num_envs:
             raise ValueError(

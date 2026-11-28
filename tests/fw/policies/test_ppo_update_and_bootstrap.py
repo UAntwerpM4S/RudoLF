@@ -286,3 +286,13 @@ def test_mppo_bootstrap_uses_the_env_s_own_agent(tmp_path):
             _value(agent.agents[env_id].policy, state), abs=1e-6)
     with pytest.raises(TypeError):
         agent._get_bootstrap_value(state)
+
+
+def test_mppo_rejects_an_env_that_is_not_a_multi_sim_env(tmp_path):
+    """
+    A non-MultiSimEnv env gets the intended TypeError, not an AttributeError on
+    the sub_environments it does not have.
+    """
+
+    with pytest.raises(TypeError, match="MultiSimEnv"):
+        MultiPPOAgent(None, environment=_env(OBS_DIM), agents=[], model_dir=str(tmp_path), seed=0)

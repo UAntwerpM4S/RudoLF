@@ -514,8 +514,9 @@ class PPOPolicy:
         batch dimension.
         """
 
-        # as_tensor also moves a tensor given on another device and builds NumPy
-        # input directly on the target device.
+        # as_tensor also moves a tensor given on another device. NumPy input is
+        # wrapped as a CPU tensor (shared memory if already float32) and copied
+        # once to a non-CPU target device.
         state = torch.as_tensor(state, dtype=torch.float32, device=self.rollout_device)
 
         if state.ndim == 1:
