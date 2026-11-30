@@ -3,6 +3,8 @@ RosSyncBridge, RosSyncModel, Model.ROS_SYNC in PySimTowingTankEnv, FhRosSyncEnv 
 the FH-database towing-tank geometry. No .NET: ManagedRosSync and the RosSync server
 are replaced by fakes that follow their IL (message order, control creation from
 sensor names, engage flag, server-side sign and unit mapping, .NET tick timestamps).
+The fake tank lives in the towing-tank database frame; FH's ship interface is that
+frame mirrored in y (as the FastTime server log shows), which the server maps back.
 """
 
 import math
@@ -36,8 +38,8 @@ _BASE_TICKS = 638_481_438_600_000_000       # .NET UtcTicks of a 2024 date, as t
 
 def _server_position(fh_x, fh_y, fh_heading_deg, fh_u, fh_v, fh_r_deg):
     """
-    PositionDto pose/velocity fields for an FH state (model scale, scaleFactor 1):
-    BehavioursSimulatorInterface.getPositionFromSimulatorShipInterface.
+    PositionDto pose/velocity fields for an FH ship-interface state (model scale,
+    scaleFactor 1): BehavioursSimulatorInterface.getPositionFromSimulatorShipInterface.
 
     Returns:
         (X, Y, Psi [deg], DX, DY earth-fixed, DPsi [deg/s]).
@@ -54,20 +56,31 @@ def _server_position(fh_x, fh_y, fh_heading_deg, fh_u, fh_v, fh_r_deg):
     return fh_x, -fh_y, psi, dx, dy, -fh_r_deg
 
 
-@pytest.mark.parametrize("heading_deg", [0.0, 30.0, 135.0, -100.0])
-def test_conversions_recover_the_fh_state(heading_deg):
+def _fh_interface_state(x, y, heading_deg, u, v, r_deg):
     """
-    The client's ship-fixed rotation and ros_to_env_pose / ros_to_env_velocity undo
-    the server's mapping: heading 0 = +x CCW, v port positive, r CCW positive.
+    FH ship-interface state for a database-frame state: mirrored in y.
     """
 
-    fh = (20.0, 6.0, heading_deg, 0.7, 0.05, 1.5)
-    x_r, y_r, psi, dx, dy, dpsi = _server_position(*fh)
+    return x, -y, -heading_deg, u, -v, -r_deg
+
+
+@pytest.mark.parametrize("heading_deg", [0.0, 30.0, 135.0, -100.0])
+def test_conversions_recover_the_database_frame_state(heading_deg):
+    """
+    Server mapping, the client's ship-fixed rotation and ros_to_env_pose /
+    ros_to_env_velocity give the database-frame state: heading 0 = +x CCW, v port
+    positive, r CCW positive. The exercise start (20, 6, 30 deg) arrives as such.
+    """
+
+    truth = (20.0, 6.0, heading_deg, 0.7, 0.05, 1.5)
+    x_r, y_r, psi, dx, dy, dpsi = _server_position(*_fh_interface_state(*truth))
+    if heading_deg == 30.0:
+        assert (x_r, y_r, psi) == pytest.approx((20.0, 6.0, 30.0))
     x, y, heading = ros_to_env_pose(x_r, y_r, psi)
     u, v, r = ros_to_env_velocity(*ship_fixed_velocity(dx, dy, psi), dpsi)
-    assert (x, y) == pytest.approx(fh[:2])
+    assert (x, y) == pytest.approx(truth[:2])
     assert math.degrees(heading) == pytest.approx(((heading_deg + 180.0) % 360.0) - 180.0)
-    assert (u, v, math.degrees(r)) == pytest.approx(fh[3:])
+    assert (u, v, math.degrees(r)) == pytest.approx(truth[3:])
 
 
 # ---- Fakes for ManagedRosSync and the RosSync server -----------------------------
@@ -207,7 +220,7 @@ class _FakeOwnShip:
 
 class _FakeState:
     """
-    RosState: one mutable object holding the own ship.
+    RosState: one mutable object; only OwnShipItf is public (OwnShip is internal).
     """
 
     def __init__(self, own_ship):
@@ -215,15 +228,15 @@ class _FakeState:
         Store the own ship.
         """
 
-        self.OwnShip = own_ship
         self.OwnShipItf = own_ship
 
 
 class _FakeTankServer:
     """
-    RosSync server over a simple FH-frame kinematic model. Positive RosSync rudder
-    turns the ship to port (so rudder_sign = +1). Without an active control action
-    (ACS fallback) it holds rudder 0 and propeller 0.3.
+    RosSync server over a simple database-frame kinematic model. Positive RosSync
+    rudder turns the ship to port (so rudder_sign = +1). Without an active control
+    action, or with ignore_client (a higher-priority behaviour has control), the
+    ACS fallback holds rudder 0 and propeller 0.3.
     """
 
     TURN_RATE_PER_DEG = 0.2     # deg/s yaw rate per deg rudder
@@ -241,6 +254,7 @@ class _FakeTankServer:
         self.active_history = []
         self.time_jump_ticks = 0
         self.freeze = False
+        self.ignore_client = False
 
     def apply(self, dto):
         """
@@ -249,7 +263,7 @@ class _FakeTankServer:
 
         active, rudders, propellers = dto
         self.active_history.append(active)
-        if not active:
+        if not active or self.ignore_client:
             self.rudder, self.propeller = 0.0, 0.3
             return
         self.rudder = rudders.get("RUDDER_1", self.rudder)
@@ -270,7 +284,8 @@ class _FakeTankServer:
             self.time_jump_ticks = 0
         else:
             r = 0.0
-        x, y, psi, dx, dy, dpsi = _server_position(self.x, self.y, self.heading, self.u, 0.0, r)
+        x, y, psi, dx, dy, dpsi = _server_position(*_fh_interface_state(self.x, self.y, self.heading,
+                                                                         self.u, 0.0, r))
         return _FakePosition(self.ticks, x, y, psi, dx, dy, dpsi,
                              {"RUDDER_1" + self.suffix: self.rudder},
                              {"PROPELLER_1" + self.suffix: self.propeller})
@@ -387,7 +402,7 @@ def fake_net(monkeypatch):
     _FakeSyncApp.wall_per_message = 0.0002
     monkeypatch.setattr(ros_sync_bridge, "_load_sync_app", lambda: None)
     monkeypatch.setattr(ros_sync_bridge, "_SyncApp", _FakeSyncApp)
-    monkeypatch.setattr(RosSyncBridge, "_read_position", lambda self, state: state.OwnShip.position)
+    monkeypatch.setattr(RosSyncBridge, "_read_position", lambda self, state: state.OwnShipItf.position)
     return _FakeSyncApp
 
 
@@ -422,18 +437,22 @@ def test_bridge_connects_released_with_suffixes_set_before_start(fake_net):
 
 def test_step_grid_follows_tank_ticks_at_realistic_timestamps(fake_net, caplog):
     """
-    With .NET tick timestamps (~6.4e17) every 0.1 s sub-step ends exactly 4 ticks
-    after the previous target (no float overshoot, no drift over 100 sub-steps).
+    With .NET tick timestamps (~6.4e17) the step targets accumulate exactly (no
+    float overshoot, no drift over 100 sub-steps) and each sub-step returns at the
+    first message at or after its target (on time, at most a few ticks late).
     """
 
-    fake_net.wall_per_message = 0.002   # 12.5x realtime: the caller keeps up
+    fake_net.wall_per_message = 0.006   # about 4x realtime: the caller keeps up even under load
     bridge = _connected_bridge()
+    proxy = bridge.math_model
     t0 = bridge.current_time()
     assert t0 < 1.0
     with caplog.at_level(logging.WARNING):
         for i in range(1, 101):
-            bridge.math_model.simulateSeconds(0.1)
-            assert bridge.current_time() == pytest.approx(t0 + 0.1 * i, abs=1e-9)
+            proxy.simulateSeconds(0.1)
+            target = t0 + 0.1 * i
+            assert proxy._target == pytest.approx(target, abs=1e-9)
+            assert target - 1e-9 <= bridge.current_time() <= target + 3 * _TICK + 1e-9
     assert not [r for r in caplog.records if "behind" in r.message]
     bridge.dispose()
 
@@ -494,17 +513,20 @@ def test_handler_failure_is_reraised_and_cleared_by_reconnecting(fake_net, monke
     dispose() a new connection starts clean.
     """
 
+    fail = threading.Event()
+
     def failing(self, state):
         """
-        Fail after the first messages.
+        Fail once the test sets the flag (after connecting).
         """
 
-        if state.OwnShip.position.MeasurementTimestamp.UtcTicks > _BASE_TICKS + 2 * TICKS_PER_SECOND // 40:
+        if fail.is_set():
             raise ValueError("broken timestamp")
-        return state.OwnShip.position
+        return state.OwnShipItf.position
 
     monkeypatch.setattr(RosSyncBridge, "_read_position", failing)
     bridge = _connected_bridge()
+    fail.set()
     with pytest.raises(RuntimeError, match="handler failed") as info:
         bridge.math_model.simulateSeconds(1.0)
     assert isinstance(info.value.__cause__, ValueError)
@@ -512,7 +534,7 @@ def test_handler_failure_is_reraised_and_cleared_by_reconnecting(fake_net, monke
     bridge.dispose()
     assert fake_net.instances[0].disposed == 1
 
-    monkeypatch.setattr(RosSyncBridge, "_read_position", lambda self, state: state.OwnShip.position)
+    monkeypatch.setattr(RosSyncBridge, "_read_position", lambda self, state: state.OwnShipItf.position)
     bridge.reset()
     bridge.math_model.simulateSeconds(0.1)
     assert len(fake_net.instances) == 2
@@ -536,7 +558,8 @@ def test_dispose_releases_control_before_disconnecting(fake_net):
 
 def test_read_position_uses_the_private_field():
     """
-    _read_position finds RosOwnShip._position through RuntimeReflectionExtensions.
+    _read_position takes the own ship from the public OwnShipItf (its pythonnet
+    __implementation__) and reads RosOwnShip._position through reflection.
     """
 
     class _Field:
@@ -578,20 +601,20 @@ def test_read_position_uses_the_private_field():
 
         name = "own"
 
-        def GetType(self):
-            """
-            Type stand-in.
-            """
+    class _OwnShipItf:
+        """
+        IShip wrapper stand-in, as pythonnet returns it for OwnShipItf.
+        """
 
-            return "RosOwnShip"
+        __implementation__ = _OwnShip()
 
-    original = ros_sync_bridge._ReflectionExtensions
-    ros_sync_bridge._ReflectionExtensions = _Reflection
+    original = ros_sync_bridge._ReflectionExtensions, ros_sync_bridge._RosOwnShipType
+    ros_sync_bridge._ReflectionExtensions, ros_sync_bridge._RosOwnShipType = _Reflection, "RosOwnShip"
     try:
-        state = type("State", (), {"OwnShip": _OwnShip()})()
+        state = type("State", (), {"OwnShipItf": _OwnShipItf()})()
         assert RosSyncBridge(ShipModel.B01)._read_position(state) == "_position of own"
     finally:
-        ros_sync_bridge._ReflectionExtensions = original
+        ros_sync_bridge._ReflectionExtensions, ros_sync_bridge._RosOwnShipType = original
 
 
 def test_missing_dll_fails_with_a_clear_message(monkeypatch):
@@ -726,8 +749,10 @@ def test_episode_takes_over_bumplessly_and_hands_control_back(fake_net):
 
     # The fake keeps sending, so compare with the live tank within a few ticks.
     state = env.phys_sim.state
-    assert (state.x, state.y) == pytest.approx((ship.position.X, -ship.position.Y), abs=0.05)
-    assert math.degrees(state.heading) == pytest.approx(-ship.position.Psi, abs=1e-3)
+    assert (state.x, state.y) == pytest.approx((ship.position.X, ship.position.Y), abs=0.05)
+    assert (state.x, state.y) == pytest.approx((31.0, 0.5), abs=0.1)
+    assert math.degrees(state.heading) == pytest.approx(ship.position.Psi, abs=0.1)
+    assert math.degrees(state.heading) == pytest.approx(10.0, abs=0.1)
     np.testing.assert_allclose(env.performed_action, [0.0, expected_thrust], rtol=1e-6)
     assert ship.engaged
     assert ship.control_action["Propellers"]["PROPELLER_1"] == pytest.approx(0.3)
@@ -735,7 +760,7 @@ def test_episode_takes_over_bumplessly_and_hands_control_back(fake_net):
     for _ in range(3):
         _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
         state = env.phys_sim.state
-        assert (state.x, state.y) == pytest.approx((ship.position.X, -ship.position.Y), abs=0.05)
+        assert (state.x, state.y) == pytest.approx((ship.position.X, ship.position.Y), abs=0.05)
     assert truncated and not terminated
     assert ship.engaged is False
     time.sleep(0.01)
@@ -840,6 +865,30 @@ def test_diagnose_script_finds_the_rudder_sign(fake_net, monkeypatch, capsys):
     assert diagnose_ros_sync.main() == 0
     assert "rudder_sign = +1.0" in capsys.readouterr().out
     assert fake_net.instances[0].own_ship.engaged is False
+
+
+def test_diagnose_refuses_when_the_tank_ignores_the_commands(fake_net, monkeypatch, capsys):
+    """
+    A higher-priority behaviour (ACS) keeps control: the sensors do not follow the
+    commands, so no rudder sign is reported.
+    """
+
+    from fw.simulators import diagnose_ros_sync
+
+    def ignoring_server():
+        """
+        Server whose ACS keeps control.
+        """
+
+        server = _FakeTankServer()
+        server.ignore_client = True
+        return server
+
+    _FakeSyncApp.server_factory = ignoring_server
+    monkeypatch.setattr("sys.argv", ["diagnose", "--straight", "2", "--turn", "6"])
+    assert diagnose_ros_sync.main() == 1
+    out = capsys.readouterr().out
+    assert "does not apply" in out and "rudder_sign =" not in out
 
 
 def test_diagnose_rejects_disagreeing_conventions():

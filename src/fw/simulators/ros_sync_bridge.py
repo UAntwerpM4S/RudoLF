@@ -30,6 +30,7 @@ ROS_SYNC_BRIDGE_KEYS = frozenset({
 TICKS_PER_SECOND = 10_000_000
 
 _SyncApp = None              # ManagedRosSync.SyncApp, set on first _load_sync_app()
+_RosOwnShipType = None       # System.Type of ManagedRosSync.RosOwnShip
 _ReflectionExtensions = None  # System.Reflection.RuntimeReflectionExtensions
 
 
@@ -80,7 +81,7 @@ def _load_sync_app() -> None:
             (e.g. .NET Framework for SimSyncBridge) is already loaded in this process.
     """
 
-    global _SyncApp, _ReflectionExtensions
+    global _SyncApp, _RosOwnShipType, _ReflectionExtensions
     if _SyncApp is not None:
         return
 
@@ -103,9 +104,10 @@ def _load_sync_app() -> None:
 
     import clr  # pythonnet
     clr.AddReference(dll_path)
-    from ManagedRosSync import SyncApp  # noqa: PLC0415
+    from ManagedRosSync import SyncApp, RosOwnShip  # noqa: PLC0415
     from System.Reflection import RuntimeReflectionExtensions  # noqa: PLC0415
     _SyncApp = SyncApp
+    _RosOwnShipType = clr.GetClrType(RosOwnShip)
     _ReflectionExtensions = RuntimeReflectionExtensions
 
 
@@ -532,14 +534,17 @@ class RosSyncBridge:
     def _read_position(self, state):
         """
         The PositionDto behind *state*: RosOwnShip's private _position field.
+        RosState.OwnShip is internal, so the own ship is taken from the public
+        OwnShipItf (an IShip; pythonnet's __implementation__ is the RosOwnShip).
 
         Raises:
             RuntimeError: If RosOwnShip has no _position field (ManagedRosSync changed).
         """
 
-        own_ship = state.OwnShip
+        own_ship_itf = state.OwnShipItf
+        own_ship = getattr(own_ship_itf, "__implementation__", own_ship_itf)
         if self._position_field is None:
-            fields = _ReflectionExtensions.GetRuntimeFields(own_ship.GetType())
+            fields = _ReflectionExtensions.GetRuntimeFields(_RosOwnShipType)
             self._position_field = next((f for f in fields if f.Name == "_position"), None)
             if self._position_field is None:
                 raise RuntimeError("ManagedRosSync.RosOwnShip has no _position field; the "
@@ -588,4 +593,5 @@ class RosSyncBridge:
         with self._cond:
             if self._handler_error is None:
                 self._handler_error = exc
+                self._logger.error("RosSync message handler failed.", exc_info=exc)
             self._cond.notify_all()

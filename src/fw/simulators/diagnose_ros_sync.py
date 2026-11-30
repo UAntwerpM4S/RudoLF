@@ -2,7 +2,10 @@
 Smoke test of the RosSync link and measurement of the rudder sign for ros_sync_config.
 
 Connects through RosSyncBridge, takes control, sails straight for a while, then
-holds a positive RosSync rudder angle and releases control. The rudder sign is
+holds a positive RosSync rudder angle and releases control. First it checks that
+the tank applies the commands: the propeller and rudder sensors must reach the
+commanded values (another behaviour with a higher priority, such as the ACS
+autopilots outside give_control, overrides RosSync). The rudder sign is then
 decided from the heading change during the turn (framework conventions,
 counter-clockwise = port positive); the yaw rate and the course of the track must
 agree with it, which also checks the conventions of RosSyncModel against the tank.
@@ -21,6 +24,7 @@ import logging
 import math
 import sys
 import time
+import traceback
 
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.ros_sync_model import ros_to_env_pose, ros_to_env_velocity
@@ -28,6 +32,10 @@ from fw.simulators.ros_sync_bridge import RosSyncBridge, DEFAULT_ROSSYNC_PORT
 
 # Heading change [deg] during the turn below which the direction is reported as unclear.
 MIN_HEADING_CHANGE_DEG = 2.0
+
+# Largest accepted difference between a command and its sensor at the end of a phase.
+PROPELLER_TOLERANCE = 0.05     # fraction of the maximum propeller rate
+RUDDER_TOLERANCE_DEG = 2.0
 
 
 def _state(bridge: RosSyncBridge):
@@ -63,6 +71,30 @@ def _hold(bridge: RosSyncBridge, rudder_deg: float, propeller: float, duration: 
               f"u={u:6.3f} v={v:6.3f} r={r:6.2f} deg/s")
         track.append((x, y, hdg, r))
     return track
+
+
+def _check_commands_applied(bridge: RosSyncBridge, rudder_deg: float, propeller: float, label: str) -> None:
+    """
+    Check that the rudder and propeller sensors (RosSync conventions, same as the
+    commands) have reached the commanded values.
+
+    Raises:
+        RuntimeError: A sensor is off by more than its tolerance: the tank does not
+            apply this client's commands.
+    """
+
+    ship = bridge.ship_interface
+    rudders = [float(r.getActualAngle()) for r in ship.getRudderControls()]
+    propellers = [float(p.getActualRPS()) for p in ship.getPropellerControls()]
+    print(f"[{label}] commanded rudder {rudder_deg:.1f} deg, propeller {propeller:.2f}; "
+          f"measured rudder {rudders} deg, propeller {propellers}")
+    if (any(abs(r - rudder_deg) > RUDDER_TOLERANCE_DEG for r in rudders)
+            or any(abs(p - propeller) > PROPELLER_TOLERANCE for p in propellers)):
+        raise RuntimeError(
+            "The tank does not apply the RosSync commands. Another behaviour with a higher "
+            "priority has control (B01_ACS.config: priority 800, RosSync 400); RosSync steers "
+            "only while the ACS gives control (give_control autopilot). No rudder sign measured."
+        )
 
 
 def _wrap_deg(angle: float) -> float:
@@ -132,13 +164,16 @@ def main() -> int:
 
         bridge.engage()
         _hold(bridge, 0.0, args.propeller, args.straight, "straight")
+        _check_commands_applied(bridge, 0.0, args.propeller, "straight")
         track = _hold(bridge, args.rudder_deg, args.propeller, args.turn, "turn")
+        _check_commands_applied(bridge, args.rudder_deg, args.propeller, "turn")
         bridge.release()
 
         sign = _rudder_sign(track)
         print(f"ros_sync_config rudder_sign = {sign:+.1f}")
         return 0
     except RuntimeError as exc:
+        traceback.print_exc()
         print(f"FAILED: {exc}")
         return 1
     finally:

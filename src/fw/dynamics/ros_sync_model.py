@@ -45,30 +45,34 @@ def _wrap_pi(angle: float) -> float:
 
 def ros_to_env_pose(x: float, y: float, psi_deg: float) -> Tuple[float, float, float]:
     """
-    RosSync pose to the framework (FH database) frame.
+    RosSync pose to the framework frame, which is the towing-tank database frame
+    (contour, bathymetry, exercise start; heading 0 = +x, counter-clockwise).
 
-    RosSync is the FH frame with y and the heading mirrored (Y = -y, Psi = -heading);
-    the framework uses FH's frame (0 = +x, counter-clockwise).
+    RosSync positions are in that frame: the server mirrors FH's ship interface
+    (Y = -y, Psi = -heading) back onto it. Measured: the exercise start (20, 6, 30 deg
+    in BV_TT.inv) arrives as X = 20, Y = 6, Psi = 30 (FastTime server log), and the
+    ACS wall corners put the lock on the same side as the bathymetry mesh.
 
     Returns:
         (x [m], y [m], heading [rad] in [-pi, pi)).
     """
 
-    return float(x), -float(y), _wrap_pi(-math.radians(float(psi_deg)))
+    return float(x), float(y), _wrap_pi(math.radians(float(psi_deg)))
 
 
 def ros_to_env_velocity(u: float, v: float, yaw_rate_deg: float) -> Tuple[float, float, float]:
     """
     RosSync ship-fixed velocities to the framework's body frame.
 
-    RosSync: x forward, y starboard, yaw rate clockwise [deg/s]. Framework: v port
-    positive, r counter-clockwise positive [rad/s] (see fw.ships.vessel_state).
+    In the database frame (see ros_to_env_pose) ManagedRosSync's ship-fixed velocity
+    is x forward, y port, and the yaw rate is the heading's rate (counter-clockwise),
+    as in the framework (see fw.ships.vessel_state); only the units change.
 
     Returns:
         (u [m/s], v [m/s], r [rad/s]).
     """
 
-    return float(u), -float(v), -math.radians(float(yaw_rate_deg))
+    return float(u), float(v), math.radians(float(yaw_rate_deg))
 
 
 class RosSyncModel(DynamicsBase):
@@ -77,9 +81,8 @@ class RosSyncModel(DynamicsBase):
 
     step() sends the rudder angle and propeller rate, waits dt seconds of tank time
     and reads the body-fixed velocities back; ShipSimulator then takes the position
-    and heading from read_pose(). The conventions are those the RosSync server's
-    PositionMapper uses (y and heading mirrored with respect to FH, see
-    ros_to_env_pose / ros_to_env_velocity), at model scale.
+    and heading from read_pose(). RosSync reports in the towing-tank database frame,
+    the framework's frame, at model scale (see ros_to_env_pose / ros_to_env_velocity).
 
     Commands:
       - Rudder: setDesiredAngle(rudder_sign * angle [deg]); rudder_sign = +1 if a
