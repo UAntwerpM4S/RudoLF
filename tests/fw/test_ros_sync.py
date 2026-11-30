@@ -418,10 +418,12 @@ def _connected_bridge(**kwargs):
 
 # ---- RosSyncBridge ----------------------------------------------------------------
 
-def test_bridge_connects_released_with_suffixes_set_before_start(fake_net):
+def test_bridge_connects_active_without_commands(fake_net):
     """
-    Suffixes are set before Start (the controls come from the first message),
-    control is released after connecting, and a second reset() does not reconnect.
+    Suffixes are set before Start (the controls come from the first message); after
+    connecting the control action stays active but holds no commands (an inactive
+    one ends a FastTime run without other behaviours); a second reset() does not
+    reconnect.
     """
 
     bridge = _connected_bridge(remote_ip="10.0.0.2", remote_port=5001)
@@ -429,7 +431,8 @@ def test_bridge_connects_released_with_suffixes_set_before_start(fake_net):
     assert app.endpoint == ("10.0.0.2", 5001)
     assert (app.own_ship.rudder_suffix, app.own_ship.propeller_suffix) == ("", "")
     assert app.own_ship.rudders.Count == 1 and app.own_ship.propellers.Count == 1
-    assert app.own_ship.engaged is False
+    assert app.own_ship.engaged is True
+    assert app.own_ship.control_action == {"Rudders": {}, "Propellers": {}}
     bridge.reset()
     assert len(fake_net.instances) == 1
     bridge.dispose()

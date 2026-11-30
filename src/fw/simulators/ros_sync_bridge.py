@@ -188,9 +188,12 @@ class RosSyncBridge:
     ship_interface, math_model, initial_vessel_state, reset, dispose), so the
     environments' FH-bridge plumbing applies.
 
-    Control: engage() makes the commands active, release() inactive so that the
-    RosSync server falls back to its other behaviours (the ACS autopilots);
-    dispose() releases before disconnecting.
+    Control: after connecting, this client's control action is active but holds
+    no commands, so nothing on the ship changes. engage() makes the commands
+    active, release() inactive so that the RosSync server falls back to its other
+    behaviours; dispose() releases before disconnecting. FastTime ends the
+    simulation when no behaviour is active, so with RosSync as its only behaviour
+    a release also ends the FastTime run.
 
     Time base: the MeasurementTimestamp of each message, read through reflection
     from RosOwnShip's private _position field (ManagedRosSync does not expose it),
@@ -332,7 +335,7 @@ class RosSyncBridge:
         """
         Connect on the first call (blocking until the first position message) and
         restart the step grid. Never rewinds: an episode continues from the tank's
-        current state. Control stays released until engage().
+        current state. No commands are sent until the caller sets them.
 
         Args:
             time_point: Ignored (no rewind).
@@ -484,8 +487,10 @@ class RosSyncBridge:
 
     def _connect(self) -> None:
         """
-        Load ManagedRosSync, connect, wait for the first message, check that the
-        own ship's rudder and propeller controls exist, and release control.
+        Load ManagedRosSync, connect, wait for the first message and check that the
+        own ship's rudder and propeller controls exist. The control action stays
+        active (without commands): an inactive one would end a FastTime run that
+        has no other behaviour.
 
         Raises:
             RuntimeError: If loading fails, no message arrives within
@@ -511,8 +516,6 @@ class RosSyncBridge:
                     f"{self._connect_timeout}s. Is the RosSync server running?"
                 )
             ship = self.ship_interface
-            # Commands stay inactive until engage(); RosOwnShip starts engaged.
-            ship.setEngage(False)
             n_rudders = ship.getRudderControls().Count
             n_propellers = ship.getPropellerControls().Count
             if n_rudders == 0 or n_propellers == 0:

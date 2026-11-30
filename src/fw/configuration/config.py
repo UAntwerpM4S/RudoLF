@@ -185,8 +185,10 @@ CONFIG_PARAMETERS = {
     # ROSSYNC_DLL environment variable (full path of ManagedRosSync.dll). Connection:
     # RosSync server host/port (rossync_port), timeouts [s], sensor-name suffixes
     # ("" for the FastTime server; ManagedRosSync's own defaults are "_ANGLE"/"_RPM").
-    # Required, no default:
-    #   rudder_sign:  +1.0 if a positive RosSync rudder angle turns the ship to port, else -1.0.
+    # Required (None is refused); the values below are for the FastTime B01 server,
+    # check them for the real tank:
+    #   rudder_sign:  +1.0 if a positive RosSync rudder angle turns the ship to port, else -1.0
+    #                 (FastTime: -1.0, measured with diagnose_ros_sync on 2026-11-30).
     #   tank_max_rpm: propeller rate [rpm] the tank maps RosSync value 1.0 to
     #                 (FastTime B01 model: RNMAX1 = 27.5 rps = 1650 rpm).
     # Thrust is sent as thrust * n_max_rpm / tank_max_rpm, n_max_rpm from
@@ -198,8 +200,8 @@ CONFIG_PARAMETERS = {
         "step_timeout_per_tick": 1.0,
         "rudder_sensor_suffix": "",
         "propeller_sensor_suffix": "",
-        "rudder_sign": None,
-        "tank_max_rpm": None,
+        "rudder_sign": -1.0,
+        "tank_max_rpm": 1650.0,
     },
     'ship_model': ShipModel.MYZAKO_37,
     'dynamics_model': Model.FOSSEN,
