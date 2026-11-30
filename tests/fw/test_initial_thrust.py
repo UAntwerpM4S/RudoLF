@@ -351,7 +351,9 @@ def test_towing_tank_multi_agent_env_starts_at_the_start_thrust():
 def test_b01_profile_starts_at_the_thrust_that_holds_its_speed():
     """
     ugent_b01_surrogate_profile sets no initial_thrust: the towing-tank env starts
-    at the thrust that holds its initial_speed, which is feasible at every tested UKC.
+    at the thrust that holds its initial_speed (0.8 m/s). That speed can be held at
+    379, 153 and 100 % UKC, not at 35 % (about 0.43 m/s at most, see the profile);
+    the 35 % fallback is covered by test_start_thrust_falls_back_to_min_thrust_with_one_warning.
     """
 
     from fw.configuration.config_profile import ProfileRegistry
@@ -360,7 +362,7 @@ def test_b01_profile_starts_at_the_thrust_that_holds_its_speed():
 
     profile = ProfileRegistry.get("ugent_b01_surrogate_profile")
     assert profile.scenario.initial_thrust is None
-    for ukc in (379, 153, 100, 35):
+    for ukc in (379, 153, 100):
         env = PySimTowingTankEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
                                  ugent_b01_surrogate_config={"ukc_percent": ukc}, **_TANK)
         apply_profile(profile, env=env)
@@ -394,7 +396,7 @@ def test_fixed_value_outside_the_action_range_is_refused(fixed_value):
         VesselProfile(name="fixed", thrust=ThrustConfig(mode=ThrustMode.FIXED, fixed_value=fixed_value)).validate()
 
 
-_TANK = dict(start_pos=np.array([10.0, 5.0]), target_pos=np.array([10.0, 135.0]),
+_TANK = dict(start_pos=np.array([5.0, 0.0]), target_pos=np.array([135.0, 0.0]),
              overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv",
              trajectory="trajectory_checkpoints_towing_tank.csv")
 

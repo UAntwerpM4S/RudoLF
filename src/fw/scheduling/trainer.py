@@ -22,6 +22,7 @@ from fw.configuration.env_factory import (
     AirSimEnvironment,
     LunarEnvironment,
     FhSimSyncEnvironment, sync_sim_env_name,
+    ros_sync_env_name,
 )
 from fw.scheduling.agent_manager import AgentManager
 from fw.scheduling.agent_manager_simple import AgentManagerSimple
@@ -365,6 +366,8 @@ class Trainer:
             return FhSimEnvironment(canonical_name, config)
         if canonical_name == sync_sim_env_name:
             return FhSimSyncEnvironment(canonical_name, config)
+        if canonical_name == ros_sync_env_name:
+            raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
         if canonical_name == airsim_env_name:
             return AirSimEnvironment(canonical_name, config)
         if canonical_name == lunar_env_name:

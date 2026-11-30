@@ -7,6 +7,7 @@ from fw.ships.ship_specs import ShipSpecifications
 from fw.dynamics.dynamics_model import DynamicsBase
 from fw.simulators.base_simulator import BaseSimulator
 from fw.dynamics.fh_tabular_model import FhTabularModel
+from fw.dynamics.ros_sync_model import RosSyncModel
 from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
 from fw.dynamics.environmental_model import EnvironmentModel
 from fw.surrogate.schema import SURROGATE_DT
@@ -15,7 +16,8 @@ from fw.surrogate.schema import SURROGATE_DT
 class ShipSimulator(BaseSimulator):
     """
     Ship simulator: actuator dynamics plus a dynamics model (Fossen, Nomoto,
-    UGentSurrogate, UGentB01Surrogate, UAntwerpSurrogate or FhTabularModel),
+    UGentSurrogate, UGentB01Surrogate, UAntwerpSurrogate, FhTabularModel or
+    RosSyncModel),
     integrated into an earth-fixed state with midpoint heading integration.
 
     Every model implements u, v, r = dynamics.step(state, rudder, thrust, dt)
@@ -152,8 +154,8 @@ class ShipSimulator(BaseSimulator):
         """
         Advance one environment time step: map the normalized action to actuator
         commands (ActionMapper), then per sub-step run the actuator model and
-        integrate(). For FhTabularModel, position and heading are then taken from
-        the FH engine.
+        integrate(). For FhTabularModel and RosSyncModel, position and heading are
+        then taken from the FH engine or the towing tank.
 
         Args:
             action:                      Normalized [rudder, thrust] in [-1, 1].
@@ -196,3 +198,8 @@ class ShipSimulator(BaseSimulator):
                 v=s.v,
                 r=s.r,
             )
+        elif isinstance(self._dynamics, RosSyncModel):
+            x, y, heading = self._dynamics.read_pose()
+            s = self._state
+            self._state = VesselState(terminated=s.terminated, truncated=s.truncated,
+                                      x=x, y=y, heading=heading, u=s.u, v=s.v, r=s.r)

@@ -99,6 +99,10 @@ class AgentManagerSimple:
                 )
             )
 
+            for i, island in enumerate(getattr(env, "islands", ())):
+                ax.add_patch(patches.Polygon(island, closed=True, edgecolor='r', facecolor='lightgray',
+                                             lw=2, label='Island' if i == 0 else None))
+
             colors = plt.cm.rainbow(np.linspace(0, 1, len(all_paths)))
             for i, path in enumerate(all_paths):
                 ax.plot(

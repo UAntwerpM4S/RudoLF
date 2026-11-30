@@ -20,6 +20,7 @@ class Model(Enum):
     UANTWERP = auto()
     FH_TABULAR = auto()
     UGENT_B01_SURROGATE = auto()
+    ROS_SYNC = auto()
 
 
 class DynamicsBase:

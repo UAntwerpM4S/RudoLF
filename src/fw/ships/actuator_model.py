@@ -43,16 +43,17 @@ class ActuatorModel:
 
         return np.array([self._rudder, self._thrust], dtype=np.float32)
 
-    def reset(self, thrust: Optional[float] = None) -> None:
+    def reset(self, thrust: Optional[float] = None, rudder: float = 0.0) -> None:
         """
-        Reset the rudder to zero and the thrust to its episode start value.
+        Reset the rudder and the thrust to their episode start values.
 
         Args:
             thrust: Start thrust within [min_thrust, max_thrust]; None = min_thrust
                 (the lowest value the actuator can hold).
+            rudder: Start rudder angle [rad] within +-max_rudder_angle (default 0).
 
         Raises:
-            ValueError: If thrust is outside [min_thrust, max_thrust] (or NaN).
+            ValueError: If thrust or rudder is outside its limits (or NaN).
         """
 
         spec = self.specifications
@@ -61,8 +62,10 @@ class ActuatorModel:
         # "not (a <= x <= b)" also rejects NaN
         if not spec.min_thrust <= thrust <= spec.max_thrust:
             raise ValueError(f"Start thrust {thrust} is outside [{spec.min_thrust}, {spec.max_thrust}].")
+        if not -spec.max_rudder_angle <= rudder <= spec.max_rudder_angle:
+            raise ValueError(f"Start rudder angle {rudder} rad is outside +-{spec.max_rudder_angle}.")
 
-        self._rudder = 0.0
+        self._rudder = float(rudder)
         self._thrust = float(thrust)
 
     def step(self, action: ActuatorCommand, dt: float, enable_smoothing: bool) -> ActuatorState:

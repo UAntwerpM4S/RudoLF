@@ -6,7 +6,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
+from matplotlib.path import Path
 from shapely import Polygon, MultiPolygon
+from shapely.geometry.polygon import orient
 from fw.postprocessing.ship_episode_data import ShipData
 from fw.postprocessing.metrics_computer import ShipMetrics
 from fw.postprocessing.output_helpers import SHIP_COLORS, shade_color, normalized_time_axis, resample_to_common_time
@@ -104,10 +106,11 @@ class MatplotlibRenderer:
                     )
                 else:
                     # Add hatched pattern to first subplot
-                    difference_coords = cls.create_hashed_area(ship_env.obstacles, ship_env.overall)
-                    for i, coords in enumerate(difference_coords):
-                        ax_traj.add_patch(patches.Polygon(
-                            coords,
+                    difference_paths = cls.create_hashed_area(ship_env.obstacles, ship_env.overall,
+                                                              getattr(ship_env, "islands", ()))
+                    for i, path in enumerate(difference_paths):
+                        ax_traj.add_patch(patches.PathPatch(
+                            path,
                             facecolor='none',
                             edgecolor='gray',
                             hatch='///',
@@ -216,31 +219,37 @@ class MatplotlibRenderer:
     # ------------------------------------------------------------------
 
     @classmethod
-    def create_hashed_area(cls, obstacles, overall) -> list[np.ndarray]:
+    def create_hashed_area(cls, obstacles, overall, islands=()) -> list[Path]:
         """
-        Return the area between the overall boundary and the navigable
-        polygon (set difference), for hatching.
+        Return the area between the overall boundary and the navigable polygon
+        (set difference, dry islands included), for hatching.
 
         Args:
             obstacles: Sequence of (x, y) coordinates defining the navigable boundary.
             overall: Sequence of (x, y) coordinates defining the outer boundary
                 (e.g., Western Scheldt).
+            islands: Sequences of (x, y) coordinates of dry islands inside the
+                navigable boundary.
 
         Returns:
-            Exterior rings of the difference area, each of shape (N, 2);
-            empty if the difference is empty.
+            One matplotlib Path per polygon of the difference, holes included
+            (e.g. the ring around a closed towing tank); empty if the difference is empty.
         """
 
-        obstacle_poly = Polygon(obstacles)
-        overall_poly = Polygon(overall)
-        difference = overall_poly.difference(obstacle_poly)
+        water_poly = Polygon(obstacles, holes=[np.asarray(island) for island in islands])
+        difference = Polygon(overall).difference(water_poly)
 
         if difference.is_empty:
             return []
 
-        if isinstance(difference, MultiPolygon):
-            return [np.array(poly.exterior.coords) for poly in difference.geoms]
-        return [np.array(difference.exterior.coords)]
+        polygons = difference.geoms if isinstance(difference, MultiPolygon) else [difference]
+        paths = []
+        for poly in polygons:
+            # Exterior counter-clockwise, holes clockwise, so the holes stay unhatched.
+            poly = orient(poly, 1.0)
+            rings = [poly.exterior, *poly.interiors]
+            paths.append(Path.make_compound_path(*(Path(np.asarray(r.coords), closed=True) for r in rings)))
+        return paths
 
     @classmethod
     def _plot_trajectory(cls, ax, episodes, colors, env, ship_id, metrics) -> None:
@@ -270,6 +279,11 @@ class MatplotlibRenderer:
                 ax.add_patch(patches.Polygon(
                     env.overall, closed=True,
                     edgecolor="brown", facecolor="none", lw=2, label="Western Scheldt",
+                ))
+            for i, island in enumerate(getattr(env, "islands", ())):
+                ax.add_patch(patches.Polygon(
+                    island, closed=True, edgecolor="r", facecolor="lightgray", lw=2,
+                    label="Island" if i == 0 else None,
                 ))
 
             if hasattr(env, "checkpoints"):
