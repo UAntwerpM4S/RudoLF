@@ -152,10 +152,10 @@ AIRSIM_HYPERPARAMETER_OVERRIDES = {
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander".
-    'env_type': ["PySimEnv"],
-    'profile': "default_profile",       # see ProfileRegistry, e.g.
+    'env_type': ["FhSimEnv"],
+    'profile': "fh_simulator_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"
-    'action': "train",  # Valid action values: "train", "visualize", "evaluate_reward"
+    'action': "visualize",  # Valid action values: "train", "visualize", "evaluate_reward"
     'log_level': "INFO",  # Valid: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
     # Wind and current, both or neither: the observation gets 4 wind/current
     # features (real for FH_TABULAR and the UAntwerp *_full presets, zeros
@@ -165,7 +165,7 @@ CONFIG_PARAMETERS = {
     'current': False,
     'enable_ukc_check': True,
     'enable_bank_collision_check': True,
-    'visualize_best_trained': False,
+    'visualize_best_trained': True,
     'viz_mode': VisualizationMode.COMPLEX,
     'start_pos': DEFAULT_FRAMEWORK_SHIP_POS,    # (2245.0, -47.0)
     'target_pos': DEFAULT_FRAMEWORK_TARGET_POS, # (-1559.0, 11990.0)
@@ -191,8 +191,8 @@ CONFIG_PARAMETERS = {
     # outside). Optional: "n_max_rpm", "min_bank_clearance", "max_bank_clearance";
     # see fw.dynamics.ugent_b01_surrogate.
     'ugent_b01_surrogate_config': {"ukc_percent": 379},
-    'ship_model': ShipModel.MYZAKO_37,
-    'dynamics_model': Model.FOSSEN,
+    'ship_model': ShipModel.TRIPOLI,
+    'dynamics_model': Model.FH_TABULAR,
     'live_animation': False,
 
     # Evaluate reward configurations

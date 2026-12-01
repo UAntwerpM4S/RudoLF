@@ -586,7 +586,7 @@ ProfileRegistry.register(VesselProfile(
     description="Configuration profile for the FH simulator.",
     run_mode=RunMode.TRAIN,
     model=ModelConfig(
-        ship_model=ShipModel.MYZAKO_37,
+        ship_model=ShipModel.TRIPOLI,
         dynamics_model=Model.FH_TABULAR,
     ),
     actuator=ActuatorConfig(max_rudder_angle_deg=75.0, enable_smoothing=False),
