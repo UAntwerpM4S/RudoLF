@@ -172,7 +172,7 @@ CONFIG_PARAMETERS = {
     'overall_contour': "env_Sche_no_scale.csv",
     'depth_contour': "env_Sche_250cm_no_scale.csv",
     'trajectory': "trajectory_points_no_scale.csv",
-    'scenario': "DDShip_scenario1_nowindnocurrent",
+    'scenario': "DDShip_Tripoli_scenario_nowindnocurrent",
     # UAntwerp surrogate (Model.UANTWERP). "preset" (fw/surrogate/presets.py) is
     # {tripoli,myzako}_{clean,confined,full}: clean = open water, confined = UKC
     # lookup, full = UKC + wind + current lookup (.csv.gz). Optional overrides:
