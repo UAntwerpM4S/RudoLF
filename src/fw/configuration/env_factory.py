@@ -15,6 +15,7 @@ from fw.environments.py_sim_colav_env import PySimColavEnv
 from fw.environments.action_repeat_wrapper import ActionRepeatWrapper
 from fw.common.tools.config_utils import normalize_configuration, get_validated_bool
 from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
+from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 from fw.simulators.sync_sim_bridge import SimSyncBridge
 from fw.simulators.fh_sim_bridge import FhSimBridge
 
@@ -788,6 +789,65 @@ class PySimTowingTankEnvironment(BaseEnvironment):
             reward_weights=self.configuration.get("reward_weights", None),
         )
 
+
+class PySimTowingTankMultiAgentEnvironment(BaseEnvironment):
+    """
+    Wrapper for the multi-agent PySim Towing Tank collision-avoidance environment.
+    """
+
+    ENVIRONMENT_NAME = "PySimTowingTankMultiAgentEnv"
+
+    def __init__(self, name, configuration):
+        """
+        Create the PySim Towing Tank multi-agent environment wrapper.
+
+        Args:
+            name: Registered environment name.
+            configuration: Scoped configuration dict.
+        """
+
+        super().__init__(name, configuration)
+
+        if not self.configuration:
+            return
+
+        self.env = PySimTowingTankMultiAgentEnv(
+            time_step=self.configuration.get("time_step", 1.0),
+            max_steps=self.configuration.get("max_steps", 1500),
+            ship_pos=np.array(self.configuration["start_pos"], dtype=np.float32),
+            target_pos=np.array(self.configuration["target_pos"], dtype=np.float32),
+            overall_contour=self.configuration["overall_contour"],
+            depth_contour=self.configuration["depth_contour"],
+            trajectory=self.configuration["trajectory"],
+            dynamics_model=self.configuration["dynamics_model"],
+            ship_model=self.configuration["ship_model"],
+            wind=self.configuration["wind"],
+            current=self.configuration["current"],
+            ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
+            ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
+            enable_obstacles=self.configuration.get("enable_obstacles", True),
+            enable_variable_ship_size=self.configuration.get("enable_variable_ship_size", False),
+            evaluate=self.configuration.get("evaluate", False),
+            include_scenario_one_hot=self.configuration.get("include_scenario_one_hot", False),
+            scenario_types=self.configuration.get("scenario_types", ["head-on"]),
+            scenario_probs=self.configuration.get("scenario_probs", [1.0]),
+            obstacle_population=self.configuration.get("obstacle_population", [1]),
+            obstacle_weights=self.configuration.get("obstacle_weights", [1.0]),
+            scenario_obstacle_level=self.configuration.get("scenario_obstacle_level", "episode"),
+            ground_truth_classification=self.configuration.get("ground_truth_classification", True),
+            focused_encounter_mode=self.configuration.get("focused_encounter_mode", True),
+            train_encounter_prob=self.configuration.get("train_encounter_prob", 1.0),
+            train_encounter_cooldown=self.configuration.get("train_encounter_cooldown", 150),
+            eval_encounter_prob=self.configuration.get("eval_encounter_prob", 0.004),
+            eval_encounter_cooldown=self.configuration.get("eval_encounter_cooldown", 500),
+            post_encounter_steps=self.configuration.get("post_encounter_steps", 150),
+            pathfollowing_encounter_steps=self.configuration.get("pathfollowing_encounter_steps", 50),
+            skip_tail_segments=self.configuration.get("skip_tail_segments", 5),
+            random_segment_start=self.configuration.get("random_segment_start", True),
+            minimal_path_render=self.configuration.get("minimal_path_render", False),
+        )
+
+
 # ---------------------------------------------------------------------------
 # Environment-scoped configuration builders
 #
@@ -829,6 +889,37 @@ def build_pysim_config(framework_config: dict, extra: dict | None = None) -> dic
     }
     if extra:
         cfg.update(extra)
+    return cfg
+
+
+def build_towing_tank_multiagent_config(framework_config: dict) -> dict:
+    """
+    Extract PySim Towing Tank multi-agent settings from framework config.
+    """
+
+    cfg = {
+        "wind": framework_config["wind"],
+        "current": framework_config["current"],
+        "ship_model": framework_config["ship_model"],
+        "dynamics_model": framework_config["dynamics_model"],
+        "start_pos": framework_config["start_pos"],
+        "target_pos": framework_config["target_pos"],
+        "overall_contour": framework_config["overall_contour"],
+        "depth_contour": framework_config["depth_contour"],
+        "trajectory": framework_config["trajectory"],
+        "ugent_surrogate_config": framework_config.get("ugent_surrogate_config", {}),
+        "ugent_b01_surrogate_config": framework_config.get("ugent_b01_surrogate_config", {}),
+    }
+    optional_keys = (
+        "time_step", "max_steps", "enable_obstacles", "enable_variable_ship_size",
+        "evaluate", "include_scenario_one_hot", "scenario_types", "scenario_probs",
+        "obstacle_population", "obstacle_weights", "scenario_obstacle_level",
+        "ground_truth_classification", "focused_encounter_mode", "train_encounter_prob",
+        "train_encounter_cooldown", "eval_encounter_prob", "eval_encounter_cooldown",
+        "post_encounter_steps", "pathfollowing_encounter_steps", "skip_tail_segments",
+        "random_segment_start", "minimal_path_render",
+    )
+    cfg.update({key: framework_config[key] for key in optional_keys if key in framework_config})
     return cfg
 
 
@@ -1067,6 +1158,7 @@ py_sim_colav_env_name = "PySimColavEnv"
 multi_policy_colav_env_name = "MultiPolicyColavEnv"
 
 py_sim_env_towingtank_name = "PySimTowingTankEnv"
+py_sim_towingtank_multiagent_name = "PySimTowingTankMultiAgentEnv"
 
 _ENVIRONMENT_NAME_ALIASES = {
     py_sim_env_name.lower(): py_sim_env_name,
@@ -1091,6 +1183,9 @@ _ENVIRONMENT_NAME_ALIASES = {
     py_sim_env_towingtank_name.lower(): py_sim_env_towingtank_name,
     "pysimtowingtank": py_sim_env_towingtank_name,
     "towingtank": py_sim_env_towingtank_name,
+    py_sim_towingtank_multiagent_name.lower(): py_sim_towingtank_multiagent_name,
+    "pysimtowingtankmultiagent": py_sim_towingtank_multiagent_name,
+    "towingtankmultiagent": py_sim_towingtank_multiagent_name,
 }
 
 
@@ -1192,6 +1287,10 @@ def build_default_environment(environment_name, framework_config=None):
         cfg = build_pysim_config(framework_config) if framework_config else {}
         return get(environment_name, configuration=cfg)
 
+    if environment_name == py_sim_towingtank_multiagent_name:
+        cfg = build_towing_tank_multiagent_config(framework_config) if framework_config else {}
+        return get(environment_name, configuration=cfg)
+
     # LunarLander needs no framework-level config keys.
     return get(environment_name, configuration={})
 
@@ -1211,7 +1310,7 @@ def initialize_all_environments():
     expected = {
         py_sim_env_name, fh_sim_env_name, sync_sim_env_name, lunar_env_name,
         multi_sim_env_name, py_sim_colav_env_name, multi_policy_colav_env_name,
-        py_sim_env_towingtank_name,
+        py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name,
     }
     missing = expected - set(_Factory._environment_classes)
     if missing:

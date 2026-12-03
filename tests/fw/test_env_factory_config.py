@@ -10,6 +10,9 @@ from fw.configuration.env_factory import (
     get as get_environment,
     py_sim_env_name,
     py_sim_colav_env_name,
+    py_sim_towingtank_multiagent_name,
+    build_towing_tank_multiagent_config,
+    PySimTowingTankMultiAgentEnvironment,
     resolve_environment_name,
     resolve_environment_names,
 )
@@ -53,6 +56,60 @@ def test_resolve_environment_name_accepts_aliases():
     assert resolve_environment_name("pysim") == py_sim_env_name
     assert resolve_environment_name("AirSim") == airsim_env_name
     assert resolve_environment_name("colav") == py_sim_colav_env_name
+    assert resolve_environment_name("towingTankMultiAgent") == py_sim_towingtank_multiagent_name
+
+
+def test_towing_tank_multiagent_factory_passes_scoped_config(monkeypatch):
+    """
+    The multi-agent wrapper translates framework positions and forwards settings.
+    """
+
+    captured = {}
+
+    class _FakeEnvironment:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(
+        "fw.configuration.env_factory.PySimTowingTankMultiAgentEnv",
+        _FakeEnvironment,
+    )
+    framework_config = {
+        "wind": False,
+        "current": True,
+        "ship_model": "ship",
+        "dynamics_model": "dynamics",
+        "start_pos": [1.0, 2.0],
+        "target_pos": [3.0, 4.0],
+        "overall_contour": "overall.csv",
+        "depth_contour": "depth.csv",
+        "trajectory": "trajectory.csv",
+        "scenario_types": ["crossing-right"],
+    }
+
+    scoped_config = build_towing_tank_multiagent_config(framework_config)
+    wrapper = PySimTowingTankMultiAgentEnvironment(
+        py_sim_towingtank_multiagent_name,
+        scoped_config,
+    )
+
+    assert wrapper.env.training_name == py_sim_towingtank_multiagent_name
+    assert captured["time_step"] == 1.0
+    assert captured["max_steps"] == 1500
+    assert captured["scenario_types"] == ["crossing-right"]
+    assert captured["current"] is True
+    assert captured["ship_pos"].tolist() == [1.0, 2.0]
+    assert captured["target_pos"].tolist() == [3.0, 4.0]
+
+
+def test_build_default_environment_supports_towing_tank_multiagent():
+    """
+    The configured multi-agent environment is registered and factory-buildable.
+    """
+
+    environment = build_default_environment(py_sim_towingtank_multiagent_name)
+
+    assert isinstance(environment, PySimTowingTankMultiAgentEnvironment)
 
 
 def test_resolve_environment_name_rejects_unknown_alias():
