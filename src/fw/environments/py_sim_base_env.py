@@ -11,7 +11,7 @@ matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely.geometry import Point, Polygon
 from typing import Dict, List, Optional, Tuple
-from fw.environments.tools import create_checkpoints_from_simple_path
+from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
 from fw.ships.ship_factory import create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel
 from fw.ships.vessel_state import VesselState
 from fw.environments.base_env import BaseEnv
@@ -109,6 +109,11 @@ class PySimBaseEnv(BaseEnv):
     """
     False: the env runs require_full_scale_ship at construction. That check is
     disabled and accepts every preset, also ShipModel.B01.
+    """
+
+    OVERALL_CONTOUR_LABEL: str = "Western Scheldt"
+    """
+    Legend label of the overall contour in plots.
     """
 
 
@@ -410,7 +415,10 @@ class PySimBaseEnv(BaseEnv):
 
         self.overall = load_csv_strict(self.overall_contour)
         self.obstacles = load_csv_strict(self.depth_contour)
-        self.polygon_shape = Polygon(self.obstacles)
+        self.islands = [load_csv_strict(name) for name in contour_islands(self.depth_contour)]
+        self.polygon_shape = Polygon(self.obstacles, holes=self.islands)
+        if not self.polygon_shape.is_valid:
+            raise ValueError(f"Water polygon of {self.depth_contour} (with its islands) is not valid.")
 
         path = load_csv_strict(self.trajectory)
 
@@ -1292,9 +1300,12 @@ class PySimBaseEnv(BaseEnv):
         polygon_patch = patches.Polygon(self.obstacles, closed=True, edgecolor='r',
                                         facecolor='none', lw=2, label='Waterway')
         western_scheldt = patches.Polygon(self.overall, closed=True, edgecolor='brown',
-                                          facecolor='none', lw=2, label='Western Scheldt')
+                                          facecolor='none', lw=2, label=self.OVERALL_CONTOUR_LABEL)
         self.ax.add_patch(polygon_patch)
         self.ax.add_patch(western_scheldt)
+        for i, island in enumerate(self.islands):
+            self.ax.add_patch(patches.Polygon(island, closed=True, edgecolor='r', facecolor='lightgray',
+                                              lw=2, label='Island' if i == 0 else None))
 
         self.target_plot.set_data(self.target_pos[0:1], self.target_pos[1:2])
 

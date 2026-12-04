@@ -9,6 +9,7 @@ from enum import Enum
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Any, Optional
+from fw.dynamics.dynamics_model import Model
 from fw.configuration.env_factory import (
     resolve_environment_name,
     py_sim_env_name,
@@ -25,6 +26,7 @@ from fw.configuration.env_factory import (
     AirSimEnvironment,
     LunarEnvironment,
     FhSimSyncEnvironment, sync_sim_env_name,
+    ros_sync_env_name,
 )
 from fw.scheduling.agent_manager import AgentManager
 from fw.scheduling.agent_manager_simple import AgentManagerSimple
@@ -302,6 +304,13 @@ class Trainer:
                         other_env_name=policy_name,
                     )
 
+                    if (self._config["live_animation"]
+                            and getattr(gym_env, "dynamics_model", None) == Model.ROS_SYNC):
+                        logger.warning(
+                            "live_animation is on for the towing tank: drawing between steps lengthens "
+                            "every step beyond the trained %s s (the tank runs in real time). Turn it off "
+                            "for tank runs, or check the step-grid warnings in FastTime first.",
+                            getattr(gym_env, "time_step", "?"))
                     env_summary = self._agent_mgr.visualize_trained_agent(
                         num_episodes=1,
                         live_animation=self._config["live_animation"],
@@ -371,6 +380,8 @@ class Trainer:
             return FhSimEnvironment(canonical_name, config)
         if canonical_name == sync_sim_env_name:
             return FhSimSyncEnvironment(canonical_name, config)
+        if canonical_name == ros_sync_env_name:
+            raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
         if canonical_name == airsim_env_name:
             return AirSimEnvironment(canonical_name, config)
         if canonical_name == lunar_env_name:

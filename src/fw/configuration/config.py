@@ -150,7 +150,8 @@ AIRSIM_HYPERPARAMETER_OVERRIDES = {
 
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
-    # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander".
+    # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander", "PySimTowingTankEnv",
+    # "FhRosSyncEnv".
     'env_type': ["PySimTowingTankEnv"],
     'profile': "ugent_b01_surrogate_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"
@@ -180,6 +181,28 @@ CONFIG_PARAMETERS = {
     # outside). Optional: "n_max_rpm", "min_bank_clearance", "max_bank_clearance";
     # see fw.dynamics.ugent_b01_surrogate.
     'ugent_b01_surrogate_config': {"ukc_percent": 379},
+    # Towing tank through RosSync (env_type "FhRosSyncEnv", Model.ROS_SYNC). Needs the
+    # ROSSYNC_DLL environment variable (full path of ManagedRosSync.dll). Connection:
+    # RosSync server host/port; control_timeout [s]: maximum wait at every episode
+    # start for the tank to give control (the ACS positions the ship first, which
+    # can take minutes); step_timeout_per_tick [s]: maximum wait per message.
+    # Required (None is refused); the values below are for the FastTime B01 server,
+    # check them for the real tank:
+    #   rudder_sign:  +1.0 if a positive RosSync rudder angle turns the ship to port, else -1.0
+    #                 (IShip convention: positive turns to starboard, so -1.0; measured with
+    #                 diagnose_ros_sync against the FastTimeOstend release of 2026-12-04).
+    #   tank_max_rpm: propeller rate [rpm] the tank maps RosSync value 1.0 to
+    #                 (FastTime B01 model: RNMAX1 = 27.5 rps = 1650 rpm).
+    # Thrust is sent as thrust * n_max_rpm / tank_max_rpm, n_max_rpm from
+    # 'ugent_b01_surrogate_config' (default 1700 rpm).
+    'ros_sync_config': {
+        "remote_ip": "127.0.0.1",
+        "remote_port": 5000,
+        "control_timeout": 900.0,
+        "step_timeout_per_tick": 1.0,
+        "rudder_sign": -1.0,
+        "tank_max_rpm": 1650.0,
+    },
     'ship_model': ShipModel.MYZAKO_37,
     'dynamics_model': Model.FOSSEN,
     'live_animation': False,

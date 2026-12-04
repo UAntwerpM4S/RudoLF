@@ -275,15 +275,20 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
     def _rebuild_polar_scan_geometries(self) -> None:
         """
-        Cache boundary segments and inflated entity circles for ray casting.
+        Cache boundary segments (water contour and island rings) and inflated
+        entity circles for ray casting.
         """
 
-        coords = np.array(self.obstacles, dtype=np.float32)
-        if not np.allclose(coords[0], coords[-1]):
-            coords = np.vstack([coords, coords[0]])
+        starts, ends = [], []
+        for ring in [self.obstacles, *getattr(self, "islands", ())]:
+            coords = np.array(ring, dtype=np.float32)
+            if not np.allclose(coords[0], coords[-1]):
+                coords = np.vstack([coords, coords[0]])
+            starts.append(coords[:-1])
+            ends.append(coords[1:])
 
-        self._boundary_starts = coords[:-1]
-        self._boundary_ends = coords[1:]
+        self._boundary_starts = np.vstack(starts)
+        self._boundary_ends = np.vstack(ends)
 
         entities = getattr(self, "collision_entities", []) or []
         if entities:

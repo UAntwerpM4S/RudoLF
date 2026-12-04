@@ -635,6 +635,21 @@ ProfileRegistry.register(VesselProfile(
 ))
 
 ProfileRegistry.register(VesselProfile(
+    name="b01_towing_tank_rossync_profile",
+    description=(
+        "Run a B01-surrogate-trained policy in the towing tank (FhRosSyncEnv, Model.ROS_SYNC). "
+        "Same actuator settings as ugent_b01_surrogate_profile."
+    ),
+    run_mode=RunMode.INFERENCE,
+    model=ModelConfig(
+        ship_model=ShipModel.B01,
+        dynamics_model=Model.ROS_SYNC,
+    ),
+    actuator=ActuatorConfig(max_rudder_angle_deg=35.0, enable_smoothing=True),
+    thrust=ThrustConfig(mode=ThrustMode.FREE),
+))
+
+ProfileRegistry.register(VesselProfile(
     name="uantwerp_surrogate_profile",
     description="Configuration profile for UAntwerp's surrogate model.",
     run_mode=RunMode.TRAIN,

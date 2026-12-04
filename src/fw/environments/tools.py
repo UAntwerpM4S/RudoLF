@@ -3,6 +3,24 @@ import json
 import heapq
 import numpy as np
 
+from typing import Dict, Tuple
+
+
+# Dry islands per depth-contour file, each an (N, 2) x, y CSV, subtracted from the
+# water polygon (FH database: the lock structure in TowingTankWithLock). Shared by
+# every environment that loads these contours.
+CONTOUR_ISLANDS: Dict[str, Tuple[str, ...]] = {
+    "env_towing_tank_depth.csv": ("env_towing_tank_lock.csv",),
+}
+
+
+def contour_islands(depth_contour: str) -> Tuple[str, ...]:
+    """
+    Island CSV names for a depth-contour file (matched on its base name), or ().
+    """
+
+    return CONTOUR_ISLANDS.get(os.path.basename(str(depth_contour)), ())
+
 
 def create_checkpoints_from_simple_path(points, max_distance):
     """

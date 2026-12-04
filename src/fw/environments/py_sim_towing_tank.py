@@ -15,14 +15,18 @@ from shapely import LineString
 from typing import Dict, List, Optional, Tuple
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
-from fw.environments.tools import create_checkpoints_from_simple_path
-from fw.ships.ship_factory import create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel
+from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
+from fw.ships.ship_factory import (create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel,
+                                   MODEL_SCALE_SHIP_MODELS)
 from fw.ships.vessel_state import VesselState
 from fw.environments.base_env import BaseEnv
 from fw.reward.reward import Reward
 
 from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
 from fw.dynamics.fh_tabular_model import FhTabularModel
+from fw.dynamics.ros_sync_model import RosSyncModel, ros_sync_model_kwargs
+from fw.dynamics.ugent_b01_surrogate import DEFAULT_N_MAX_RPM
+from fw.simulators.ros_sync_bridge import RosSyncBridge
 from fw.simulators.ship_simulator import ShipSimulator
 from fw.dynamics.ugent_surrogate import UGentSurrogate
 from fw.dynamics.ugent_b01_surrogate import UGentB01Surrogate
@@ -66,6 +70,18 @@ MAP_CUTOFF_LINES: Dict[str, Tuple[Tuple[Tuple[float, float], ...], ...]] = {
 }
 CUTOFF_LINE_TOLERANCE = 100.0  # m
 EPSILON = 1e-9
+
+# Depth contours whose boundary has no map cut-offs: every edge is a real bank.
+# The towing tank is closed, so its long walls (which lie on the bounding box)
+# must not be taken for cut-offs.
+NO_CUTOFF_CONTOURS = frozenset({"env_towing_tank_depth.csv"})
+
+# Episode start with Model.ROS_SYNC: the tank's actual position further than this
+# from the configured start_pos is logged (the checkpoints are built from start_pos).
+ROS_START_POSITION_TOLERANCE = CHECKPOINT_AREA_SIZE  # m
+
+# Rendering margin around the overall contour [m].
+RENDER_MARGIN = 2.0
 
 # Port/starboard beam rays (ray_features layout), used for UGent bank distances.
 _PORT_BEAM_RAY_IDX = int(np.flatnonzero(RAY_ANGLES_DEG == 270)[0])
@@ -120,7 +136,8 @@ def calculate_perpendicular_lines(
 
 class PySimTowingTankEnv(BaseEnv):
     """
-    Ship navigation environment on the Western Scheldt map (full scale).
+    Ship navigation environment in the towing tank (model scale, FH database
+    geometry: walls as banks, the lock as a dry island).
 
     Supports the Python dynamics models (Fossen, Nomoto, UGentSurrogate,
     UGentB01Surrogate, UAntwerpSurrogate) and the external FH Simulator
@@ -129,13 +146,22 @@ class PySimTowingTankEnv(BaseEnv):
     commands in [-1, 1] are set through it. Any object with FhSimBridge's duck-typed
     interface (ship_model, ship_interface, math_model, initial_vessel_state, reset(),
     dispose()) works, e.g. FhSimBridge (local math model) or SimSyncBridge (realtime
-    UDP link to simSync). For other models self._fh_sim is None.
+    UDP link to simSync). Model.ROS_SYNC drives the towing tank through a
+    RosSyncBridge, also stored as self._fh_sim: the tank cannot rewind, so every
+    episode is one control period of the tank and starts from its actual state; the
+    episode is truncated when the tank takes control back. For other models
+    self._fh_sim is None.
     """
 
     SUPPORTS_MODEL_SCALE_SHIPS: bool = False
     """
     False: the env runs require_full_scale_ship at construction. That check is
     disabled and accepts every preset, also ShipModel.B01.
+    """
+
+    OVERALL_CONTOUR_LABEL: str = "Overall contour"
+    """
+    Legend label of the overall contour in plots.
     """
 
 
@@ -165,6 +191,8 @@ class PySimTowingTankEnv(BaseEnv):
             # FH Simulator configuration (only used when dynamics_model == Model.FH_TABULAR)
             scenario: Optional[str] = "DDShip_scenario1_nowindnocurrent",
             fh_bridge: Optional[object] = None,
+            # Towing tank configuration (only used when dynamics_model == Model.ROS_SYNC)
+            ros_sync_config: Optional[Dict] = None,
     ) -> None:
         """
         Args:
@@ -192,16 +220,34 @@ class PySimTowingTankEnv(BaseEnv):
             reward_name: Reward profile name.
             reward_weights: Optional per-component reward weights.
             scenario: FH scenario name, stored for record-keeping only.
-            fh_bridge: FH engine bridge, required for Model.FH_TABULAR and ignored
-                otherwise.
+            fh_bridge: FH engine bridge, required for Model.FH_TABULAR (FH bridge) and
+                Model.ROS_SYNC (RosSyncBridge), ignored otherwise.
+            ros_sync_config: Model.ROS_SYNC configuration: "rudder_sign" and
+                "tank_max_rpm" (see RosSyncModel); the connection keys are used by
+                the RosSyncBridge's creator and ignored here.
 
         Raises:
-            RuntimeError: Model.FH_TABULAR without fh_bridge.
+            RuntimeError: Model.FH_TABULAR or Model.ROS_SYNC without fh_bridge.
+            TypeError: A RosSyncBridge with Model.FH_TABULAR, or another bridge with Model.ROS_SYNC.
+            ValueError: Model.ROS_SYNC with a full-scale ship.
         """
 
         # FH bridge check first, so a missing bridge fails before expensive setup.
         self._fh_sim = None
-        if dynamics_model == Model.FH_TABULAR:
+        if dynamics_model == Model.ROS_SYNC:
+            if fh_bridge is None:
+                raise RuntimeError("Model.ROS_SYNC requires a RosSyncBridge passed via `fh_bridge` "
+                                   "(see fw.simulators.ros_sync_bridge).")
+            if not isinstance(fh_bridge, RosSyncBridge):
+                raise TypeError(f"Model.ROS_SYNC requires a RosSyncBridge as `fh_bridge`, "
+                                f"got {type(fh_bridge).__name__}.")
+            if ship_model not in MODEL_SCALE_SHIP_MODELS:
+                raise ValueError(f"Model.ROS_SYNC drives the model-scale towing tank; got the "
+                                 f"full-scale ShipModel {ship_model}.")
+            self._fh_sim = fh_bridge
+        elif dynamics_model == Model.FH_TABULAR:
+            if isinstance(fh_bridge, RosSyncBridge):
+                raise TypeError("A RosSyncBridge (towing tank) needs Model.ROS_SYNC, not Model.FH_TABULAR.")
             if fh_bridge is None:
                 raise RuntimeError(
                     "Model.FH_TABULAR requires an externally constructed FH engine "
@@ -232,6 +278,7 @@ class PySimTowingTankEnv(BaseEnv):
         self.time_step = float(time_step)
         self.dynamics_model: Model = dynamics_model if dynamics_model is not None else Model.FOSSEN
         self.scenario = scenario
+        self.ros_sync_config = dict(ros_sync_config) if ros_sync_config is not None else {}
         self.verbose = bool(verbose) if verbose is not None else False
         self.previous_ship_pos = None
         self.previous_heading = None
@@ -455,6 +502,13 @@ class PySimTowingTankEnv(BaseEnv):
                     "Model.FH_TABULAR requires a working FH Simulator installation."
                 )
             self.dynamics = FhTabularModel(self.ship.specifications, self._fh_sim)
+        elif self.dynamics_model == Model.ROS_SYNC:
+            if self._fh_sim is None:
+                raise RuntimeError("Model.ROS_SYNC requires a RosSyncBridge (_fh_sim).")
+            # Thrust means n / n_max as in the B01 surrogate the policy was trained with.
+            n_max_rpm = (ugent_b01_surrogate_config or {}).get("n_max_rpm", DEFAULT_N_MAX_RPM)
+            self.dynamics = RosSyncModel(self.ship.specifications, self._fh_sim, n_max_rpm=n_max_rpm,
+                                         **ros_sync_model_kwargs(self.ros_sync_config))
         else:
             raise RuntimeError(f"Unknown dynamics model {self.dynamics_model} specified.")
 
@@ -484,7 +538,7 @@ class PySimTowingTankEnv(BaseEnv):
     @property
     def fh_sim(self):
         """
-        The FH engine bridge passed as `fh_bridge`, or None if not Model.FH_TABULAR.
+        The bridge passed as `fh_bridge` (Model.FH_TABULAR or Model.ROS_SYNC), else None.
         """
 
         return self._fh_sim
@@ -531,7 +585,11 @@ class PySimTowingTankEnv(BaseEnv):
         # Load obstacles and overall map shapes
         self.overall = load_csv_strict(self.overall_contour)
         self.obstacles = load_csv_strict(self.depth_contour)
-        self.polygon_shape = Polygon(self.obstacles)
+        self.islands = [load_csv_strict(name) for name in contour_islands(self.depth_contour)]
+        self.polygon_shape = Polygon(self.obstacles, holes=self.islands)
+        if not self.polygon_shape.is_valid:
+            raise ValueError(f"Water polygon of {self.depth_contour} (with its islands) is not valid: "
+                             f"{shapely.is_valid_reason(self.polygon_shape)}")
 
         # Load trajectory
         path = load_csv_strict(self.trajectory)
@@ -645,7 +703,10 @@ class PySimTowingTankEnv(BaseEnv):
             (bank_segments, cutoff_segments): float64 arrays (K, 2, 2).
         """
 
-        explicit_lines = MAP_CUTOFF_LINES.get(os.path.basename(str(self.depth_contour)))
+        contour_name = os.path.basename(str(self.depth_contour))
+        if contour_name in NO_CUTOFF_CONTOURS:
+            return self._bank_segments_from_lines(())
+        explicit_lines = MAP_CUTOFF_LINES.get(contour_name)
         if explicit_lines:
             return self._bank_segments_from_lines(explicit_lines)
 
@@ -848,10 +909,10 @@ class PySimTowingTankEnv(BaseEnv):
         Under-keel clearance [m] at `pos`.
 
         From the FH Simulator (pos ignored) or the UA/UGent surrogates; 0.0 for models
-        without UKC.
+        without UKC (also the towing tank, Model.ROS_SYNC).
         """
 
-        if self._fh_sim is not None:
+        if self._fh_sim is not None and self.dynamics_model == Model.FH_TABULAR:
             # noinspection PyUnresolvedReferences
             return self._fh_sim.ship_interface.getKeelClearance()
         elif isinstance(self.dynamics, (UAntwerpSurrogate, UGentSurrogate, UGentB01Surrogate)):
@@ -995,10 +1056,10 @@ class PySimTowingTankEnv(BaseEnv):
         """
         True if the FH Simulator reports keel clearance >= depth_threshold [m].
 
-        Always True for the Python dynamics models (no check).
+        Always True for the Python dynamics models and the towing tank (no check).
         """
 
-        if self._fh_sim is not None:
+        if self._fh_sim is not None and self.dynamics_model == Model.FH_TABULAR:
             # noinspection PyUnresolvedReferences
             return self._fh_sim.ship_interface.getKeelClearance() >= depth_threshold
 
@@ -1204,7 +1265,8 @@ class PySimTowingTankEnv(BaseEnv):
         Reset hook, called by reset() before _initialize_simulation().
 
         With the FH Simulator, rewinds its math model to the initial state (t = 0.25 s,
-        the earliest rewind point); otherwise defers to the base class.
+        the earliest rewind point); with the towing tank (RosSyncBridge), waits until
+        the tank gives control for a new episode; otherwise defers to the base class.
         """
 
         if self._fh_sim is not None:
@@ -1264,8 +1326,54 @@ class PySimTowingTankEnv(BaseEnv):
 
         self.env_specific_reset()
         self._initialize_simulation()
+        if self.dynamics_model == Model.ROS_SYNC:
+            self._sync_initial_state_from_tank()
 
         return self._get_obs(), {}
+
+    def _sync_initial_state_from_tank(self) -> None:
+        """
+        Start the episode from the tank's actual state (Model.ROS_SYNC cannot rewind):
+        position, heading, surge, sway and yaw rate, and the actuators at the tank's
+        measured rudder angle and propeller rate (clipped to the ship's limits;
+        initial_thrust does not apply). Those values are commanded right after the
+        tank gives control, so the handover keeps the actuators where they are, except
+        where they lie outside the ship's limits (e.g. propeller below min_thrust):
+        then the clipped value is commanded and a warning is logged. The checkpoints
+        stay those built from start_pos; a larger offset than
+        ROS_START_POSITION_TOLERANCE is logged.
+
+        Raises:
+            ValueError: The tank reports non-finite actuator values (nothing is sent).
+        """
+
+        x, y, heading, u, v, r = self.dynamics.read_state()
+        offset = float(np.hypot(x - self.initial_ship_pos[0], y - self.initial_ship_pos[1]))
+        if offset > ROS_START_POSITION_TOLERANCE:
+            logger.warning("Towing tank: the ship starts at (%.2f, %.2f), %.2f m from start_pos (%.2f, %.2f).",
+                           x, y, offset, self.initial_ship_pos[0], self.initial_ship_pos[1])
+
+        specs = self.ship.specifications
+        measured_rudder, measured_thrust = self.dynamics.measured_actuators()
+        rudder = float(np.clip(measured_rudder, -specs.max_rudder_angle, specs.max_rudder_angle))
+        thrust = float(np.clip(measured_thrust, specs.min_thrust, specs.max_thrust))
+        if (rudder, thrust) != (measured_rudder, measured_thrust):
+            logger.warning("Towing tank: measured rudder %.2f deg / thrust %.3f outside the ship's limits; "
+                           "commanding %.2f deg / %.3f at the handover.",
+                           np.degrees(measured_rudder), measured_thrust, np.degrees(rudder), thrust)
+        self.dynamics.send_commands(rudder, thrust)
+        self._fh_sim.engage()
+
+        start_state = VesselState(terminated=False, truncated=False, x=x, y=y, heading=heading, u=u, v=v, r=r)
+        self.phys_sim.reset(start_state, initial_thrust=thrust, initial_rudder=rudder)
+        self._agent_state = self.phys_sim.state
+        self.ship_pos = np.array([x, y], dtype=np.float32)
+        self.previous_ship_pos = self.ship_pos.copy()
+        self.ship_heading = heading
+        self.performed_action = self.phys_sim.actuators.current_actuator_state.copy()
+        self.previous_action = self.performed_action.copy()
+        self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), heading)
+        self.velocities = u
 
     def _get_obs(self) -> np.ndarray:
         """
@@ -1424,6 +1532,17 @@ class PySimTowingTankEnv(BaseEnv):
             # Update ship state
             self.phys_sim.state.terminated = terminated
             self.phys_sim.state.truncated = truncated
+
+            # Towing tank: the tank may have taken control back during the step (e.g.
+            # crash course); otherwise hand control back at once when the episode
+            # ends, instead of holding the last command until the next reset().
+            if self.dynamics_model == Model.ROS_SYNC:
+                if self._fh_sim.control_ended and not terminated:
+                    truncated = True
+                    self.phys_sim.state.truncated = True
+                    logger.info("Towing tank: the tank ended the control period at step %d.", self.step_count)
+                if terminated or truncated:
+                    self._fh_sim.release()
         else:
             reward = 0.0
             terminated = self.phys_sim.state.terminated
@@ -1776,8 +1895,11 @@ class PySimTowingTankEnv(BaseEnv):
         self.target_plot, = self.ax.plot([], [], 'ro', markersize=10, label='Target')
         self.heading_line, = self.ax.plot([], [], color='black', linewidth=2, label='Heading')
 
-        self.ax.set_xlim(MIN_GRID_POS, MAX_GRID_POS)
-        self.ax.set_ylim(MIN_GRID_POS, MAX_GRID_POS)
+        min_x, min_y = np.min(self.overall, axis=0)
+        max_x, max_y = np.max(self.overall, axis=0)
+        self.ax.set_xlim(min_x - RENDER_MARGIN, max_x + RENDER_MARGIN)
+        self.ax.set_ylim(min_y - RENDER_MARGIN, max_y + RENDER_MARGIN)
+        self.ax.set_aspect('equal', adjustable='box')
         self.ax.set_title("Ship Navigation in a Path Following Environment")
         self.ax.legend()
 
@@ -1807,10 +1929,13 @@ class PySimTowingTankEnv(BaseEnv):
 
         polygon_patch = patches.Polygon(self.obstacles, closed=True, edgecolor='r',
                                         facecolor='none', lw=2, label='Waterway')
-        western_scheldt = patches.Polygon(self.overall, closed=True, edgecolor='brown',
-                                          facecolor='none', lw=2, label='Western Scheldt')
+        overall_patch = patches.Polygon(self.overall, closed=True, edgecolor='brown',
+                                        facecolor='none', lw=2, label=self.OVERALL_CONTOUR_LABEL)
         self.ax.add_patch(polygon_patch)
-        self.ax.add_patch(western_scheldt)
+        self.ax.add_patch(overall_patch)
+        for i, island in enumerate(self.islands):
+            self.ax.add_patch(patches.Polygon(island, closed=True, edgecolor='r', facecolor='lightgray',
+                                              lw=2, label='Island' if i == 0 else None))
 
         self.target_plot.set_data(self.target_pos[0:1], self.target_pos[1:2])
 

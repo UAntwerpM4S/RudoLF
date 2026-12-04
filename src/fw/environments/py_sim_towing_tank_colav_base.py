@@ -81,6 +81,9 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
     # reward call already created the attribute.
     TRACKS_TARGET_SHIP: bool = False
 
+    # Legend label of the overall contour in plots (towing tank, not the Western Scheldt).
+    OVERALL_CONTOUR_LABEL: str = "Overall contour"
+
 
     def __init__(
             self,
