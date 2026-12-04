@@ -62,7 +62,7 @@ if __name__ == "__main__" or __name__ == "fw.main":
         py_sim_colav_env_name,
         multi_policy_colav_env_name,
         py_sim_env_towingtank_name,
-        require_ros_sync_visualize_only,
+        py_sim_towingtank_multiagent_name,
         resolve_environment_names,
         initialize_all_environments
     )
@@ -183,6 +183,12 @@ if __name__ == "__main__" or __name__ == "fw.main":
             patience=4,
             max_time_steps=200
         ),
+        py_sim_towingtank_multiagent_name: StopCondition(
+            stop_criterion=Criterion.TARGET_REWARD,
+            target_reward=0.99,
+            patience=4,
+            max_time_steps=200,
+        ),
 
         py_sim_env_towingtank_name: StopCondition(
             stop_criterion=Criterion.TARGET_REWARD,
@@ -197,16 +203,6 @@ if __name__ == "__main__" or __name__ == "fw.main":
         raise SystemExit(1)
 
     initialize_all_environments()
-
-    # The towing tank only runs trained policies: no training (also not via evaluate_reward).
-    used_env_names = set(configured_env_names)
-    if action == "evaluate_reward":
-        used_env_names |= {resolve_environment_name(c.get("type", py_sim_env_name)) for c in reward_configs}
-    try:
-        require_ros_sync_visualize_only(action, used_env_names)
-    except ValueError as exc:
-        logger.error("%s", exc)
-        raise SystemExit(1)
 
     def _select_agent_type(envs: list) -> str:
         """

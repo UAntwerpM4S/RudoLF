@@ -13,11 +13,14 @@ from fw.configuration.env_factory import (
     resolve_environment_name,
     py_sim_env_name,
     py_sim_env_towingtank_name,
+    py_sim_towingtank_multiagent_name,
     fh_sim_env_name,
     airsim_env_name,
     lunar_env_name,
     PySimEnvironment,
     PySimTowingTankEnvironment,
+    PySimTowingTankMultiAgentEnvironment,
+    build_towing_tank_multiagent_config,
     FhSimEnvironment,
     AirSimEnvironment,
     LunarEnvironment,
@@ -362,6 +365,9 @@ class Trainer:
             return PySimEnvironment(canonical_name, config)
         if canonical_name == py_sim_env_towingtank_name:
             return PySimTowingTankEnvironment(canonical_name, config)
+        if canonical_name == py_sim_towingtank_multiagent_name:
+            scoped_config = build_towing_tank_multiagent_config(config)
+            return PySimTowingTankMultiAgentEnvironment(canonical_name, scoped_config)
         if canonical_name == fh_sim_env_name:
             return FhSimEnvironment(canonical_name, config)
         if canonical_name == sync_sim_env_name:
