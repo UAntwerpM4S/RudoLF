@@ -153,7 +153,9 @@ class PySimTowingTankEnv(BaseEnv):
     dispose()) works, e.g. FhSimBridge (local math model) or SimSyncBridge (realtime
     UDP link to simSync). Model.ROS_SYNC drives the towing tank through a
     RosSyncBridge, also stored as self._fh_sim: the tank cannot rewind, so every
-    episode starts from the tank's actual state. For other models self._fh_sim is None.
+    episode is one control period of the tank and starts from its actual state; the
+    episode is truncated when the tank takes control back. For other models
+    self._fh_sim is None.
     """
 
     SUPPORTS_MODEL_SCALE_SHIPS: bool = False
@@ -1264,7 +1266,8 @@ class PySimTowingTankEnv(BaseEnv):
         Reset hook, called by reset() before _initialize_simulation().
 
         With the FH Simulator, rewinds its math model to the initial state (t = 0.25 s,
-        the earliest rewind point); otherwise defers to the base class.
+        the earliest rewind point); with the towing tank (RosSyncBridge), waits until
+        the tank gives control for a new episode; otherwise defers to the base class.
         """
 
         if self._fh_sim is not None:
@@ -1334,8 +1337,8 @@ class PySimTowingTankEnv(BaseEnv):
         Start the episode from the tank's actual state (Model.ROS_SYNC cannot rewind):
         position, heading, surge, sway and yaw rate, and the actuators at the tank's
         measured rudder angle and propeller rate (clipped to the ship's limits;
-        initial_thrust does not apply). Those values are commanded before control is
-        engaged, so the handover keeps the actuators where they are. The checkpoints
+        initial_thrust does not apply). Those values are commanded right after the
+        tank gives control, so the handover keeps the actuators where they are. The checkpoints
         stay those built from start_pos; a larger offset than
         ROS_START_POSITION_TOLERANCE is logged.
         """
@@ -1525,10 +1528,16 @@ class PySimTowingTankEnv(BaseEnv):
             self.phys_sim.state.terminated = terminated
             self.phys_sim.state.truncated = truncated
 
-            # Towing tank: hand control back to the tank's own behaviours at once,
-            # instead of holding the last command until the bridge is disposed.
-            if (terminated or truncated) and self.dynamics_model == Model.ROS_SYNC:
-                self._fh_sim.release()
+            # Towing tank: the tank may have taken control back during the step (e.g.
+            # crash course); otherwise hand control back at once when the episode
+            # ends, instead of holding the last command until the next reset().
+            if self.dynamics_model == Model.ROS_SYNC:
+                if self._fh_sim.control_ended and not terminated:
+                    truncated = True
+                    self.phys_sim.state.truncated = True
+                    logger.info("Towing tank: the tank ended the control period at step %d.", self.step_count)
+                if terminated or truncated:
+                    self._fh_sim.release()
         else:
             reward = 0.0
             terminated = self.phys_sim.state.terminated

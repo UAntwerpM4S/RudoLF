@@ -93,6 +93,7 @@ Lookup CSVs carry **no** identity. Regenerate them together with the datasets.
 | `fw.environments.ray_features.ray_world_angles`                                                                                   | Clockwise ray bearing → counter-clockwise world angle.                                                                                  |
 | `fh_heading_to_env_rad` / `env_rad_to_fh_heading_deg` (generators)                                                                | FH heading degrees ↔ framework radians.                                                                                                 |
 | `FhSimBridge` (`setInitialHeading(degrees(heading))`), `ShipSimulator`, `FhSession`, `FhSimWrapper` (`radians(getShipHeading())`) | The same heading conversion, written out directly. All of them assume `FH_HEADING_CONVENTION = "math"`.                                 |
+| `fw.dynamics.ros_sync_model` (`RosSyncModel`, `ros_to_env_pose`, `ros_to_env_velocity`)                                           | Towing tank via RosSync (IShip convention): degrees ↔ radians only; rudder command × `rudder_sign` (FastTime B01: -1, positive RosSync angle turns to starboard); thrust ↔ propeller fraction via `n_max_rpm / tank_max_rpm`. |
 
 ## Adding a ship
 

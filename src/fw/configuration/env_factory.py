@@ -18,6 +18,7 @@ from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
 from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 from fw.simulators.sync_sim_bridge import SimSyncBridge
 from fw.simulators.fh_sim_bridge import FhSimBridge
+from fw.simulators.ros_sync_bridge import RosSyncBridge, ros_sync_bridge_kwargs
 
 from airsim.config.airsim_config import (
     DEFAULT_AIRSIM_SAVE_SLOT,
@@ -790,6 +791,69 @@ class PySimTowingTankEnvironment(BaseEnvironment):
         )
 
 
+class FhRosSyncEnvironment(BaseEnvironment):
+    """
+    Towing-tank environment driven by the real towing tank (or the FastTime RosSync
+    server) through RosSyncBridge, with Model.ROS_SYNC. Same env interface,
+    observations and rewards as PySimTowingTankEnv. For running trained policies:
+    the tank cannot rewind, so every episode starts from the tank's actual state.
+    One episode is one control period of the tank: reset() waits until the tank
+    gives control, and the episode is truncated when the tank takes it back.
+    """
+
+    ENVIRONMENT_NAME = "FhRosSyncEnv"
+
+    def __init__(self, name, configuration):
+        """
+        Create the towing-tank (RosSync) environment wrapper.
+
+        Args:
+            name: Registered environment name.
+            configuration: Scoped configuration dict (see `build_fhrossync_config`).
+                'ros_sync_config' holds the connection keys (see RosSyncBridge) and
+                the required model keys rudder_sign and tank_max_rpm (see RosSyncModel).
+        """
+
+        super().__init__(name, configuration)
+
+        # Empty configuration: registry placeholder only, nothing to build.
+        if not self.configuration:
+            return
+
+        ship_pos = np.array(self.configuration["start_pos"], dtype=np.float32)
+        target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
+
+        dynamics_model = self.configuration["dynamics_model"]
+        if dynamics_model != Model.ROS_SYNC:
+            logger.warning("FhRosSyncEnv always uses %s; the configured %s is replaced.",
+                           Model.ROS_SYNC, dynamics_model)
+
+        ros_sync_config = dict(self.configuration.get("ros_sync_config") or {})
+        fh_bridge = RosSyncBridge(ship_model=self.configuration["ship_model"],
+                                  **ros_sync_bridge_kwargs(ros_sync_config))
+
+        self.env = PySimTowingTankEnv(
+            time_step=1.0,
+            max_steps=14000,
+            start_pos=ship_pos,
+            target_pos=target_pos,
+            overall_contour=self.configuration["overall_contour"],
+            depth_contour=self.configuration["depth_contour"],
+            trajectory=self.configuration["trajectory"],
+            dynamics_model=Model.ROS_SYNC,
+            ship_model=self.configuration["ship_model"],
+            enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
+            enable_ukc_check=self.configuration["enable_ukc_check"],
+            wind=self.configuration["wind"],
+            current=self.configuration["current"],
+            ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
+            reward_name=self.configuration.get("reward_name", "default"),
+            reward_weights=self.configuration.get("reward_weights", None),
+            fh_bridge=fh_bridge,
+            ros_sync_config=ros_sync_config,
+        )
+
+
 class PySimTowingTankMultiAgentEnvironment(BaseEnvironment):
     """
     Wrapper for the multi-agent PySim Towing Tank collision-avoidance environment.
@@ -971,6 +1035,24 @@ def build_multi_policy_colav_config(framework_config: dict, extra: dict | None =
     cfg = build_colav_config(framework_config, extra)
     cfg.setdefault("scenario_types", ["head-on"])
     cfg.setdefault("scenario_probs", [1.0])
+    return cfg
+
+
+def build_fhrossync_config(framework_config: dict, extra: dict | None = None) -> dict:
+    """
+    Extract FhRosSync-relevant keys from *framework_config*: the PySim keys plus
+    'ros_sync_config'.
+
+    Args:
+        framework_config: Full resolved framework configuration dict.
+        extra: Optional overrides merged on top (e.g. reward_name/weights).
+
+    Returns:
+        The keys used by FhRosSyncEnvironment.
+    """
+
+    cfg = build_pysim_config(framework_config, extra)
+    cfg["ros_sync_config"] = dict(framework_config.get("ros_sync_config", {}))
     return cfg
 
 
@@ -1159,6 +1241,7 @@ multi_policy_colav_env_name = "MultiPolicyColavEnv"
 
 py_sim_env_towingtank_name = "PySimTowingTankEnv"
 py_sim_towingtank_multiagent_name = "PySimTowingTankMultiAgentEnv"
+ros_sync_env_name = "FhRosSyncEnv"
 
 _ENVIRONMENT_NAME_ALIASES = {
     py_sim_env_name.lower(): py_sim_env_name,
@@ -1186,6 +1269,9 @@ _ENVIRONMENT_NAME_ALIASES = {
     py_sim_towingtank_multiagent_name.lower(): py_sim_towingtank_multiagent_name,
     "pysimtowingtankmultiagent": py_sim_towingtank_multiagent_name,
     "towingtankmultiagent": py_sim_towingtank_multiagent_name,
+    ros_sync_env_name.lower(): ros_sync_env_name,
+    "fhrossync": ros_sync_env_name,
+    "rossync": ros_sync_env_name,
 }
 
 
@@ -1242,6 +1328,24 @@ def resolve_environment_names(env_type):
     return [resolve_environment_name(env_type)]
 
 
+def require_ros_sync_visualize_only(action: str, environment_names) -> None:
+    """
+    Fail fast when the towing tank (FhRosSyncEnv) would be used for anything but
+    running a trained policy.
+
+    Args:
+        action: Framework action ("train", "visualize", "evaluate_reward").
+        environment_names: Canonical names of the environments the action uses.
+
+    Raises:
+        ValueError: If FhRosSyncEnv is among them and action is not "visualize".
+    """
+
+    if action != "visualize" and ros_sync_env_name in set(environment_names):
+        raise ValueError(f"{ros_sync_env_name} only supports action='visualize' (the towing tank is "
+                         f"not used for training), got action='{action}'.")
+
+
 def build_default_environment(environment_name, framework_config=None):
     """
     Instantiate the configured default environment.
@@ -1291,6 +1395,10 @@ def build_default_environment(environment_name, framework_config=None):
         cfg = build_towing_tank_multiagent_config(framework_config) if framework_config else {}
         return get(environment_name, configuration=cfg)
 
+    if environment_name == ros_sync_env_name:
+        cfg = build_fhrossync_config(framework_config) if framework_config else {}
+        return get(environment_name, configuration=cfg)
+
     # LunarLander needs no framework-level config keys.
     return get(environment_name, configuration={})
 
@@ -1310,7 +1418,7 @@ def initialize_all_environments():
     expected = {
         py_sim_env_name, fh_sim_env_name, sync_sim_env_name, lunar_env_name,
         multi_sim_env_name, py_sim_colav_env_name, multi_policy_colav_env_name,
-        py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name,
+        py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name, ros_sync_env_name,
     }
     missing = expected - set(_Factory._environment_classes)
     if missing:

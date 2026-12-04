@@ -67,7 +67,15 @@ def test_towing_tank_multiagent_factory_passes_scoped_config(monkeypatch):
     captured = {}
 
     class _FakeEnvironment:
+        """
+        PySimTowingTankMultiAgentEnv stand-in recording its keyword arguments.
+        """
+
         def __init__(self, **kwargs):
+            """
+            Record the keyword arguments.
+            """
+
             captured.update(kwargs)
 
     monkeypatch.setattr(

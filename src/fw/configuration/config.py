@@ -183,12 +183,14 @@ CONFIG_PARAMETERS = {
     'ugent_b01_surrogate_config': {"ukc_percent": 379},
     # Towing tank through RosSync (env_type "FhRosSyncEnv", Model.ROS_SYNC). Needs the
     # ROSSYNC_DLL environment variable (full path of ManagedRosSync.dll). Connection:
-    # RosSync server host/port (rossync_port), timeouts [s], sensor-name suffixes
-    # ("" for the FastTime server; ManagedRosSync's own defaults are "_ANGLE"/"_RPM").
+    # RosSync server host/port; control_timeout [s]: maximum wait at every episode
+    # start for the tank to give control (the ACS positions the ship first, which
+    # can take minutes); step_timeout_per_tick [s]: maximum wait per message.
     # Required (None is refused); the values below are for the FastTime B01 server,
     # check them for the real tank:
     #   rudder_sign:  +1.0 if a positive RosSync rudder angle turns the ship to port, else -1.0
-    #                 (FastTime: -1.0, measured with diagnose_ros_sync on 2026-11-30).
+    #                 (IShip convention: positive turns to starboard, so -1.0; measured with
+    #                 diagnose_ros_sync against the FastTimeOstend release of 2026-12-04).
     #   tank_max_rpm: propeller rate [rpm] the tank maps RosSync value 1.0 to
     #                 (FastTime B01 model: RNMAX1 = 27.5 rps = 1650 rpm).
     # Thrust is sent as thrust * n_max_rpm / tank_max_rpm, n_max_rpm from
@@ -196,10 +198,8 @@ CONFIG_PARAMETERS = {
     'ros_sync_config': {
         "remote_ip": "127.0.0.1",
         "remote_port": 5000,
-        "connect_timeout": 20.0,
+        "control_timeout": 900.0,
         "step_timeout_per_tick": 1.0,
-        "rudder_sensor_suffix": "",
-        "propeller_sensor_suffix": "",
         "rudder_sign": -1.0,
         "tank_max_rpm": 1650.0,
     },

@@ -45,13 +45,11 @@ def _wrap_pi(angle: float) -> float:
 
 def ros_to_env_pose(x: float, y: float, psi_deg: float) -> Tuple[float, float, float]:
     """
-    RosSync pose to the framework frame, which is the towing-tank database frame
-    (contour, bathymetry, exercise start; heading 0 = +x, counter-clockwise).
-
-    RosSync positions are in that frame: the server mirrors FH's ship interface
-    (Y = -y, Psi = -heading) back onto it. Measured: the exercise start (20, 6, 30 deg
-    in BV_TT.inv) arrives as X = 20, Y = 6, Psi = 30 (FastTime server log), and the
-    ACS wall corners put the lock on the same side as the bathymetry mesh.
+    RosSync pose to the framework frame. ManagedRosSync's IShip uses the FH IShip
+    convention (y to port, z up, heading counter-clockwise from +x), which is the
+    framework's: the RosSync server autopilot converts the tank frame (y to
+    starboard, clockwise) with rossyncserver_signs_xyz = 1 -1 -1 (FastTimeOstend
+    release of 2026-12-04).
 
     Returns:
         (x [m], y [m], heading [rad] in [-pi, pi)).
@@ -64,9 +62,9 @@ def ros_to_env_velocity(u: float, v: float, yaw_rate_deg: float) -> Tuple[float,
     """
     RosSync ship-fixed velocities to the framework's body frame.
 
-    In the database frame (see ros_to_env_pose) ManagedRosSync's ship-fixed velocity
-    is x forward, y port, and the yaw rate is the heading's rate (counter-clockwise),
-    as in the framework (see fw.ships.vessel_state); only the units change.
+    ManagedRosSync's ship-fixed velocity is x forward, y port, and the yaw rate is
+    the heading's rate (counter-clockwise), as in the framework (see
+    fw.ships.vessel_state and ros_to_env_pose); only the units change.
 
     Returns:
         (u [m/s], v [m/s], r [rad/s]).
@@ -81,12 +79,15 @@ class RosSyncModel(DynamicsBase):
 
     step() sends the rudder angle and propeller rate, waits dt seconds of tank time
     and reads the body-fixed velocities back; ShipSimulator then takes the position
-    and heading from read_pose(). RosSync reports in the towing-tank database frame,
-    the framework's frame, at model scale (see ros_to_env_pose / ros_to_env_velocity).
+    and heading from read_pose(). RosSync reports in the IShip convention, the
+    framework's frame, at model scale (see ros_to_env_pose / ros_to_env_velocity).
+    When the tank takes control back during a step, step() returns at once with
+    the last state (see RosSyncBridge.control_ended).
 
     Commands:
       - Rudder: setDesiredAngle(rudder_sign * angle [deg]); rudder_sign = +1 if a
-        positive RosSync rudder angle turns the ship to port.
+        positive RosSync rudder angle turns the ship to port. In the IShip
+        convention a positive angle turns to starboard, so rudder_sign = -1.
       - Propeller: the RosSync value is a fraction of the tank's maximum propeller
         rate, so thrust (n / n_max_rpm, as for UGentB01Surrogate) is sent as
         thrust * n_max_rpm / tank_max_rpm, clipped to [-1, 1] (logged once).
