@@ -1,5 +1,6 @@
 import os
 import math
+import numbers
 import time
 import logging
 import threading
@@ -56,8 +57,9 @@ def _load_sync_app() -> None:
     Load the .NET (Core) runtime and ManagedRosSync on first use.
 
     Raises:
-        RuntimeError: ROSSYNC_DLL is unset or not a file, or another .NET runtime
-            (e.g. .NET Framework for SimSyncBridge) is already loaded in this process.
+        RuntimeError: ROSSYNC_DLL is unset or not a file, pythonnet is not installed,
+            or another .NET runtime (e.g. .NET Framework for SimSyncBridge) is already
+            loaded in this process.
     """
 
     global _SyncApp
@@ -70,7 +72,10 @@ def _load_sync_app() -> None:
             f"{ROSSYNC_DLL_ENV_VAR} must be the full path of ManagedRosSync.dll, got {dll_path!r}."
         )
 
-    import pythonnet
+    try:
+        import pythonnet
+    except ImportError as exc:
+        raise RuntimeError("RosSyncBridge needs pythonnet (pip install pythonnet) and the .NET 6 runtime.") from exc
     info = pythonnet.get_runtime_info()
     if info is None:
         pythonnet.load("coreclr")   # must come before "import clr"
@@ -251,8 +256,9 @@ class RosSyncBridge:
         if not (control_timeout > 0.0 and step_timeout_per_tick > 0.0):
             raise ValueError(f"Timeouts must be positive, got control_timeout={control_timeout}, "
                              f"step_timeout_per_tick={step_timeout_per_tick}.")
-        if not 0 < int(remote_port) <= 65535:
-            raise ValueError(f"remote_port must be in 1..65535, got {remote_port}.")
+        if (isinstance(remote_port, bool) or not isinstance(remote_port, numbers.Integral)
+                or not 0 < remote_port <= 65535):
+            raise ValueError(f"remote_port must be an integer in 1..65535, got {remote_port!r}.")
 
         self._ship_model = ship_model
         self._remote = (str(remote_ip), int(remote_port))

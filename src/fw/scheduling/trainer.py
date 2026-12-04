@@ -9,6 +9,7 @@ from enum import Enum
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Any, Optional
+from fw.dynamics.dynamics_model import Model
 from fw.configuration.env_factory import (
     resolve_environment_name,
     py_sim_env_name,
@@ -303,6 +304,13 @@ class Trainer:
                         other_env_name=policy_name,
                     )
 
+                    if (self._config["live_animation"]
+                            and getattr(gym_env, "dynamics_model", None) == Model.ROS_SYNC):
+                        logger.warning(
+                            "live_animation is on for the towing tank: drawing between steps lengthens "
+                            "every step beyond the trained %s s (the tank runs in real time). Turn it off "
+                            "for tank runs, or check the step-grid warnings in FastTime first.",
+                            getattr(gym_env, "time_step", "?"))
                     env_summary = self._agent_mgr.visualize_trained_agent(
                         num_episodes=1,
                         live_animation=self._config["live_animation"],

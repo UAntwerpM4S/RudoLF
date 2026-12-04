@@ -95,7 +95,7 @@ class AgentManagerSimple:
                     edgecolor='brown',
                     facecolor='none',
                     lw=2,
-                    label='Western Scheldt'
+                    label=getattr(env, 'OVERALL_CONTOUR_LABEL', 'Western Scheldt')
                 )
             )
 

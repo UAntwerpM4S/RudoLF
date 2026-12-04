@@ -832,6 +832,64 @@ def test_first_wait_after_handover_survives_the_reconnect_gap(fake_net):
     bridge.dispose()
 
 
+def test_model_refuses_non_finite_commands(fake_net):
+    """
+    A NaN rudder or thrust (e.g. a NaN policy output) raises before anything is sent.
+    """
+
+    bridge = _connected_bridge()
+    model = _model(bridge)
+    ship = fake_net.instances[0].own_ship
+    before = {k: dict(v) for k, v in ship.control_action.items()}
+    for rudder, thrust in ((float("nan"), 0.5), (0.0, float("nan")), (float("inf"), 0.5)):
+        with pytest.raises(ValueError, match="non-finite"):
+            model.send_commands(rudder, thrust)
+    assert ship.control_action == before
+    bridge.dispose()
+
+
+def test_model_refuses_non_finite_sensor_values(fake_net):
+    """
+    A NaN actuator reading at the handover raises; nothing is sent.
+    """
+
+    bridge = _connected_bridge()
+    app = fake_net.instances[0]
+    app.paused = True
+    time.sleep(0.05)
+    app.own_ship.position.RudderSensors["RUDDER_1"] = float("nan")
+    with pytest.raises(ValueError, match="non-finite"):
+        _model(bridge).measured_actuators()
+    app.paused = False
+    bridge.dispose()
+
+
+def test_bridge_refuses_a_non_integer_port():
+    """
+    A fractional or boolean port is refused, not truncated.
+    """
+
+    for port in (5000.7, True, "5000"):
+        with pytest.raises(ValueError, match="remote_port"):
+            RosSyncBridge(ShipModel.B01, remote_port=port)
+
+
+def test_missing_pythonnet_fails_with_a_clear_message(monkeypatch, tmp_path):
+    """
+    Without pythonnet, loading raises the documented RuntimeError, not ImportError.
+    """
+
+    import sys
+
+    dll = tmp_path / "ManagedRosSync.dll"
+    dll.write_bytes(b"")
+    monkeypatch.setattr(ros_sync_bridge, "_SyncApp", None)
+    monkeypatch.setenv(ros_sync_bridge.ROSSYNC_DLL_ENV_VAR, str(dll))
+    monkeypatch.setitem(sys.modules, "pythonnet", None)
+    with pytest.raises(RuntimeError, match="pythonnet"):
+        ros_sync_bridge._load_sync_app()
+
+
 def test_missing_dll_fails_with_a_clear_message(monkeypatch):
     """
     Without ROSSYNC_DLL, loading raises naming the variable.
@@ -985,6 +1043,38 @@ def test_episode_takes_over_bumplessly_and_hands_control_back(fake_net):
 
     env.reset(seed=0)
     assert (env.phys_sim.state.x, env.phys_sim.state.y) == pytest.approx((12.0, 0.0), abs=0.1)
+    bridge.dispose()
+
+
+def test_nan_action_is_never_sent_to_the_tank(fake_net):
+    """
+    env.step with a NaN action raises before the tank receives anything.
+    """
+
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge)
+    env.reset(seed=0)
+    ship = fake_net.instances[0].own_ship
+    before = {k: dict(v) for k, v in ship.control_action.items()}
+    with pytest.raises(ValueError, match="non-finite"):
+        env.step(np.array([np.nan, np.nan], dtype=np.float32))
+    assert ship.control_action == before
+    bridge.dispose()
+
+
+def test_handover_outside_the_ship_limits_is_a_warning(fake_net, caplog):
+    """
+    A propeller stopped at the handover is below min_thrust: the clipped value is
+    commanded and a warning (not info) says so.
+    """
+
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((30.0, 5.0, 0.0, 0.0),))
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge)
+    with caplog.at_level(logging.WARNING):
+        env.reset(seed=0)
+    assert any("outside the ship's limits" in r.message for r in caplog.records)
+    assert float(env.performed_action[1]) == pytest.approx(env.ship.specifications.min_thrust)
     bridge.dispose()
 
 
@@ -1238,6 +1328,31 @@ def test_tank_geometry_matches_the_fh_database():
     assert env.ship_in_open_water(np.array([133.0, 0.0]))
     for cp in env.checkpoints:
         assert env.ship_in_open_water(cp["pos"])
+
+
+def test_multi_agent_env_has_the_same_lock():
+    """
+    PySimTowingTankMultiAgentEnv with the towing-tank contours gets the same water
+    polygon (lock as a dry island), and its rangefinder sees the lock.
+    """
+
+    from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+
+    env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+                                       target_pos=np.array(TOWING_TANK_TARGET_POS), **_TANK_FILES)
+    assert env.polygon_shape.area == pytest.approx(_b01_tank_env().polygon_shape.area)
+    assert not env.ship_in_open_water(np.array([133.0, -6.5]))
+    assert env.OVERALL_CONTOUR_LABEL == "Overall contour"
+
+    env.reset(seed=0)
+    env.collision_entities = []
+    env._rebuild_polar_scan_geometries()
+    env.ship_pos = np.array([120.0, -6.5], dtype=np.float32)
+    env.phys_sim.state.heading = 0.0
+    forward = int(np.argmax(env._polar_rel_dirs[:, 0]))
+    closeness = float(env._get_polar_scan()[forward])
+    distance = (1.0 - closeness / env.polar_obs_max) * env.polar_max_range
+    assert distance == pytest.approx(7.0, abs=0.5)   # lock at x = 127, not the end wall at x = 150
 
 
 def test_hatched_area_is_the_ring_around_the_tank_plus_the_island():

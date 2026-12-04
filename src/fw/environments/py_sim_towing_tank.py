@@ -15,7 +15,7 @@ from shapely import LineString
 from typing import Dict, List, Optional, Tuple
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
-from fw.environments.tools import create_checkpoints_from_simple_path
+from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
 from fw.ships.ship_factory import (create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel,
                                    MODEL_SCALE_SHIP_MODELS)
 from fw.ships.vessel_state import VesselState
@@ -75,12 +75,6 @@ EPSILON = 1e-9
 # The towing tank is closed, so its long walls (which lie on the bounding box)
 # must not be taken for cut-offs.
 NO_CUTOFF_CONTOURS = frozenset({"env_towing_tank_depth.csv"})
-
-# Dry islands per depth-contour file, each an (N, 2) x, y CSV, subtracted from the
-# water polygon (FH database: the lock structure in TowingTankWithLock).
-CONTOUR_ISLANDS: Dict[str, Tuple[str, ...]] = {
-    "env_towing_tank_depth.csv": ("env_towing_tank_lock.csv",),
-}
 
 # Episode start with Model.ROS_SYNC: the tank's actual position further than this
 # from the configured start_pos is logged (the checkpoints are built from start_pos).
@@ -142,7 +136,8 @@ def calculate_perpendicular_lines(
 
 class PySimTowingTankEnv(BaseEnv):
     """
-    Ship navigation environment on the Western Scheldt map (full scale).
+    Ship navigation environment in the towing tank (model scale, FH database
+    geometry: walls as banks, the lock as a dry island).
 
     Supports the Python dynamics models (Fossen, Nomoto, UGentSurrogate,
     UGentB01Surrogate, UAntwerpSurrogate) and the external FH Simulator
@@ -162,6 +157,11 @@ class PySimTowingTankEnv(BaseEnv):
     """
     False: the env runs require_full_scale_ship at construction. That check is
     disabled and accepts every preset, also ShipModel.B01.
+    """
+
+    OVERALL_CONTOUR_LABEL: str = "Overall contour"
+    """
+    Legend label of the overall contour in plots.
     """
 
 
@@ -585,8 +585,7 @@ class PySimTowingTankEnv(BaseEnv):
         # Load obstacles and overall map shapes
         self.overall = load_csv_strict(self.overall_contour)
         self.obstacles = load_csv_strict(self.depth_contour)
-        self.islands = [load_csv_strict(name)
-                        for name in CONTOUR_ISLANDS.get(os.path.basename(str(self.depth_contour)), ())]
+        self.islands = [load_csv_strict(name) for name in contour_islands(self.depth_contour)]
         self.polygon_shape = Polygon(self.obstacles, holes=self.islands)
         if not self.polygon_shape.is_valid:
             raise ValueError(f"Water polygon of {self.depth_contour} (with its islands) is not valid: "
@@ -1338,9 +1337,14 @@ class PySimTowingTankEnv(BaseEnv):
         position, heading, surge, sway and yaw rate, and the actuators at the tank's
         measured rudder angle and propeller rate (clipped to the ship's limits;
         initial_thrust does not apply). Those values are commanded right after the
-        tank gives control, so the handover keeps the actuators where they are. The checkpoints
+        tank gives control, so the handover keeps the actuators where they are, except
+        where they lie outside the ship's limits (e.g. propeller below min_thrust):
+        then the clipped value is commanded and a warning is logged. The checkpoints
         stay those built from start_pos; a larger offset than
         ROS_START_POSITION_TOLERANCE is logged.
+
+        Raises:
+            ValueError: The tank reports non-finite actuator values (nothing is sent).
         """
 
         x, y, heading, u, v, r = self.dynamics.read_state()
@@ -1354,8 +1358,9 @@ class PySimTowingTankEnv(BaseEnv):
         rudder = float(np.clip(measured_rudder, -specs.max_rudder_angle, specs.max_rudder_angle))
         thrust = float(np.clip(measured_thrust, specs.min_thrust, specs.max_thrust))
         if (rudder, thrust) != (measured_rudder, measured_thrust):
-            logger.info("Towing tank: measured rudder %.2f deg / thrust %.3f clipped to %.2f deg / %.3f.",
-                        np.degrees(measured_rudder), measured_thrust, np.degrees(rudder), thrust)
+            logger.warning("Towing tank: measured rudder %.2f deg / thrust %.3f outside the ship's limits; "
+                           "commanding %.2f deg / %.3f at the handover.",
+                           np.degrees(measured_rudder), measured_thrust, np.degrees(rudder), thrust)
         self.dynamics.send_commands(rudder, thrust)
         self._fh_sim.engage()
 
@@ -1925,7 +1930,7 @@ class PySimTowingTankEnv(BaseEnv):
         polygon_patch = patches.Polygon(self.obstacles, closed=True, edgecolor='r',
                                         facecolor='none', lw=2, label='Waterway')
         overall_patch = patches.Polygon(self.overall, closed=True, edgecolor='brown',
-                                        facecolor='none', lw=2, label='Overall contour')
+                                        facecolor='none', lw=2, label=self.OVERALL_CONTOUR_LABEL)
         self.ax.add_patch(polygon_patch)
         self.ax.add_patch(overall_patch)
         for i, island in enumerate(self.islands):

@@ -278,7 +278,8 @@ class MatplotlibRenderer:
             if hasattr(env, "overall"):
                 ax.add_patch(patches.Polygon(
                     env.overall, closed=True,
-                    edgecolor="brown", facecolor="none", lw=2, label="Western Scheldt",
+                    edgecolor="brown", facecolor="none", lw=2,
+                    label=getattr(env, "OVERALL_CONTOUR_LABEL", "Western Scheldt"),
                 ))
             for i, island in enumerate(getattr(env, "islands", ())):
                 ax.add_patch(patches.Polygon(

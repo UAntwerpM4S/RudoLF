@@ -181,8 +181,14 @@ class RosSyncModel(DynamicsBase):
         """
         Set the desired rudder angle [rad, positive = port turn] on every rudder and
         the propeller-rate command (n / n_max_rpm) on every propeller.
+
+        Raises:
+            ValueError: A non-finite command (e.g. a NaN policy output); nothing is sent.
         """
 
+        if not (math.isfinite(float(rudder_angle)) and math.isfinite(float(thrust))):
+            raise ValueError(f"Refusing to send a non-finite command to the tank: rudder {rudder_angle!r} rad, "
+                             f"thrust {thrust!r}.")
         ship = self._engine.ship_interface
         rudder_deg = self.rudder_command_deg(rudder_angle)
         for rudder in ship.getRudderControls():
@@ -195,11 +201,17 @@ class RosSyncModel(DynamicsBase):
         """
         The tank's actual (rudder angle [rad, positive = port turn], thrust n / n_max_rpm),
         averaged over the rudders and propellers, unclipped.
+
+        Raises:
+            ValueError: A sensor reports a non-finite value.
         """
 
         ship = self._engine.ship_interface
         rudders_deg = [float(r.getActualAngle()) for r in ship.getRudderControls()]
         fractions = [float(p.getActualRPS()) for p in ship.getPropellerControls()]
+        if not all(math.isfinite(value) for value in rudders_deg + fractions):
+            raise ValueError(f"The tank reports non-finite actuator values: rudders {rudders_deg} deg, "
+                             f"propellers {fractions}.")
         rudder = self.rudder_sign * math.radians(sum(rudders_deg) / len(rudders_deg))
         thrust = (sum(fractions) / len(fractions)) * self.tank_max_rpm / self.n_max_rpm
         return rudder, thrust
