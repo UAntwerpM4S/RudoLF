@@ -1354,7 +1354,9 @@ class PySimTowingTankEnv(BaseEnv):
         where they lie outside the ship's limits (e.g. propeller below min_thrust):
         then the clipped value is commanded and a warning is logged. The checkpoints
         stay those built from start_pos; a larger offset than
-        ROS_START_POSITION_TOLERANCE is logged.
+        ROS_START_POSITION_TOLERANCE is logged, and checkpoints the ship is already
+        past are skipped (the tank's run-up can end beyond start_pos), see
+        _skip_passed_checkpoints.
 
         Raises:
             ValueError: The tank reports non-finite actuator values (nothing is sent).
@@ -1385,8 +1387,32 @@ class PySimTowingTankEnv(BaseEnv):
         self.ship_heading = heading
         self.performed_action = self.phys_sim.actuators.current_actuator_state.copy()
         self.previous_action = self.performed_action.copy()
+        self._skip_passed_checkpoints()
         self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), heading)
         self.velocities = u
+
+    def _skip_passed_checkpoints(self) -> None:
+        """
+        Advance checkpoint_index past the checkpoints the ship is already beyond: a
+        checkpoint counts as passed when the ship lies ahead of it along the segment
+        leading to it (previous -> checkpoint). The target is never skipped. Used at
+        the towing-tank handover, where the ship can start well past start_pos; the
+        policy would otherwise steer back to a checkpoint behind it.
+        """
+
+        first = self.checkpoint_index
+        last = len(self.checkpoints) - 1
+        while self.checkpoint_index < last:
+            cp = self.checkpoints[self.checkpoint_index]["pos"]
+            prev = self.checkpoints[self.checkpoint_index - 1]["pos"]
+            if float(np.dot(self.ship_pos - cp, cp - prev)) <= 0.0:
+                break
+            self.checkpoint_index += 1
+
+        if self.checkpoint_index != first:
+            logger.warning("Towing tank: the ship starts past checkpoint(s) %d..%d; the episode starts at "
+                           "checkpoint %d (%.2f, %.2f).", first, self.checkpoint_index - 1, self.checkpoint_index,
+                           *self.checkpoints[self.checkpoint_index]["pos"])
 
     def _get_obs(self) -> np.ndarray:
         """

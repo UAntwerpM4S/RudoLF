@@ -1372,3 +1372,26 @@ def test_hatched_area_is_the_ring_around_the_tank_plus_the_island():
     assert any(p.contains(Point(133.0, -6.5)) for p in hatched)
     assert not any(p.contains(Point(133.0, 6.5)) for p in hatched)
     assert not any(p.contains(Point(50.0, 0.0)) for p in hatched)
+
+
+@pytest.mark.parametrize("handover, first_checkpoint", [
+    ((51.54, 3.33), (55.0, 0.0)),   # FastTime B01_unified: run-up ends ~21 m past start_pos
+    ((30.0, 5.0), (40.0, 5.0)),     # handover at start_pos: nothing skipped
+    ((12.0, 0.0), (40.0, 5.0)),     # before start_pos: nothing skipped
+])
+def test_episode_starts_at_the_first_checkpoint_ahead_of_the_handover(fake_net, handover, first_checkpoint):
+    """
+    The checkpoints are built from start_pos; if the tank hands over past some of
+    them, those are skipped so the policy does not steer back to a checkpoint behind
+    the ship.
+    """
+
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((handover[0], handover[1], 0.0, 0.3),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge)
+    env.reset(seed=0)
+    current = env.checkpoints[env.checkpoint_index]["pos"]
+    assert tuple(current) == pytest.approx(first_checkpoint, abs=1e-3)
+    assert env.checkpoint_index >= 1
+    bridge.dispose()
