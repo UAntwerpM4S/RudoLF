@@ -37,9 +37,22 @@ from fw.dynamics.nomoto import Nomoto
 logger = logging.getLogger(__name__)
 
 
+# Checkpoint distances [m], model scale: the Western Scheldt values of PySimEnv (the
+# env this one is derived from; py_sim_env: 350 m and 2000 m for a 110 m ship)
+# divided by about 25 (B01, L = 4.32 m), so the observations see the same distances
+# in ship lengths. CHECKPOINTS_DISTANCE is the
+# maximum spacing between checkpoints (longer path segments are split), sets the
+# half-values of the checkpoint-distance observations and the cross-track
+# termination (2 x 14 m = 28 m, wider than the tank: the bank check ends the episode
+# first, as in the Western Scheldt).
+MAX_CHECKPOINTS_DISTANCE = 80
+CHECKPOINTS_DISTANCE = 14
+
+# Cross-track error [m] that maps to 0.5 in the observation: 50 m in the Western
+# Scheldt (0.45 L), scaled the same way.
+CROSS_TRACK_HALF_VALUE = 2.0
+
 # Grid limits
-MAX_CHECKPOINTS_DISTANCE = 2000
-CHECKPOINTS_DISTANCE = 350
 MIN_GRID_POS = -10
 MAX_GRID_POS = 150
 
@@ -1422,7 +1435,7 @@ class PySimTowingTankEnv(BaseEnv):
         norm_cross_error = self._logarithmic_scaling(
             value=self._distance_from_point_to_line(self.ship_pos, prev_chkp_pos, current_chkp_pos),
             value_range=(0, MAX_CHECKPOINTS_DISTANCE),
-            half_value=50.0)
+            half_value=CROSS_TRACK_HALF_VALUE)
 
         track_vec = current_chkp_pos - prev_chkp_pos
         ship_vec = self.ship_pos - prev_chkp_pos
