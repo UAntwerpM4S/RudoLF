@@ -152,7 +152,7 @@ CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander", "PySimTowingTankEnv",
     # "FhRosSyncEnv".
-    'env_type': ["PySimTowingTankEnv"],
+    'env_type': ["PySimTowingTankMultiAgentEnv"],
     'profile': "ugent_b01_surrogate_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"
     'action': "train",  # Valid action values: "train", "visualize", "evaluate_reward"

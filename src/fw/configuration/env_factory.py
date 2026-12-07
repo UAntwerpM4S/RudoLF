@@ -908,7 +908,7 @@ class PySimTowingTankMultiAgentEnvironment(BaseEnvironment):
             pathfollowing_encounter_steps=self.configuration.get("pathfollowing_encounter_steps", 50),
             skip_tail_segments=self.configuration.get("skip_tail_segments", 5),
             random_segment_start=self.configuration.get("random_segment_start", True),
-            minimal_path_render=self.configuration.get("minimal_path_render", False),
+            minimal_path_render=True,
         )
 
 

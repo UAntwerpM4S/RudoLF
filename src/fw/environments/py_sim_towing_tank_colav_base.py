@@ -18,6 +18,8 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import numpy as np
 
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
+
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely.geometry import Point
@@ -54,7 +56,7 @@ EPSILON = 1e-9
 
 
 
-class PySimTowingTankColavBaseEnv(PySimBaseEnv):
+class PySimTowingTankColavBaseEnv(PySimTowingTankEnv):
     """
     Base collision avoidance environment. Extends PySimBaseEnv with scenario
     generation (obstacles, TS encounters), entity advancement along checkpoints,
@@ -87,7 +89,7 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
 
     def __init__(
             self,
-            render_mode: Optional[str] = None,
+            render_mode: Optional[str] = "human",
             time_step: float = 1,
             max_steps: int = 1500,
             verbose: Optional[bool] = None,
@@ -162,9 +164,9 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
 
         # Scenario measurement parameters
         self.enable_variable_ship_size = bool(enable_variable_ship_size)
-        self.static_ship_radius = 20
-        self.static_ship_radius_min = 20.0
-        self.static_ship_radius_max = 40.0 if self.enable_variable_ship_size else self.static_ship_radius_min
+        self.static_ship_radius = 2
+        self.static_ship_radius_min = 2.0
+        self.static_ship_radius_max = 3.0 
         self.static_ship_radii = []
         self.static_ship_segment_margin_frac = 0.1
         self.static_cte_half_value = 15.0
@@ -172,7 +174,7 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
         self.collision_entities = []
         self.obstacle_count = 0
         self.obstacle_pos = None
-        self.static_ship_lateral_max = 100.0
+        self.static_ship_lateral_max = 1.0
 
         # Obstacle population (how many TS per episode)
         self.obstacle_population = obstacle_population if obstacle_population is not None else [0, 1, 2, 3]
@@ -190,11 +192,11 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
         self.scenario_obstacle_level = str(scenario_obstacle_level) if scenario_obstacle_level is not None else "episode"
 
         # OS and TS speed configuration
-        self.os_nominal_speed = 2.0
+        self.os_nominal_speed = 0.8
         self.overtaking_ts_v_min = 1.0
         self.overtaking_ts_v_max = self.os_nominal_speed - 0.3
-        self.headon_ts_v_min = self.os_nominal_speed
-        self.headon_ts_v_max = self.os_nominal_speed
+        self.headon_ts_v_min = self.os_nominal_speed - 0.2
+        self.headon_ts_v_max = self.os_nominal_speed + 0.2
         self.crossing_ts_v_min = 1.0
         self.crossing_ts_v_max = 5.0
         self.crossing_activation_margin = 0.0
@@ -303,7 +305,6 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
             ship_model=ship_model,
             wind=wind,
             current=current,
-            minimal_path_render=minimal_path_render,
             ugent_surrogate_config=ugent_surrogate_config,
             ugent_b01_surrogate_config=ugent_b01_surrogate_config,
         )
@@ -571,6 +572,8 @@ class PySimTowingTankColavBaseEnv(PySimBaseEnv):
             },
         }
 
+        self.render()
+        
         # Gymnasium contract: max-steps and focused-encounter cut-offs are
         # truncated (bootstrap V(s')); collisions and success are terminated.
         return obs, float(reward), bool(terminated), bool(truncated), info

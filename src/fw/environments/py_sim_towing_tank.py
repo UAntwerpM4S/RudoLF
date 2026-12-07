@@ -180,7 +180,7 @@ class PySimTowingTankEnv(BaseEnv):
 
     def __init__(
             self,
-            render_mode: Optional[str] = None,
+            render_mode: Optional[str] = "human",
             time_step: float = 0.1,
             max_steps: int = 1500,
             verbose: Optional[bool] = None,
@@ -1593,7 +1593,7 @@ class PySimTowingTankEnv(BaseEnv):
             "truncations": truncated,
         }
 
-        #self.render()
+        self.render()
 
         # Gymnasium: time-limit cut-off is `truncated` (bootstrap V(s')), a real end is
         # `terminated`; mirrored in `info` for the framework's own agents.
@@ -1992,8 +1992,8 @@ class PySimTowingTankEnv(BaseEnv):
         Draw the ship and heading (human render mode only), using blitting where possible.
         """
 
-        #if self.render_mode != 'human':
-        #    return
+        if self.render_mode != 'human':
+            return
 
         if self.initialize_plots and not hasattr(self, 'ship_plot'):
             self._initialize_rendering()

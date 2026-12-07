@@ -295,10 +295,10 @@ class ScenarioBuilder:
         env._seg_normals = np.asarray(seg_normals, dtype=np.float32)
         env._seg_cp_end_indices = np.asarray(seg_cp_end_indices, dtype=np.int32)
 
-        # Dynamic TS never spawn on the first 2 or last 5 segments.
+        # Dynamic TS never spawn on the first 10 or last 0 segments.
         n = len(env._seg_lengths)
         if n > 5:
-            env._eligible_dynamic_seg_indices = np.arange(2, n - 5, dtype=np.int32)
+            env._eligible_dynamic_seg_indices = np.arange(10, n, dtype=np.int32)
         else:
             env._eligible_dynamic_seg_indices = np.arange(n, dtype=np.int32)
 
@@ -617,7 +617,7 @@ class ScenarioBuilder:
         # against the path, so positive path_offset (+normal) is the TS's
         # starboard and the OS's port side.
         mean_shift = float(getattr(env, "headon_lateral_mean", 0.0))
-        jitter = float(getattr(env, "headon_lateral_jitter", 0.0))
+        jitter = float(getattr(env, "headon_lateral_jitter", 2.0))
         lat = mean_shift + (float(env._rng.uniform(-jitter, jitter)) if jitter > 0.0 else 0.0)
         spawn_pos = pa + tangent * (t_spawn * seg_len) + normal * lat
         ts_heading = float(math.atan2(reverse_tangent[1], reverse_tangent[0]))

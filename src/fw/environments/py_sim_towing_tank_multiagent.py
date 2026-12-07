@@ -39,7 +39,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
     def __init__(
             self,
-            render_mode: Optional[str] = None,
+            render_mode: Optional[str] = "human",
             time_step: float = 1,
             max_steps: int = 1500,
             verbose: Optional[bool] = None,
@@ -68,12 +68,12 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
             # Focused-encounter training configuration
             focused_encounter_mode: bool = True,
             train_encounter_prob: float = 1.0,
-            train_encounter_cooldown: int = 150,
-            eval_encounter_prob: float = 0.004,
-            eval_encounter_cooldown: int = 500,
-            post_encounter_steps: int = 150,
-            pathfollowing_encounter_steps: int = 50,
-            skip_tail_segments: int = 5,
+            train_encounter_cooldown: int = 1,
+            eval_encounter_prob: float = 1.0,
+            eval_encounter_cooldown: int = 1,
+            post_encounter_steps: int = 1,
+            pathfollowing_encounter_steps: int = 1,
+            skip_tail_segments: int = 1,
             random_segment_start: bool = True,
             minimal_path_render: bool = False,
             **kwargs,
@@ -139,11 +139,11 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         self.polar_scan_cached = None
         self.polar_n_sectors = 54
         self.polar_fov = np.radians(270)
-        self.polar_max_range = 750.0
-        self.polar_obs_max = 0.1 * self.polar_max_range / 250
-        self.distance_penalty_start = 100
-        self.distance_penalty_peak = 40
-        self.distance_penalty_max = 5.0
+        self.polar_max_range = 2.0
+        self.polar_obs_max = 0.1 * self.polar_max_range / 2
+        self.distance_penalty_start = 2.0
+        self.distance_penalty_peak = 1.0
+        self.distance_penalty_max = 0.5
 
         # Overtaking TS speed range (m/s)
         self.overtaking_ts_v_min = 1.0
@@ -179,7 +179,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
         # encounter_range = polar_max_range
         super().__init__(
-            render_mode=render_mode,
+            render_mode="human",
             time_step=time_step,
             max_steps=max_steps,
             verbose=verbose,
