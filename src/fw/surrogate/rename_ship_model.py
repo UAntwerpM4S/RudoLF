@@ -5,7 +5,8 @@ e.g. after the Tripoli of the surrogates became ShipModel.TRIPOLI_38:
     python -m fw.surrogate.rename_ship_model --from TRIPOLI --to TRIPOLI_38 \\
         fw/checkpoints/best_surrogate_tripoli_*.pth data/tripoli_*.npz
 
-Only the ship_model entry changes. A file whose stored ship model is not
+Wildcards (*, ?) are expanded here too, so the command also works in
+Windows cmd / PowerShell. Only the ship_model entry changes. A file whose stored ship model is not
 --from is refused (nothing is written), so a run can be repeated safely. Each
 file is replaced atomically; the original is kept as <file>.bak unless
 --no-backup is given.
@@ -13,6 +14,7 @@ file is replaced atomically; the original is kept as <file>.bak unless
 
 import os
 import sys
+import glob
 import shutil
 import argparse
 
@@ -95,11 +97,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--from", dest="old", required=True, choices=[m.name for m in ShipModel])
     parser.add_argument("--to", dest="new", required=True, choices=[m.name for m in ShipModel])
     parser.add_argument("--no-backup", action="store_true", help="do not keep <file>.bak")
-    parser.add_argument("files", nargs="+", type=Path, help=".pth checkpoints and/or .npz datasets")
+    parser.add_argument("files", nargs="+", help=".pth checkpoints and/or .npz datasets (wildcards allowed)")
     args = parser.parse_args(argv)
 
     refused: List[str] = []
-    for path in args.files:
+    paths: List[Path] = []
+    for pattern in args.files:
+        if glob.has_magic(pattern):
+            matches = sorted(glob.glob(pattern))
+            if not matches:
+                refused.append(f"{pattern}: no matching file.")
+                print(refused[-1], file=sys.stderr)
+            paths.extend(Path(m) for m in matches)
+        else:
+            paths.append(Path(pattern))
+    for path in paths:
         try:
             if path.suffix == ".pth":
                 rename_checkpoint(path, args.old, args.new, backup=not args.no_backup)

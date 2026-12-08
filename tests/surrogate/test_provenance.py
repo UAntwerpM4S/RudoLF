@@ -140,3 +140,20 @@ def test_rename_ship_model_in_checkpoint_and_dataset(tmp_path):
     assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", "--no-backup", str(ckpt_path)]) == 1
     assert ckpt_path.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["best.pth", "best.pth.bak", "data.npz", "data.npz.bak"]
+
+
+def test_rename_ship_model_expands_wildcards_itself(tmp_path):
+    """
+    Wildcards are expanded by the script (Windows shells do not); a pattern without matches is refused.
+    """
+
+    import torch
+    from fw.surrogate.rename_ship_model import main
+
+    for name in ("best_surrogate_tripoli_clean.pth", "best_surrogate_tripoli_full.pth"):
+        torch.save({"ship_model": "TRIPOLI"}, tmp_path / name)
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", "--no-backup",
+                 str(tmp_path / "best_surrogate_tripoli_*.pth")]) == 0
+    for name in ("best_surrogate_tripoli_clean.pth", "best_surrogate_tripoli_full.pth"):
+        assert torch.load(tmp_path / name, weights_only=False)["ship_model"] == "TRIPOLI_38"
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(tmp_path / "nothing_*.npz")]) == 1
