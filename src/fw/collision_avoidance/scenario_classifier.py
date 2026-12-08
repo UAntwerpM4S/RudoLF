@@ -60,6 +60,12 @@ def _normalize_angle(angle: float) -> float:
     return float((angle + math.pi) % (2.0 * math.pi) - math.pi)
 
 
+def _relative_bearing(os_pos: np.ndarray, os_heading: float, ts_pos: np.ndarray) -> float:
+    dx = float(ts_pos[0] - os_pos[0])
+    dy = float(ts_pos[1] - os_pos[1])
+    return _normalize_angle(math.atan2(dy, dx) - os_heading)
+
+
 class ScenarioClassifier:
     """
     Classifies COLREG encounter scenarios.
@@ -183,7 +189,7 @@ class ScenarioClassifier:
 
         self._last_entities = collision_entities
 
-        ts_idx = self._select_ts(os_pos, collision_entities)
+        ts_idx = self._select_ts(os_pos, os_heading, collision_entities)
         self._tracked_ts = ts_idx
 
         if ts_idx is None:
@@ -316,28 +322,44 @@ class ScenarioClassifier:
             return None
         return _BUILDER_TO_EXTENDED.get(raw)
 
-    def _select_ts(self, os_pos: np.ndarray, collision_entities: list) -> Optional[int]:
+    def _select_ts(
+        self,
+        os_pos: np.ndarray,
+        os_heading: float,
+        collision_entities: list,
+    ) -> Optional[int]:
         """
-        Pick the nearest dynamic TS within classify_range. The tracked TS is kept
-        while within forget_range, so it does not flicker in and out of range.
+        Pick the nearest dynamic TS within classify_range and 90 degrees ahead.
+        Keep the tracked TS through 135 degrees while it remains within
+        forget_range, matching the polar scan's 270-degree field of view.
         """
 
         if not collision_entities:
             return None
 
-        # Keep current if still in forget range
+        forward_sector = math.pi / 2.0
+        scan_half_fov = 3.0 * math.pi / 4.0
+        # Account for rounding in the entities' float32 positions at the boundaries.
+        angle_tolerance = 1e-6
+
+        # Keep current through the wider sector to avoid boundary flicker.
         if self._tracked_ts is not None and self._tracked_ts < len(collision_entities):
             ts = collision_entities[self._tracked_ts]
             if ts.is_dynamic and ts.distance_to_point(os_pos) <= self.forget_range:
-                return self._tracked_ts
+                rel_bearing = _relative_bearing(os_pos, os_heading, ts.get_position())
+                if abs(rel_bearing) <= scan_half_fov + angle_tolerance:
+                    return self._tracked_ts
 
-        # Find nearest dynamic TS within classify range
+        # New targets must enter through the narrower forward sector.
         best_idx, best_dist = None, self.classify_range
         for i, e in enumerate(collision_entities):
             if not e.is_dynamic:
                 continue
             d = e.distance_to_point(os_pos)
-            if d <= best_dist:
+            if d > best_dist:
+                continue
+            rel_bearing = _relative_bearing(os_pos, os_heading, e.get_position())
+            if abs(rel_bearing) <= forward_sector + angle_tolerance:
                 best_dist = d
                 best_idx = i
 

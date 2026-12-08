@@ -160,7 +160,6 @@ class AgentManager:
             policy_labels=list(SCENARIO_LABELS),
             **self._hyperparameters,
         )
-        print(f"ciaoooooooooooooooooooo")
         # Reuse the PySimTowingTankEnv path-following policy as a frozen warm start.  Its
         # twelve-feature input is a strict prefix of the COLAV observation;
         # MultiPolicySingleAgent maps slot 0 to that prefix before inference.
