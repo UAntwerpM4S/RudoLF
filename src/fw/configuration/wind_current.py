@@ -334,8 +334,8 @@ def check_against_dynamics(spec: WindCurrentSpec, dynamics) -> None:
                   same_source=bool(dynamics.single_wind_current_source))
     randomizes = dynamics.engine_randomizes_wind()
     if randomizes is not None and randomizes != (spec.wind == RANDOM):
-        raise ValueError(f"{name}: wind='{spec.wind}', but its engine {'randomizes' if randomizes else 'does not '
-                         f'randomize'} the wind (random_wind={randomizes}).")
+        verb = "randomizes" if randomizes else "does not randomize"
+        raise ValueError(f"{name}: wind='{spec.wind}', but its engine {verb} the wind (random_wind={randomizes}).")
 
 
 def check_transfer_layout(source: WindCurrentSpec, target: WindCurrentSpec, source_name: str,
