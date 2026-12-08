@@ -335,6 +335,9 @@ class MatplotlibRenderer:
         ax.legend(loc="upper left", fontsize=7)
         ax.grid(True)
         ax.axis("equal")
+        # Use screen-style vertical coordinates for trajectory maps only:
+        # negative Y values appear at the top and positive values at the bottom.
+        ax.invert_yaxis()
 
     @classmethod
     def _plot_signal(

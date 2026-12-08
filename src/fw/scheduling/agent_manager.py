@@ -160,11 +160,11 @@ class AgentManager:
             policy_labels=list(SCENARIO_LABELS),
             **self._hyperparameters,
         )
-
-        # Reuse the PySimEnv path-following policy as a frozen warm start.  Its
+        print(f"ciaoooooooooooooooooooo")
+        # Reuse the PySimTowingTankEnv path-following policy as a frozen warm start.  Its
         # twelve-feature input is a strict prefix of the COLAV observation;
         # MultiPolicySingleAgent maps slot 0 to that prefix before inference.
-        pretrained_path_policy = Path(__file__).resolve().parents[2] / "models" / "PySimEnv_PPO_policy.zip"
+        pretrained_path_policy = Path(__file__).resolve().parents[2] / "models" / "PySimTowingTankEnv_PPO_policy.zip"
         if not pretrained_path_policy.is_file():
             raise FileNotFoundError(
                 f"Frozen path-following policy not found: {pretrained_path_policy}"

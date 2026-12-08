@@ -89,7 +89,7 @@ class PySimTowingTankColavBaseEnv(PySimTowingTankEnv):
 
     def __init__(
             self,
-            render_mode: Optional[str] = "human",
+            render_mode: Optional[str] = None,
             time_step: float = 1,
             max_steps: int = 1500,
             verbose: Optional[bool] = None,

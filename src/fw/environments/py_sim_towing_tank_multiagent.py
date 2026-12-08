@@ -39,7 +39,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
     def __init__(
             self,
-            render_mode: Optional[str] = "human",
+            render_mode: Optional[str] = None,
             time_step: float = 1,
             max_steps: int = 1500,
             verbose: Optional[bool] = None,
@@ -139,7 +139,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         self.polar_scan_cached = None
         self.polar_n_sectors = 54
         self.polar_fov = np.radians(270)
-        self.polar_max_range = 2.0
+        self.polar_max_range = 100.0
         self.polar_obs_max = 0.1 * self.polar_max_range / 2
         self.distance_penalty_start = 2.0
         self.distance_penalty_peak = 1.0
@@ -179,7 +179,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
         # encounter_range = polar_max_range
         super().__init__(
-            render_mode="human",
+            render_mode=None,
             time_step=time_step,
             max_steps=max_steps,
             verbose=verbose,
@@ -789,9 +789,9 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
             "Ship Trajectory",
             fontsize=22,
         )
-        self.ax.set_xlabel("X position [km]", fontsize=18)
-        self.ax.set_ylabel("Y position [km]", fontsize=18)
-        km_formatter = FuncFormatter(lambda v, _pos: f"{v / 1000:g}")
+        self.ax.set_xlabel("X position", fontsize=18)
+        self.ax.set_ylabel("Y position", fontsize=18)
+        km_formatter = FuncFormatter(lambda v, _pos: f"{v / 1:g}")
         self.ax.xaxis.set_major_formatter(km_formatter)
         self.ax.yaxis.set_major_formatter(km_formatter)
         self.ax.tick_params(axis="both", which="major", labelsize=16)
@@ -810,6 +810,10 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
             self.ax.set_ylim(float(ts_pos[1]) - half_y, float(ts_pos[1]) + half_y)
             self.ax.set_aspect("equal", adjustable="box")
             self.ax.autoscale(False)
+
+        # Match the trajectory plots: negative Y is at the top of the display.
+        # This must follow any explicit y-limit configuration above.
+        self.ax.invert_yaxis()            
 
     def _render_subclass(self, heading: float) -> None:
         """

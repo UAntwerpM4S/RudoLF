@@ -180,7 +180,7 @@ class PySimTowingTankEnv(BaseEnv):
 
     def __init__(
             self,
-            render_mode: Optional[str] = "human",
+            render_mode: Optional[str] = None,
             time_step: float = 0.1,
             max_steps: int = 1500,
             verbose: Optional[bool] = None,
