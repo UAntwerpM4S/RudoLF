@@ -38,7 +38,7 @@ are logged as warnings, conflicting ones raise a ValueError.
 import logging
 
 from dataclasses import dataclass, fields
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
 from fw.dynamics.dynamics_model import Model
 from fw.simulators.fh_exercise import FH_SCENARIOS, scenario_wind_current
@@ -338,9 +338,50 @@ def check_against_dynamics(spec: WindCurrentSpec, dynamics) -> None:
                          f'randomize'} the wind (random_wind={randomizes}).")
 
 
-def spec_or_default(spec: Optional[WindCurrentSpec]) -> WindCurrentSpec:
+def check_transfer_layout(source: WindCurrentSpec, target: WindCurrentSpec, source_name: str,
+                          target_name: str) -> None:
     """
-    `spec`, or the default (nothing observed or simulated) for None.
+    A policy transfers only between blocks that agree on which of observe_wind
+    and observe_current are "off" ("zeros" and "actual" share a layout). The
+    shape check of the policy cannot tell wind-only from current-only (both 2
+    slots), and the surge scale depends on observe_current.
+
+    Raises:
+        ValueError: If the two layouts differ.
     """
 
-    return spec if spec is not None else WindCurrentSpec()
+    def layout(spec: WindCurrentSpec) -> str:
+        """
+        The spec's observation settings, for the message.
+        """
+
+        return f"observe_wind={spec.observe_wind}, observe_current={spec.observe_current}"
+
+    if (source.observe_wind == OFF) != (target.observe_wind == OFF) or \
+            (source.observe_current == OFF) != (target.observe_current == OFF):
+        raise ValueError(
+            f"Block '{target_name}' reuses the policy of '{source_name}', but their wind/current observation "
+            f"layouts differ ('{source_name}': {layout(source)}; '{target_name}': {layout(target)}). Make both "
+            f"blocks agree on which of observe_wind and observe_current are '{OFF}' ('{ZEROS}' and '{ACTUAL}' "
+            f"share a layout).")
+
+
+def spec_or_default(spec: Union[WindCurrentSpec, Mapping, None]) -> WindCurrentSpec:
+    """
+    `spec` as a WindCurrentSpec: the default (nothing observed or simulated) for
+    None, a 'wind_current' dict merged over the default.
+
+    Raises:
+        TypeError: For any other type.
+        ValueError: Unknown keys or invalid values in a dict.
+    """
+
+    if spec is None:
+        return WindCurrentSpec()
+    if isinstance(spec, WindCurrentSpec):
+        return spec
+    if isinstance(spec, Mapping):
+        check_partial_config(spec)
+        return WindCurrentSpec.from_config({**WindCurrentSpec().as_dict(), **spec})
+    raise TypeError(f"wind_current must be a WindCurrentSpec, a '{CONFIG_KEY}' dict or None, e.g. {EXAMPLE}; "
+                    f"got {type(spec).__name__}.")

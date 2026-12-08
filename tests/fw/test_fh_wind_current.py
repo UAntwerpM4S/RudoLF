@@ -6,6 +6,7 @@ observation per WindCurrentSpec.
 """
 
 import os
+import logging
 import pytest
 import numpy as np
 
@@ -15,7 +16,7 @@ from fw.simulators import fh_sim_bridge
 from fw.ships.ship_factory import ShipModel
 from fw.simulators.fh_sim_bridge import FhSimBridge
 from fw.configuration.wind_current import WindCurrentSpec
-from fw.simulators.fh_exercise import EXERCISE_SUBDIR, FH_SCENARIOS
+from fw.simulators.fh_exercise import EXERCISE_SUBDIR, FH_SCENARIOS, exercise_wind_current
 from fw.simulators.fh_interface_utils import WIND_SCALE_MAX, draw_wind_field_transform
 
 # Ship model -> (file name part, shi, oev), as given for the DDShip exercises.
@@ -673,16 +674,59 @@ def test_read_state_in_framework_conventions():
     np.testing.assert_allclose(model.read_state(), [2250.0, -40.0, np.pi / 2, 2.0, 0.5, np.radians(0.5)])
 
 
-def test_generated_tripoli_exercise_equals_the_fh_file(tra, tmp_path):
+# The DDShip_Tripoli_scenario_<scenario>.tab exercises from FH (CRLF, no final newline). Besides the
+# template they only have a disabled old oev line, which the generated exercise leaves out.
+_TRIPOLI_FH_OLD_OEV = "**oev,d2b_inl.inv"
+
+
+def _tripoli_fh_exercise(wind: str, current: str) -> str:
     """
-    The Tripoli default windcurrent exercise differs from the Myzako one only in shi/oev.
+    FH's Tripoli exercise with the given wind and current line prefixes ("" or "**").
     """
 
-    expected = MYZAKO_DEFAULT_WINDCURRENT.replace("myzako_6DOF_34_3layers.shi", "deseo_5layers_25.shi") \
-                                         .replace("d2b_inl.inv", "Norrbin_0.5T.inv")
-    bridge = FhSimBridge(ship_model=ShipModel.TRIPOLI, fh_scenario="windcurrent", output_path=str(tmp_path / "out"))
-    assert Path(bridge.exercise_path).read_bytes() == expected.encode("ascii")
+    return "\r\n".join((
+        "shi,deseo_5layers_38.shi", _TRIPOLI_FH_OLD_OEV, "oev,Norrbin_0.5T.inv", " ",
+        "alg,DDSHIP_scenario1.inv", "ini,schelde.coordinate-systems.v30.xml", "kan,ECA_TGD_Duplex.inv",
+        "ecdis,default", "rad,ECATGDDuplex.cnt",
+        wind + "data,..\\win\\SW5.wind.v30.xml",
+        "data,..\\bod\\Duplex_005.sea-floor.v30.xml",
+        current + "data,..\\sne\\Duplex_005_-01h00HWstat_HwPros20190324_1704_3Dt.current.v30.xml",
+        "data,..\\tide\\Duplex_005_-01h00HWstat_HwPros20190324_1704_2Dt.tide.v30.xml",
+        "**col,ECA_TGD_Duplex_col.inv", "pos,DDShip_scenario1.xml", "sle,none.inv"))
+
+
+@pytest.mark.parametrize("scenario, fh_file", [
+    ("windcurrent", _tripoli_fh_exercise("", "")),
+    ("nowindnocurrent", _tripoli_fh_exercise("**", "**")),
+])
+def test_generated_tripoli_38_exercise_equals_the_fh_file(tra, tmp_path, scenario, fh_file):
+    """
+    The generated TRIPOLI_38 exercise equals FH's Tripoli exercise without its disabled old oev line.
+    """
+
+    lines = fh_file.split("\r\n")
+    assert lines.count(_TRIPOLI_FH_OLD_OEV) == 1
+    lines.remove(_TRIPOLI_FH_OLD_OEV)
+    bridge = FhSimBridge(ship_model=ShipModel.TRIPOLI_38, fh_scenario=scenario, output_path=str(tmp_path / "out"))
+    assert Path(bridge.exercise_path).read_bytes() == "\r\n".join(lines).encode("ascii")
+    assert exercise_wind_current(bridge.exercise_path) == FH_SCENARIOS[scenario]
     bridge.dispose()
+
+
+def test_tripoli_in_fh_uses_the_2_5m_ship_and_warns_once(tra, tmp_path, monkeypatch, caplog):
+    """
+    ShipModel.TRIPOLI stays allowed in FH (deseo_5layers_25.shi), with one warning
+    per process that the surrogates' Tripoli is TRIPOLI_38.
+    """
+
+    monkeypatch.setattr(fh_sim_bridge, "_WARNED_SHIPS", set())
+    with caplog.at_level(logging.WARNING, logger=fh_sim_bridge.__name__):
+        for _ in range(2):
+            bridge = FhSimBridge(ship_model=ShipModel.TRIPOLI, fh_scenario="windcurrent",
+                                 output_path=str(tmp_path / "out"))
+            assert Path(bridge.exercise_path).read_bytes().startswith(b"shi,deseo_5layers_25.shi\r\n")
+            bridge.dispose()
+    assert sum("TRIPOLI_38" in r.getMessage() for r in caplog.records) == 1
 
 
 def test_identical_exercise_is_not_rewritten(tra, tmp_path):

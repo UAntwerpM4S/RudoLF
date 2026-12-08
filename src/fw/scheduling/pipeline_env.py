@@ -4,7 +4,7 @@ Build pipeline environments without the factory cache and resolve block profiles
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from fw.surrogate.presets import get_preset
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
@@ -12,7 +12,7 @@ from fw.configuration.config import load_config_parameters
 from fw.configuration.profile_applier import apply_profile
 from fw.scheduling.run_spec import BLOCK_CONFIG_KEYS, PipelineBlock
 from fw.configuration.config_profile import ModelConfig, ProfileRegistry, VesselProfile
-from fw.configuration.wind_current import resolve_wind_current
+from fw.configuration.wind_current import SUPPORTED_ENVS, UNSUPPORTED_ENVS, WindCurrentSpec, resolve_wind_current
 
 from fw.configuration.env_factory import (
     resolve_environment_name,
@@ -152,12 +152,16 @@ def block_framework_config(block: PipelineBlock, profile: VesselProfile) -> Dict
     return framework_config
 
 
-def check_block_wind_current(block: PipelineBlock, framework_config: Dict[str, Any]) -> None:
+def check_block_wind_current(block: PipelineBlock, framework_config: Dict[str, Any]) -> Optional[WindCurrentSpec]:
     """
     The block's wind_current settings (config.py merged with the block's) against
     its environment and dynamics model (resolve_wind_current), before any block
     runs; the warnings come when the block's environment is built. An unknown
     environment is left to the block.
+
+    Returns:
+        The block's WindCurrentSpec, or None for an unknown environment or one
+        that does not use the settings (AirSim, LunarLander).
 
     Raises:
         ValueError: Legacy keys, invalid values or conflicting settings.
@@ -166,11 +170,12 @@ def check_block_wind_current(block: PipelineBlock, framework_config: Dict[str, A
     try:
         canonical_name = resolve_environment_name(block.env_type)
     except Exception:
-        return
+        return None
     try:
-        resolve_wind_current(framework_config, canonical_name, warn=False)
+        spec = resolve_wind_current(framework_config, canonical_name, warn=False)
     except ValueError as exc:
         raise ValueError(f"Block '{block.name}': {exc}") from exc
+    return spec if canonical_name in SUPPORTED_ENVS | UNSUPPORTED_ENVS else None
 
 
 def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str, Any], model: ModelConfig) -> None:

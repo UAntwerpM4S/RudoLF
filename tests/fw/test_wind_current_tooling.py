@@ -382,3 +382,147 @@ def test_ugent_accepts_only_the_tripoli_38_draft(ship_model, ok):
     else:
         with pytest.raises(ValueError, match="identified for the Tripoli"):
             build()
+
+
+WIND_ONLY = dict(OFF, observe_wind="zeros")
+CURRENT_ONLY = dict(OFF, observe_current="zeros")
+
+
+@pytest.mark.parametrize("transfer", [{"from_block": "b0"}, None])
+def test_preflight_rejects_transfer_between_wind_only_and_current_only(transfer):
+    """
+    Wind-only and current-only layouts both have 2 slots, so the policy shape
+    check passes; preflight refuses the transfer (explicit and implicit chaining).
+    """
+
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    second = dict(env_type="PySimEnv", wind_current=CURRENT_ONLY)
+    if transfer:
+        second["transfer"] = transfer
+    blocks = _blocks(dict(env_type="PySimEnv", wind_current=WIND_ONLY), second)
+    with pytest.raises(ValueError, match="layouts differ"):
+        PipelineScheduler._preflight(blocks)
+
+
+def test_preflight_accepts_transfer_with_the_same_layout_and_independent_blocks():
+    """
+    Same slots transfer; an independent block may use another layout.
+    """
+
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    PipelineScheduler._preflight(_blocks(dict(env_type="PySimEnv", wind_current=WIND_ONLY),
+                                         dict(env_type="PySimEnv", wind_current=WIND_ONLY)))
+    PipelineScheduler._preflight(_blocks(dict(env_type="PySimEnv", wind_current=WIND_ONLY),
+                                         dict(env_type="PySimEnv", wind_current=CURRENT_ONLY,
+                                              transfer={"independent": True})))
+
+
+def test_transfer_layout_zeros_and_actual_are_interchangeable():
+    """
+    "zeros" and "actual" share a layout; "off" against either does not.
+    """
+
+    from fw.configuration.wind_current import WindCurrentSpec, check_transfer_layout
+
+    zeros = WindCurrentSpec(observe_wind="zeros", observe_current="zeros")
+    actual = WindCurrentSpec(observe_wind="actual", observe_current="actual")
+    check_transfer_layout(zeros, actual, "a", "b")
+    with pytest.raises(ValueError, match="layouts differ"):
+        check_transfer_layout(zeros, WindCurrentSpec(observe_wind="zeros"), "a", "b")
+
+
+def test_preflight_leaves_a_bad_policy_strategy_to_the_block():
+    """
+    A block built in Python with an unknown policy_strategy does not stop the
+    pipeline in preflight; the block itself reports it when it runs.
+    """
+
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+    from fw.scheduling.run_spec import PipelineBlock, TransferSpec
+
+    PipelineScheduler._preflight([PipelineBlock(name="b0", env_type="PySimEnv"),
+                                  PipelineBlock(name="b1", env_type="PySimEnv",
+                                                transfer=TransferSpec(policy_strategy="REUSE_OTHER"))])
+
+
+def test_preflight_checks_an_external_name_only_against_an_earlier_train_block():
+    """
+    An external_training_name equal to an earlier train block loads that block's
+    policy and is checked; one equal to a later block is not (another run's policy).
+    """
+
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    with pytest.raises(ValueError, match="layouts differ"):
+        PipelineScheduler._preflight(_blocks(
+            dict(env_type="PySimEnv", wind_current=WIND_ONLY),
+            dict(env_type="PySimEnv", wind_current=CURRENT_ONLY, transfer={"external_training_name": "b0"})))
+    PipelineScheduler._preflight(_blocks(
+        dict(env_type="PySimEnv", wind_current=WIND_ONLY, transfer={"external_training_name": "b1"}),
+        dict(env_type="PySimEnv", wind_current=CURRENT_ONLY, transfer={"independent": True})))
+
+
+def test_preflight_skips_the_layout_of_environments_without_wind_current():
+    """
+    AirSim/LunarLander do not use wind_current, so differing settings do not block a transfer.
+    """
+
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    specs = PipelineScheduler._preflight(_blocks(dict(env_type="LunarLander", wind_current=WIND_ONLY),
+                                                 dict(env_type="LunarLander", wind_current=CURRENT_ONLY)))
+    assert specs == {"b0": None, "b1": None}
+
+
+def test_run_time_transfer_check_uses_completed_train_blocks_only():
+    """
+    During the run only a completed train block of this pipeline is compared
+    (a failed block wrote no policy in this run).
+    """
+
+    from fw.configuration.wind_current import WindCurrentSpec
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    specs = {"a": WindCurrentSpec(observe_wind="zeros"), "b": WindCurrentSpec(observe_current="zeros")}
+    PipelineScheduler._check_transfer("b", "a", specs, set())
+    PipelineScheduler._check_transfer("b", "other_run", specs, {"a"})
+    with pytest.raises(ValueError, match="layouts differ"):
+        PipelineScheduler._check_transfer("b", "a", specs, {"a"})
+
+
+def test_execute_refuses_chaining_past_a_failed_block_to_another_layout(monkeypatch):
+    """
+    b0 (current only) succeeds, b1 (wind only, independent) fails, and b2 (wind
+    only) then chains implicitly to b0: preflight saw b2 after b1 (same layout),
+    so the run-time check fails b2 before its policy is loaded.
+    """
+
+    from types import SimpleNamespace
+    from fw.scheduling import pipeline_scheduler
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    loaded = []
+
+    def build(block, _config):
+        """
+        Environment stand-in; b1 fails like a broken environment would.
+        """
+
+        if block.name == "b1":
+            raise RuntimeError("environment failed")
+        return SimpleNamespace(gym_env=SimpleNamespace(training_name=block.name, phys_sim=None)), "PySimEnv"
+
+    monkeypatch.setattr(pipeline_scheduler, "build_block_environment", build)
+    monkeypatch.setattr(pipeline_scheduler, "apply_profile", lambda *a, **k: None)
+    monkeypatch.setattr(PipelineScheduler, "_resolve_hyperparameters", lambda *a: {})
+    monkeypatch.setattr(PipelineScheduler, "_save_checkpoint", lambda *a: None)
+    agent_mgr = SimpleNamespace(set_environment=lambda **k: loaded.append(k["other_env_name"]),
+                                train=lambda **_k: None, agent_type="PPO")
+    blocks = _blocks(dict(env_type="PySimEnv", wind_current=CURRENT_ONLY),
+                     dict(env_type="PySimEnv", wind_current=WIND_ONLY, transfer={"independent": True}),
+                     dict(env_type="PySimEnv", wind_current=WIND_ONLY))
+    metrics = PipelineScheduler(agent_mgr=agent_mgr, blocks=blocks).execute()
+    assert [metrics[b]["status"] for b in ("b0", "b1", "b2")] == ["success", "failure", "failure"]
+    assert "layouts differ" in metrics["b2"]["error"] and loaded == [None]

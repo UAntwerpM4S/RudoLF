@@ -5,6 +5,7 @@ Informational only: no effect on the data or the model.
 """
 
 import torch
+import pytest
 import logging
 import argparse
 import numpy as np
@@ -159,7 +160,6 @@ def test_rename_ship_model_expands_wildcards_itself(tmp_path):
     assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(tmp_path / "nothing_*.npz")]) == 1
 
 
-
 def test_rename_keeps_the_original_backup_and_takes_bracket_paths(tmp_path):
     """
     An existing .bak is never overwritten (that file is refused); an existing
@@ -195,3 +195,77 @@ def test_rename_reports_a_bad_file_and_continues(tmp_path, capsys):
     assert torch.load(tmp_path / "c_good.pth", weights_only=False)["ship_model"] == "TRIPOLI_38"
     err = capsys.readouterr().err
     assert "a_corrupt.pth: could not be read" in err and "not a surrogate checkpoint" in err
+
+
+def test_rename_failed_swap_leaves_no_backup_so_a_retry_works(tmp_path, monkeypatch):
+    """
+    If the swap fails, the file is unchanged and no .bak or temporary file
+    stays behind, so the same command can simply be run again.
+    """
+
+    import torch
+    from fw.surrogate import rename_ship_model
+    from fw.surrogate.rename_ship_model import main
+
+    ckpt = tmp_path / "best.pth"
+    torch.save({"ship_model": "TRIPOLI"}, ckpt)
+    before = ckpt.read_bytes()
+
+    def refuse(*_args):
+        """
+        os.replace stand-in that fails like a locked target.
+        """
+
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(rename_ship_model.os, "replace", refuse)
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(ckpt)]) == 1
+    assert ckpt.read_bytes() == before and sorted(p.name for p in tmp_path.iterdir()) == ["best.pth"]
+    monkeypatch.undo()
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(ckpt)]) == 0
+    assert torch.load(ckpt, weights_only=False)["ship_model"] == "TRIPOLI_38"
+
+
+def test_rename_refuses_a_missing_ship_model_and_identical_names(tmp_path, capsys):
+    """
+    A file without a ship_model entry is refused by name; --from equal to --to is a usage error.
+    """
+
+    import torch
+    from fw.surrogate.rename_ship_model import main
+
+    torch.save({"x_mean": [1.0]}, tmp_path / "best.pth")
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", "--no-backup", str(tmp_path / "best.pth")]) == 1
+    assert "no 'ship_model' entry" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["--from", "TRIPOLI", "--to", "TRIPOLI", str(tmp_path / "best.pth")])
+
+
+def test_rename_failed_backup_copy_leaves_no_partial_backup(tmp_path, monkeypatch):
+    """
+    A backup copy that fails halfway (e.g. a full disk) leaves no partial .bak
+    that would refuse the retry.
+    """
+
+    import torch
+    from pathlib import Path
+    from fw.surrogate import rename_ship_model
+    from fw.surrogate.rename_ship_model import main
+
+    ckpt = tmp_path / "best.pth"
+    torch.save({"ship_model": "TRIPOLI"}, ckpt)
+    before = ckpt.read_bytes()
+
+    def partial_copy(_src, dst):
+        """
+        shutil.copy2 stand-in that writes part of the file and then fails.
+        """
+
+        Path(dst).write_bytes(before[:10])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(rename_ship_model.shutil, "copy2", partial_copy)
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(ckpt)]) == 1
+    assert ckpt.read_bytes() == before and sorted(p.name for p in tmp_path.iterdir()) == ["best.pth"]
+    monkeypatch.undo()
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(ckpt)]) == 0

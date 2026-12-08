@@ -1,6 +1,5 @@
 """
-Rename the ship model stored in surrogate checkpoints (.pth) and datasets (.npz),
-e.g. after the Tripoli of the surrogates became ShipModel.TRIPOLI_38:
+Rename the ship model stored in surrogate checkpoints (.pth) and datasets (.npz):
 
     python -m fw.surrogate.rename_ship_model --from TRIPOLI --to TRIPOLI_38 \\
         fw/checkpoints/best_surrogate_tripoli_*.pth data/tripoli_*.npz
@@ -13,7 +12,7 @@ written), so a run can be repeated safely. Each file is replaced atomically;
 the original is kept as <file>.bak unless --no-backup is given, and a file
 whose <file>.bak already exists is refused (a second rename never overwrites
 the original backup). A file that cannot be read is reported and the others
-are still processed.
+are still processed. The exit status is 1 if any file was refused, else 0.
 """
 
 import os
@@ -34,7 +33,8 @@ CHECKPOINT_SHIP_MODEL_KEY = "ship_model"
 
 def _replace(path: Path, write, backup: bool) -> None:
     """
-    Write the new content with `write(tmp_path)` and swap it in; keep <path>.bak if `backup`.
+    Write the new content with `write(tmp_path)` and swap it in; keep <path>.bak if
+    `backup`. On failure the file, and any existing backup, are left as they were.
     """
 
     tmp = path.with_name(path.name + ".renaming" + path.suffix)
@@ -42,13 +42,17 @@ def _replace(path: Path, write, backup: bool) -> None:
     if backup and bak.exists():
         raise ValueError(f"{path}: backup {bak.name} already exists (an earlier rename's original?); "
                          f"move it away or use --no-backup.")
+    made_backup = False
     try:
         write(tmp)
         if backup:
+            made_backup = True      # bak did not exist above, so even a partial copy is this call's
             shutil.copy2(path, bak)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
+        if made_backup:
+            bak.unlink(missing_ok=True)     # the original is still in place
         raise
 
 
@@ -57,7 +61,7 @@ def rename_checkpoint(path: Path, old: str, new: str, backup: bool = True) -> No
     Set a checkpoint's ship_model from `old` to `new`.
 
     Raises:
-        ValueError: If the checkpoint's ship_model is not `old`.
+        ValueError: Not a checkpoint dict, or its ship_model is missing or not `old`.
     """
 
     import torch
@@ -65,7 +69,9 @@ def rename_checkpoint(path: Path, old: str, new: str, backup: bool = True) -> No
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
     if not isinstance(ckpt, dict):
         raise ValueError(f"{path}: not a surrogate checkpoint (a {type(ckpt).__name__}, not a dict).")
-    stored = str(ckpt.get(CHECKPOINT_SHIP_MODEL_KEY))
+    if CHECKPOINT_SHIP_MODEL_KEY not in ckpt:
+        raise ValueError(f"{path}: no {CHECKPOINT_SHIP_MODEL_KEY!r} entry; left unchanged.")
+    stored = str(ckpt[CHECKPOINT_SHIP_MODEL_KEY])
     if stored != old:
         raise ValueError(f"{path}: ship_model is {stored!r}, not {old!r}; left unchanged.")
     ckpt[CHECKPOINT_SHIP_MODEL_KEY] = new
@@ -77,12 +83,14 @@ def rename_dataset(path: Path, old: str, new: str, backup: bool = True) -> None:
     Set a dataset's ship_model identity entry from `old` to `new` (other arrays unchanged).
 
     Raises:
-        ValueError: If the dataset's ship_model is not `old`.
+        ValueError: If the dataset's ship_model is missing or not `old`.
     """
 
     with np.load(path, allow_pickle=False) as data:
         arrays = {key: data[key] for key in data.files}
-    stored = str(arrays.get(NPZ_SHIP_MODEL_KEY))
+    if NPZ_SHIP_MODEL_KEY not in arrays:
+        raise ValueError(f"{path}: no {NPZ_SHIP_MODEL_KEY!r} entry; left unchanged.")
+    stored = str(arrays[NPZ_SHIP_MODEL_KEY])
     if stored != old:
         raise ValueError(f"{path}: ship_model is {stored!r}, not {old!r}; left unchanged.")
     arrays[NPZ_SHIP_MODEL_KEY] = np.array(new)
@@ -100,7 +108,10 @@ def rename_dataset(path: Path, old: str, new: str, backup: bool = True) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """
-    Command-line entry point; returns the number of files refused.
+    Command-line entry point.
+
+    Returns:
+        The number of files (and patterns without a match) refused.
     """
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -109,6 +120,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--no-backup", action="store_true", help="do not keep <file>.bak")
     parser.add_argument("files", nargs="+", help=".pth checkpoints and/or .npz datasets (wildcards allowed)")
     args = parser.parse_args(argv)
+    if args.old == args.new:
+        parser.error("--from and --to are the same ship model.")
 
     refused: List[str] = []
     paths: List[Path] = []
@@ -139,4 +152,4 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(1 if main() else 0)

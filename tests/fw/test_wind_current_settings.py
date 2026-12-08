@@ -431,3 +431,33 @@ def test_config_py_defaults_build_a_fossen_env_without_wind_current():
     assert spec.all_off and spec.fh_scenario == "nowindnocurrent"
     env = env_factory.PySimEnvironment("PySimEnv", env_factory.build_pysim_config(config))
     assert env.env.observation_space.shape == (13,)
+
+
+def test_spec_or_default_takes_a_dict_and_refuses_other_types():
+    """
+    A 'wind_current' dict is merged over the default; another type is a TypeError
+    (also from PySimEnv, before anything is built); an unknown key is a ValueError.
+    """
+
+    from fw.environments.py_sim_env import PySimEnv
+    from fw.configuration.wind_current import WindCurrentSpec, spec_or_default
+
+    assert spec_or_default(None) == WindCurrentSpec()
+    assert spec_or_default({"observe_wind": "zeros"}) == WindCurrentSpec(observe_wind="zeros")
+    for wrong in ("zeros", 3):
+        with pytest.raises(TypeError, match="must be a WindCurrentSpec"):
+            spec_or_default(wrong)
+    with pytest.raises(TypeError, match="must be a WindCurrentSpec"):
+        PySimEnv(wind_current="zeros")
+    with pytest.raises(ValueError):
+        spec_or_default({"bogus": 1})
+
+
+def test_default_ua_preset_is_myzako_confined():
+    """
+    config.py's default UAntwerp preset is myzako_confined (no wind/current lookup needed).
+    """
+
+    from fw.configuration.config import load_config_parameters
+
+    assert load_config_parameters()["ua_surrogate_config"]["preset"] == "myzako_confined"

@@ -192,7 +192,7 @@ CONFIG_PARAMETERS = {
     # with "random" also the time constant of the averaged river line, which
     # then defaults to 10 s); None = off (e.g. 10.0 for RL). Wind/current
     # source: 'wind_current' above.
-    'ua_surrogate_config': {"preset": "myzako_full", "env_smoothing_tau": None},
+    'ua_surrogate_config': {"preset": "myzako_confined", "env_smoothing_tau": None},
     'ugent_surrogate_config': {"ukc_percent": 363},
     # UGent B01 model-scale surrogate (Model.UGENT_B01_SURROGATE, ShipModel.B01).
     # "ukc_percent" required (tested 379, 153, 35; interpolated in between, clamped

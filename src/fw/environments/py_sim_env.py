@@ -12,7 +12,7 @@ import numpy as np
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely import LineString
-from typing import Dict, List, Optional, Tuple, cast
+from typing import Dict, List, Mapping, Optional, Tuple, Union, cast
 from fw.environments.tools import create_checkpoints_from_simple_path
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
 from fw.environments.wind_current_obs import normalize_wind_current
@@ -230,7 +230,7 @@ class PySimEnv(BaseEnv):
             trajectory: Optional[str] = None,
             dynamics_model: Optional[Model] = Model.FOSSEN,
             ship_model: Optional[ShipModel] = ShipModel.MYZAKO_DEFAULT,
-            wind_current: Optional[WindCurrentSpec] = None,
+            wind_current: Union[WindCurrentSpec, Mapping, None] = None,
             ua_surrogate_config: Optional[Dict] = None,
             ugent_surrogate_config: Optional[Dict] = None,
             ugent_b01_surrogate_config: Optional[Dict] = None,
@@ -257,7 +257,8 @@ class PySimEnv(BaseEnv):
             dynamics_model: Dynamics model.
             ship_model: Ship model (full scale).
             wind_current: Wind/current settings (observation and, for the
-                UAntwerp full_env surrogate, its source); None = nothing
+                UAntwerp full_env surrogate, its source), as a WindCurrentSpec
+                or a 'wind_current' dict merged over the default; None = nothing
                 observed and source "none" (with FH the bridge's exercise
                 still decides what FH simulates).
             ua_surrogate_config: Model.UANTWERP config, e.g. {"preset": "tripoli_confined"}.
@@ -272,6 +273,7 @@ class PySimEnv(BaseEnv):
 
         Raises:
             RuntimeError: Model.FH_TABULAR without fh_bridge.
+            TypeError: wind_current of another type.
             ValueError: los_lookahead_coeff not positive and finite, or
                 wind_current settings the dynamics model does not support.
         """

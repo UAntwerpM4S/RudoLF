@@ -14,6 +14,9 @@ from fw.simulators.fh_interface_utils import (
 
 _logger = logging.getLogger(__name__)
 
+# Ships already warned about (once per process, not once per environment).
+_WARNED_SHIPS = set()
+
 # FH installation root and username for the default paths
 try:
     simexe_path = os.environ['SIMEXE_REPO_FOLDER']
@@ -117,6 +120,11 @@ class FhSimBridge:
             self.fh_scenario = None
             self.exercise_path = str(exercise_path)
         else:
+            if ship_model == ShipModel.TRIPOLI and ship_model not in _WARNED_SHIPS:
+                _WARNED_SHIPS.add(ship_model)
+                _logger.warning("FH runs ShipModel.TRIPOLI with deseo_5layers_25.shi (2.5 m draft). The "
+                                "Tripoli of the surrogates and of FH's DDShip_Tripoli_scenario_*.tab exercises "
+                                "is ShipModel.TRIPOLI_38 (deseo_5layers_38.shi).")
             self.fh_scenario = fh_scenario
             self.exercise_path = str(write_exercise(ship_model, fh_scenario,
                                                     os.path.join(simexe_path, EXERCISE_SUBDIR)))
