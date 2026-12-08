@@ -6,7 +6,7 @@ per time step with state, action and rays, then the one-step deltas and the
 episode_id (layout in load_supervised_dataset).
 
 Ships (SHIP_PROFILES, `ship_model=`):
-  TRIPOLI    azipods: setDesiredDirection(+-RUDDER deg) + setEngineLeverValue;
+  TRIPOLI_38 azipods: setDesiredDirection(+-RUDDER deg) + setEngineLeverValue;
              fixed rudder scale of 35 deg.
   MYZAKO_37  rudder + propeller: rudder setControlValue(+-1) and propeller
              engage() + setEngineLeverValue; rudder scale = FH's
@@ -222,7 +222,7 @@ class ShipProfile:
 
 
 SHIP_PROFILES: Dict[ShipModel, ShipProfile] = {
-    ShipModel.TRIPOLI: ShipProfile(
+    ShipModel.TRIPOLI_38: ShipProfile(
         rudder_max_deg=35.0,
         steering="azipod",
         exercises={
@@ -270,7 +270,7 @@ CONFIGURATIONS: Dict[str, ConfigurationProfile] = {
     "full": ConfigurationProfile(wind_current=True, randomize_time_start=True),       # ship-bank + UKC + wind + current
     "confined": ConfigurationProfile(wind_current=False, randomize_time_start=False),  # ship-bank + UKC
 }
-DEFAULT_SHIP_MODEL = ShipModel.TRIPOLI
+DEFAULT_SHIP_MODEL = ShipModel.TRIPOLI_38
 DEFAULT_CONFIGURATION = "full"
 
 

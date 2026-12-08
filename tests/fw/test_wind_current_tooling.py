@@ -323,3 +323,63 @@ def test_fh_scenario_on_a_non_fh_block_warns(caplog):
     assert warnings_for(dynamics_model="FOSSEN", wind_current=OFF) == []
     assert warnings_for(env_type="FhSimEnv", dynamics_model="FH_TABULAR", ship_model="MYZAKO_37",
                         wind_current=dict(OFF, fh_scenario="windcurrent")) == []
+
+
+def test_model_comparison_treats_tripoli_38_as_the_tripoli(monkeypatch):
+    """
+    model_comparison's Tripoli models (UGent, UA tripoli_*) run for SHIP_MODEL = TRIPOLI_38.
+    """
+
+    from fw.ships.ship_factory import ShipModel
+    from fw.surrogate.validation import model_comparison
+
+    monkeypatch.setattr(model_comparison, "SHIP_MODEL", ShipModel.TRIPOLI_38)
+    assert model_comparison.tripoli_models_enabled()
+    assert model_comparison.ua_presets()["UA_confined"] == "tripoli_confined"
+    monkeypatch.setattr(model_comparison, "SHIP_MODEL", ShipModel.TRIPOLI)
+    assert not model_comparison.tripoli_models_enabled() and model_comparison.ua_presets() == {}
+
+
+@pytest.mark.parametrize("spec_file, ships", [
+    ("ugent_fh_pipeline.json", ["TRIPOLI_38", "TRIPOLI_38", "TRIPOLI_38"]),
+    ("ua_tripoli_confined_fh_pipeline.json", ["TRIPOLI_38", "TRIPOLI_38", "TRIPOLI_38"]),
+])
+def test_tripoli_pipelines_validate_in_fh_on_the_38_draft(spec_file, ships):
+    """
+    The Tripoli surrogate pipelines run on TRIPOLI_38 throughout, the UA one
+    with the Tripoli rudder limit of 35 deg in every block.
+    """
+
+    from pathlib import Path
+    from fw.scheduling import pipeline_env
+    from fw.scheduling.run_loader import load_pipeline_spec
+    from fw.scheduling.pipeline_scheduler import PipelineScheduler
+
+    path = Path(pipeline_env.__file__).resolve().parents[1] / spec_file
+    blocks = load_pipeline_spec(str(path)).blocks
+    PipelineScheduler._preflight(blocks)
+    assert [b.ship_model for b in blocks] == ships
+    if spec_file.startswith("ua_tripoli"):
+        for block in blocks:
+            assert pipeline_env.resolve_block_profile(block).actuator.max_rudder_angle_deg in (None, 35.0)
+
+
+
+@pytest.mark.parametrize("ship_model, ok", [("TRIPOLI", False), ("TRIPOLI_38", True), ("TRIPOLI_45", False),
+                                            ("MYZAKO_37", False)])
+def test_ugent_accepts_only_the_tripoli_38_draft(ship_model, ok):
+    """
+    UGent is identified for the Tripoli at T = 3.775 m: TRIPOLI_38 only.
+    """
+
+    from fw.dynamics.dynamics_model import Model
+    from fw.ships.ship_factory import ShipModel
+    from fw.environments.py_sim_env import PySimEnv
+
+    build = lambda: PySimEnv(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel[ship_model],
+                             ugent_surrogate_config={"ukc_percent": 363})
+    if ok:
+        assert PySimEnv is not None and build().dynamics is not None
+    else:
+        with pytest.raises(ValueError, match="identified for the Tripoli"):
+            build()

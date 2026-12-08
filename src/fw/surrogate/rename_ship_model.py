@@ -1,0 +1,118 @@
+"""
+Rename the ship model stored in surrogate checkpoints (.pth) and datasets (.npz),
+e.g. after the Tripoli of the surrogates became ShipModel.TRIPOLI_38:
+
+    python -m fw.surrogate.rename_ship_model --from TRIPOLI --to TRIPOLI_38 \\
+        fw/checkpoints/best_surrogate_tripoli_*.pth data/tripoli_*.npz
+
+Only the ship_model entry changes. A file whose stored ship model is not
+--from is refused (nothing is written), so a run can be repeated safely. Each
+file is replaced atomically; the original is kept as <file>.bak unless
+--no-backup is given.
+"""
+
+import os
+import sys
+import shutil
+import argparse
+
+import numpy as np
+
+from pathlib import Path
+from typing import List, Optional, Sequence
+from fw.ships.ship_factory import ShipModel
+from fw.surrogate.schema import NPZ_SHIP_MODEL_KEY
+
+CHECKPOINT_SHIP_MODEL_KEY = "ship_model"
+
+
+def _replace(path: Path, write, backup: bool) -> None:
+    """
+    Write the new content with `write(tmp_path)` and swap it in; keep <path>.bak if `backup`.
+    """
+
+    tmp = path.with_name(path.name + ".renaming" + path.suffix)
+    try:
+        write(tmp)
+        if backup:
+            shutil.copy2(path, path.with_name(path.name + ".bak"))
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def rename_checkpoint(path: Path, old: str, new: str, backup: bool = True) -> None:
+    """
+    Set a checkpoint's ship_model from `old` to `new`.
+
+    Raises:
+        ValueError: If the checkpoint's ship_model is not `old`.
+    """
+
+    import torch
+
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    stored = str(ckpt.get(CHECKPOINT_SHIP_MODEL_KEY))
+    if stored != old:
+        raise ValueError(f"{path}: ship_model is {stored!r}, not {old!r}; left unchanged.")
+    ckpt[CHECKPOINT_SHIP_MODEL_KEY] = new
+    _replace(path, lambda tmp: torch.save(ckpt, tmp), backup)
+
+
+def rename_dataset(path: Path, old: str, new: str, backup: bool = True) -> None:
+    """
+    Set a dataset's ship_model identity entry from `old` to `new` (other arrays unchanged).
+
+    Raises:
+        ValueError: If the dataset's ship_model is not `old`.
+    """
+
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {key: data[key] for key in data.files}
+    stored = str(arrays.get(NPZ_SHIP_MODEL_KEY))
+    if stored != old:
+        raise ValueError(f"{path}: ship_model is {stored!r}, not {old!r}; left unchanged.")
+    arrays[NPZ_SHIP_MODEL_KEY] = np.array(new)
+
+    def write(tmp: Path) -> None:
+        """
+        Save the arrays compressed to `tmp` (np.savez adds no suffix to an open file).
+        """
+
+        with open(tmp, "wb") as f:
+            np.savez_compressed(f, **arrays)
+
+    _replace(path, write, backup)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """
+    Command-line entry point; returns the number of files refused.
+    """
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--from", dest="old", required=True, choices=[m.name for m in ShipModel])
+    parser.add_argument("--to", dest="new", required=True, choices=[m.name for m in ShipModel])
+    parser.add_argument("--no-backup", action="store_true", help="do not keep <file>.bak")
+    parser.add_argument("files", nargs="+", type=Path, help=".pth checkpoints and/or .npz datasets")
+    args = parser.parse_args(argv)
+
+    refused: List[str] = []
+    for path in args.files:
+        try:
+            if path.suffix == ".pth":
+                rename_checkpoint(path, args.old, args.new, backup=not args.no_backup)
+            elif path.suffix == ".npz":
+                rename_dataset(path, args.old, args.new, backup=not args.no_backup)
+            else:
+                raise ValueError(f"{path}: not a .pth checkpoint or .npz dataset.")
+            print(f"{path}: {args.old} -> {args.new}")
+        except (ValueError, OSError) as exc:
+            refused.append(str(exc))
+            print(exc, file=sys.stderr)
+    return len(refused)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

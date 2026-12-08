@@ -44,9 +44,9 @@ def test_generation_provenance_contents():
     args = argparse.Namespace(samples=10, horizon=80.0, save="data/x.csv", workers=4, split=True,
                               bank_fraction=0.3, bank_band=[11.0, 40.0], straight_fraction=0.25,
                               bank_straight_fraction=0.15, bank_straight_band=[11.0, 40.0],
-                              thrust_range=[0.0, 1.0], ship_model="TRIPOLI", configuration="full", seed=1)
-    prov = generation_provenance(args, ShipModel.TRIPOLI, 35.0, n_episodes=9, n_rows=700)
-    assert prov["ship_model"] == "TRIPOLI" and prov["configuration"] == "full"
+                              thrust_range=[0.0, 1.0], ship_model="TRIPOLI_38", configuration="full", seed=1)
+    prov = generation_provenance(args, ShipModel.TRIPOLI_38, 35.0, n_episodes=9, n_rows=700)
+    assert prov["ship_model"] == "TRIPOLI_38" and prov["configuration"] == "full"
     assert prov["cli_settings"]["thrust_range"] == [0.0, 1.0]
     assert prov["cli_settings"]["bank_straight_fraction"] == 0.15
     assert prov["rows"] == 700 and prov["episodes_with_rows"] == 9
@@ -111,3 +111,32 @@ def test_training_survives_malformed_provenance(tmp_path, caplog):
                               "--epochs", "1", "--device", "cpu", "--checkpoint", str(tmp_path / "m.pth")])
     assert (tmp_path / "m.pth").is_file()
     assert any("provenance" in r.getMessage() for r in caplog.records)
+
+
+def test_rename_ship_model_in_checkpoint_and_dataset(tmp_path):
+    """
+    rename_ship_model changes only the stored ship model, keeps a .bak, and
+    refuses a file whose ship model is not --from (unchanged).
+    """
+
+    import numpy as np
+    import torch
+    from fw.surrogate.rename_ship_model import main
+
+    ckpt_path = tmp_path / "best.pth"
+    torch.save({"ship_model": "TRIPOLI", "x_mean": [1.0, 2.0]}, ckpt_path)
+    npz_path = tmp_path / "data.npz"
+    np.savez(npz_path, X=np.arange(6.0).reshape(2, 3), ship_model=np.array("TRIPOLI"), scenario=np.array("full_env"))
+
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(ckpt_path), str(npz_path)]) == 0
+    ckpt = torch.load(ckpt_path, weights_only=False)
+    assert ckpt == {"ship_model": "TRIPOLI_38", "x_mean": [1.0, 2.0]}
+    with np.load(npz_path) as data:
+        assert str(data["ship_model"]) == "TRIPOLI_38" and str(data["scenario"]) == "full_env"
+        np.testing.assert_array_equal(data["X"], np.arange(6.0).reshape(2, 3))
+    assert (tmp_path / "best.pth.bak").exists() and (tmp_path / "data.npz.bak").exists()
+
+    before = ckpt_path.read_bytes()
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", "--no-backup", str(ckpt_path)]) == 1
+    assert ckpt_path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["best.pth", "best.pth.bak", "data.npz", "data.npz.bak"]

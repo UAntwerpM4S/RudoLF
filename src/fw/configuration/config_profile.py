@@ -610,7 +610,7 @@ ProfileRegistry.register(VesselProfile(
     description="Configuration profile for UGent's surrogate model.",
     run_mode=RunMode.TRAIN,
     model=ModelConfig(
-        ship_model=ShipModel.TRIPOLI,
+        ship_model=ShipModel.TRIPOLI_38,
         dynamics_model=Model.UGENT_SURROGATE,
     ),
     scenario=ScenarioConfig(initial_speed=0.0),
@@ -668,7 +668,7 @@ ProfileRegistry.register(VesselProfile(
     ),
     run_mode=RunMode.TRANSFER,
     model=ModelConfig(
-        ship_model=ShipModel.TRIPOLI,
+        ship_model=ShipModel.TRIPOLI_38,
         dynamics_model=Model.FH_TABULAR,
     ),
     actuator=ActuatorConfig(max_rudder_angle_deg=35.0, enable_smoothing=False),

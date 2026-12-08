@@ -18,7 +18,8 @@ from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
 from fw.environments.wind_current_obs import normalize_wind_current
 from fw.configuration.wind_current import ACTUAL, OFF, WindCurrentSpec, check_against_dynamics, spec_or_default
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
-from fw.ships.ship_factory import create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel
+from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
+                                   require_hull_coefficients, ShipModel)
 from fw.simulators.ship_simulator import ShipSimulator
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.vessel_state import VesselState
@@ -522,11 +523,11 @@ class PySimEnv(BaseEnv):
             require_hull_coefficients(self.ship_model, f"{type(self).__name__} with Model.NOMOTO")
             self.dynamics = Nomoto(self.ship.specifications)
         elif self.dynamics_model == Model.UGENT_SURROGATE:
-            # UGent's coefficients are identified for the Tripoli only.
-            if self.ship_model != ShipModel.TRIPOLI:
+            # UGent's coefficients are identified for the Tripoli (UGENT_SHIP_MODELS).
+            if self.ship_model not in UGENT_SHIP_MODELS:
                 raise ValueError(
-                    f"Model.UGENT_SURROGATE is identified for ShipModel.TRIPOLI only, "
-                    f"got ship_model={self.ship_model}."
+                    f"Model.UGENT_SURROGATE is identified for the Tripoli "
+                    f"({sorted(m.name for m in UGENT_SHIP_MODELS)}), got ship_model={self.ship_model}."
                 )
             self.dynamics = UGentSurrogate(self.ship.specifications, ugent_surrogate_config)
             # Bound method, so deepcopy re-binds it to the copied env.

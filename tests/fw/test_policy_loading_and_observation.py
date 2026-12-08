@@ -439,7 +439,7 @@ def test_ugent_yaw_scale_follows_the_ukc():
     from fw.environments.py_sim_env import PySimEnv
 
     for ukc, scale in ((363, 0.06), (125, 0.14), (43, 0.06)):
-        kwargs = dict(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI,
+        kwargs = dict(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI_38,
                       ugent_surrogate_config={"ukc_percent": ukc}, target_pos=TARGET, max_steps=5)
         assert PySimEnv(time_step=2.0, start_pos=START, **kwargs).yaw_rate_obs_scale == scale
 

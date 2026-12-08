@@ -100,10 +100,10 @@ def test_wrong_ship_is_refused(tiny_models):
 
     from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
 
-    spec = create_ship(ShipModel.TRIPOLI).specifications
+    spec = create_ship(ShipModel.TRIPOLI_38).specifications
     with pytest.raises(ValueError):
         UAntwerpSurrogate(spec, {"preset": "myzako_clean", "checkpoint": str(tiny_models["open_water"])},
-                          ship_model=ShipModel.TRIPOLI)
+                          ship_model=ShipModel.TRIPOLI_38)
 
 
 def test_predictor_refuses_mismatching_data(tiny_models):

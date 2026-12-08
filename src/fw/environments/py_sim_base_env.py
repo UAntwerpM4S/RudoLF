@@ -12,7 +12,8 @@ matplotlib.rcParams['figure.raise_window'] = False
 from shapely.geometry import Point, Polygon
 from typing import Dict, List, Optional, Tuple, cast
 from fw.environments.tools import create_checkpoints_from_simple_path
-from fw.ships.ship_factory import create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel
+from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
+                                   require_hull_coefficients, ShipModel)
 from fw.simulators.ship_simulator import ShipSimulator
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.vessel_state import VesselState
@@ -374,10 +375,10 @@ class PySimBaseEnv(BaseEnv):
             require_hull_coefficients(self.ship_model, f"{type(self).__name__} with Model.NOMOTO")
             self.dynamics = Nomoto(self.ship.specifications)
         elif self.dynamics_model == Model.UGENT_SURROGATE:
-            if self.ship_model != ShipModel.TRIPOLI:
+            if self.ship_model not in UGENT_SHIP_MODELS:
                 raise ValueError(
-                    f"Model.UGENT_SURROGATE is identified for ShipModel.TRIPOLI only, "
-                    f"got ship_model={self.ship_model}."
+                    f"Model.UGENT_SURROGATE is identified for the Tripoli "
+                    f"({sorted(m.name for m in UGENT_SHIP_MODELS)}), got ship_model={self.ship_model}."
                 )
             # No bank geometry here, so no bank-distance provider: bank forces
             # are zero (PySimEnv does set one).

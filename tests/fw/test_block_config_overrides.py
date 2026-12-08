@@ -152,7 +152,7 @@ def test_ugent_override_merges(tmp_path):
     ugent_surrogate_config is merged over config.py's like the UA config.
     """
 
-    block = {"name": "b0", "env_type": "PySimEnv", "ship_model": "TRIPOLI", "dynamics_model": "UGENT_SURROGATE",
+    block = {"name": "b0", "env_type": "PySimEnv", "ship_model": "TRIPOLI_38", "dynamics_model": "UGENT_SURROGATE",
              "profile": "ugent_surrogate_profile"}
     cfg = _resolved(_write_spec(tmp_path, block=block, ugent_surrogate_config={"ukc_percent": 200}))
     assert cfg["ugent_surrogate_config"]["ukc_percent"] == 200

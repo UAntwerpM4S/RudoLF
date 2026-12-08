@@ -125,7 +125,7 @@ def build_models(ship: ShipModel, spec, keep_lookup_env: bool) -> Dict[str, Call
         # surge limit within 2 s at any thrust), so only the B01 model runs.
         print("B01: Fossen/Nomoto (heuristic full-scale coefficients), UA_* and UGent (Tripoli) -- skipped.")
         return {"UGentB01": lambda: UGentB01Surrogate(spec, {"ukc_percent": 379})}
-    if ship != ShipModel.TRIPOLI:
+    if ship != ShipModel.TRIPOLI_38:
         print(f"{ship.name}: UGent and UA_* are Tripoli models -- skipped.")
         return factories
 
@@ -346,7 +346,7 @@ def main(argv=None) -> int:
     """
 
     ap = argparse.ArgumentParser(description="Check that every dynamics model follows the framework conventions.")
-    ap.add_argument("--ship", choices=[m.name for m in ShipModel], default=ShipModel.TRIPOLI.name)
+    ap.add_argument("--ship", choices=[m.name for m in ShipModel], default=ShipModel.TRIPOLI_38.name)
     ap.add_argument("--x", type=float, default=-1559.0)
     ap.add_argument("--y", type=float, default=11990.0)
     ap.add_argument("--heading", type=float, default=-45.0, help="deg, counter-clockwise from East")

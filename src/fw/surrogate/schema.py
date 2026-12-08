@@ -508,7 +508,7 @@ def project_raw_columns(x_raw: np.ndarray, from_scenario: ScenarioSchema, to_sce
 # every checkpoint by train_surrogate.py.
 NPZ_SCENARIO_KEY = "scenario"
 NPZ_RAY_LAYOUT_KEY = "ray_layout"
-NPZ_SHIP_MODEL_KEY = "ship_model"            # fw.ships.ship_factory.ShipModel name, e.g. "TRIPOLI"
+NPZ_SHIP_MODEL_KEY = "ship_model"            # fw.ships.ship_factory.ShipModel name, e.g. "TRIPOLI_38"
 NPZ_RUDDER_MAX_DEG_KEY = "rudder_max_deg"    # rudder_action = +-1 <-> +-this many degrees
 NPZ_SWAY_CONVENTION_KEY = "sway_convention"  # SWAY_CONVENTION at generation time
 # Optional provenance (generator settings, seed, exercises, ...) as JSON. Not
@@ -524,7 +524,7 @@ class DatasetIdentity:
     Attributes:
         scenario: Scenario name of the raw X layout in the file.
         ray_layout: ray_features.RAY_LAYOUT_VERSION at generation time.
-        ship_model: ShipModel name of the simulated ship, e.g. "TRIPOLI".
+        ship_model: ShipModel name of the simulated ship, e.g. "TRIPOLI_38".
         rudder_max_deg: Rudder angle [deg] for rudder_action = 1; the surrogate
             scales rudder angles to its input with it.
         sway_convention: Sign convention of the sway columns (SWAY_CONVENTION).

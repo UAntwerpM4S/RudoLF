@@ -1,6 +1,6 @@
 """
 Ship-bank test: compares dynamics models against FH (ground truth) for one ship
-(SHIP_MODEL: TRIPOLI or MYZAKO_37) sailing parallel to a river bank, over a grid
+(SHIP_MODEL: TRIPOLI_38 or MYZAKO_37) sailing parallel to a river bank, over a grid
 of (initial surge, distance to the bank).
 
 Models:
@@ -110,9 +110,9 @@ INITIALIZATION_TIME = 0.125          # informational: FhSimBridge's hardcoded se
 # default output_path). Resolved against the working directory at import time.
 OUTPUT_DIR = Path("model_comparison_output").resolve()
 
-# Ship simulated by FH (also used for ship_spec and ray_env). FhSimBridge picks
-# the nowindnocurrent exercise. UGent runs for the Tripoli only; UA_* slots for
-# every ship with a preset.
+# Ship simulated by FH (also used for ship_spec and ray_env). FhSimBridge
+# generates the nowindnocurrent exercise. UGent runs for the Tripoli (TRIPOLI_38)
+# only; UA_* slots for every ship with a preset.
 SHIP_MODEL = ShipModel.MYZAKO_37
 
 # All UA_* model slots, in report order.
@@ -121,7 +121,7 @@ UA_LABELS = ("UA_clean", "UA_confined", "UA_full")
 # Per ship: UA_* slot to UAntwerp surrogate preset (fw/surrogate/presets.py).
 # Shared with the wind and current tests.
 UA_PRESETS_BY_SHIP = {
-    ShipModel.TRIPOLI: {
+    ShipModel.TRIPOLI_38: {
         "UA_clean": "tripoli_clean",
         "UA_confined": "tripoli_confined",
         "UA_full": "tripoli_full",
@@ -211,10 +211,10 @@ _skip_warned: set = set()
 
 def tripoli_models_enabled() -> bool:
     """
-    True if SHIP_MODEL is the Tripoli (Tripoli-only models apply).
+    True if SHIP_MODEL is the Tripoli (TRIPOLI_38; Tripoli-only models apply).
     """
 
-    return SHIP_MODEL == ShipModel.TRIPOLI
+    return SHIP_MODEL == ShipModel.TRIPOLI_38
 
 
 def _note_models_skipped(labels) -> None:

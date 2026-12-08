@@ -25,8 +25,9 @@ class ShipModel(Enum):
     Ship specification presets.
 
     - MYZAKO_29 / MYZAKO_37 (T = 2.85 / 3.65 m) and TRIPOLI_38 / TRIPOLI_45
-      (T = 3.78 / 4.50 m): FH-identified Fossen hull coefficients.
-    - MYZAKO_DEFAULT, TRIPOLI: heuristic presets (FH: the default draft).
+      (T = 3.78 / 4.50 m): FH-identified Fossen hull coefficients. TRIPOLI_38
+      is the Tripoli of the UGent and UAntwerp surrogates.
+    - MYZAKO_DEFAULT, TRIPOLI: heuristic presets (TRIPOLI: the 2.5 m draft in FH).
     - Tripoli hull (TRIPOLI_HULL_SHIP_MODELS): azipods in FH.
     - B01: model-scale (lambda = 25) Myzako towing-tank model for
       UGentB01Surrogate; Froude-scaled envelope, no FH model, not for the
@@ -42,9 +43,13 @@ class ShipModel(Enum):
     B01 = auto()
 
 
-# Tripoli hull presets (azipods in FH). UGentSurrogate and UAntwerpSurrogate
-# accept ShipModel.TRIPOLI only (their own checks).
+# Tripoli hull presets (azipods in FH). The UAntwerp Tripoli presets are for
+# ShipModel.TRIPOLI_38 (fw.surrogate.presets).
 TRIPOLI_HULL_SHIP_MODELS = frozenset({ShipModel.TRIPOLI, ShipModel.TRIPOLI_38, ShipModel.TRIPOLI_45})
+
+# Ship models UGentSurrogate accepts: its coefficients come from the Tripoli at
+# T = 3.775 m (its own particulars), i.e. TRIPOLI_38.
+UGENT_SHIP_MODELS = frozenset({ShipModel.TRIPOLI_38})
 
 # Model-scale presets: no FH ship model exists.
 MODEL_SCALE_SHIP_MODELS = frozenset({ShipModel.B01})

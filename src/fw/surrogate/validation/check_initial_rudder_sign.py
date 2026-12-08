@@ -15,7 +15,7 @@ methods, for comparison with the generators' RUDDER_MAX_DEG.
 
 Usage (from src; position/heading must be in open water of the exercise):
     python -m fw.surrogate.validation.check_initial_rudder_sign --ship MYZAKO_37
-    python -m fw.surrogate.validation.check_initial_rudder_sign --ship TRIPOLI --x -1559 --y 11990 --heading -45
+    python -m fw.surrogate.validation.check_initial_rudder_sign --ship TRIPOLI_38 --x -1559 --y 11990 --heading -45
 """
 
 import sys

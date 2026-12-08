@@ -74,7 +74,7 @@ def test_start_thrust_is_held_from_reset_on(smoothing):
 
 @pytest.mark.parametrize("model, ship, config", [
     (Model.NOMOTO, ShipModel.MYZAKO_37, {}),
-    (Model.UGENT_SURROGATE, ShipModel.TRIPOLI, {"ugent_surrogate_config": {"ukc_percent": 363}}),
+    (Model.UGENT_SURROGATE, ShipModel.TRIPOLI_38, {"ugent_surrogate_config": {"ukc_percent": 363}}),
 ])
 def test_start_thrust_for_other_python_models(model, ship, config):
     """
@@ -400,7 +400,7 @@ def test_fixed_value_outside_the_action_range_is_refused(fixed_value):
 
 @pytest.mark.parametrize("model, ship, config, speed", [
     (Model.FOSSEN, ShipModel.MYZAKO_37, {}, 3.0),
-    (Model.UGENT_SURROGATE, ShipModel.TRIPOLI, {"ugent_surrogate_config": {"ukc_percent": 363}}, 3.0),
+    (Model.UGENT_SURROGATE, ShipModel.TRIPOLI_38, {"ugent_surrogate_config": {"ukc_percent": 363}}, 3.0),
 ])
 def test_start_thrust_holds_the_initial_speed(model, ship, config, speed):
     """
