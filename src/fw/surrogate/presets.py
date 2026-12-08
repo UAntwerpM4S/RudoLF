@@ -72,7 +72,7 @@ _MYZAKO_CONFINED_DEFAULT_UKC_M = 12.6
 PRESETS = {p.name: p for p in (
     SurrogatePreset(
         name="tripoli_clean",
-        ship_model=ShipModel.TRIPOLI,
+        ship_model=ShipModel.TRIPOLI_38,
         scenario=OPEN_WATER,
         checkpoint="best_surrogate_tripoli_clean.pth",
         lookup_csv=None,
@@ -80,7 +80,7 @@ PRESETS = {p.name: p for p in (
     ),
     SurrogatePreset(
         name="tripoli_confined",
-        ship_model=ShipModel.TRIPOLI,
+        ship_model=ShipModel.TRIPOLI_38,
         scenario=CONFINED_UKC,
         checkpoint="best_surrogate_tripoli_confined.pth",
         lookup_csv="ukc_lookup_tripoli_confined.csv.gz",
@@ -88,7 +88,7 @@ PRESETS = {p.name: p for p in (
     ),
     SurrogatePreset(
         name="tripoli_full",
-        ship_model=ShipModel.TRIPOLI,
+        ship_model=ShipModel.TRIPOLI_38,
         scenario=FULL_ENV,
         checkpoint="best_surrogate_tripoli_full.pth",
         # One dataset row per 5 m cell (UKC, wind, current and the recording ship's

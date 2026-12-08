@@ -22,7 +22,7 @@ class ShipSimulator(BaseSimulator):
     ShipSimulator clips them for all models.
 
     Wind and current come only from models that simulate them themselves
-    (dynamics.models_own_wind_current: FhTabularModel, UAntwerpSurrogate
+    (dynamics.simulated_wind_current(): FhTabularModel, UAntwerpSurrogate
     full_env); nothing is added here.
 
     Sub-stepping: step() integrates in PHYSICS_DT (0.1 s) sub-steps plus a

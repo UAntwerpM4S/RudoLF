@@ -15,6 +15,7 @@ from fw.configuration.stop_condition import Criterion, StopCondition
 from fw.configuration.config import PolicyStrategy, get_hyperparameters
 from fw.scheduling.run_spec import block_output_subdir, validate_block_names
 from fw.scheduling.run_spec import PipelineBlock, StopConditionSpec, TransferSpec
+from fw.configuration.wind_current import WindCurrentSpec, check_transfer_layout
 from fw.scheduling.pipeline_env import (
     block_framework_config,
     describe_block_config,
@@ -59,6 +60,7 @@ class PipelineScheduler(BaseScheduler):
 
         self._blocks = blocks or []
         self._on_block_failure = on_block_failure
+        self._wind_current_specs: Dict[str, Optional[WindCurrentSpec]] = {}
 
 
     def execute(self, blocks: Optional[list] = None) -> Dict[str, Any]:
@@ -70,15 +72,17 @@ class PipelineScheduler(BaseScheduler):
 
         Raises:
             RuntimeError: If there are no blocks.
-            ValueError: If block names are invalid or clash (ignoring case), or a
-                block's wind/current flags do not fit its environment or
-                UAntwerp preset (both checked before any block runs).
+            ValueError: If block names are invalid or clash (ignoring case), a
+                block's wind_current settings conflict with its environment or
+                dynamics model, or a policy transfers between blocks with
+                different wind/current observation layouts (all checked before
+                any block runs).
         """
 
         blocks = blocks if blocks is not None else self._blocks
         if not blocks:
             raise RuntimeError("PipelineScheduler.execute() called with no blocks.")
-        self._preflight(blocks)
+        self._wind_current_specs = self._preflight(blocks)
 
         metrics: Dict[str, Any] = {}
         completed_block_names = set()
@@ -108,29 +112,70 @@ class PipelineScheduler(BaseScheduler):
 
 
     @staticmethod
-    def _preflight(blocks: list) -> None:
+    def _preflight(blocks: list) -> Dict[str, Optional[WindCurrentSpec]]:
         """
         Check the block names and output folders (validate_block_names, also for
-        blocks built in Python), and every block's wind/current flags and
+        blocks built in Python), and every block's wind/current settings and
         dynamics/surrogate configuration against its resolved configuration
         (check_block_wind_current, check_block_dynamics_config) before the
-        first block runs. Other resolution errors are left to the block itself.
+        first block runs. Then check the wind/current observation layout of each
+        policy transfer from an earlier "train" block of this pipeline, assuming
+        every block succeeds (_run_block checks the actual source again). Other
+        resolution errors are left to the block itself.
+
+        Returns:
+            The WindCurrentSpec per block name (None if not checked).
 
         Raises:
-            ValueError: From validate_block_names, check_block_wind_current or
-                check_block_dynamics_config.
+            ValueError: From validate_block_names, check_block_wind_current,
+                check_block_dynamics_config or check_transfer_layout.
         """
 
         validate_block_names(blocks)
+        specs: Dict[str, Optional[WindCurrentSpec]] = {}
         for block in blocks:
+            specs[block.name] = None
             try:
                 profile = resolve_block_profile(block)
                 framework_config = block_framework_config(block, profile)
             except Exception:
                 continue        # reported by the block when it runs, as before
-            check_block_wind_current(block, framework_config)
+            specs[block.name] = check_block_wind_current(block, framework_config)
             check_block_dynamics_config(block, framework_config, profile.model)
 
+        completed_block_names = set()
+        last_train_block: Optional[str] = None
+        for block in blocks:
+            if block.action != "evaluate_reward":
+                try:
+                    _, source = PipelineScheduler._resolve_transfer(block, completed_block_names, last_train_block)
+                except Exception:
+                    source = None       # reported by the block when it runs
+                PipelineScheduler._check_transfer(block.name, source, specs, completed_block_names)
+            if block.action == "train":
+                completed_block_names.add(block.name)
+                last_train_block = block.name
+        return specs
+
+    @staticmethod
+    def _check_transfer(block_name: str, source: Optional[str], specs: Dict[str, Optional[WindCurrentSpec]],
+                        completed_block_names: set) -> None:
+        """
+        check_transfer_layout for a policy reused from a completed "train" block
+        of this pipeline (from_block, implicit chaining, or an
+        external_training_name equal to such a block, whose policy file it
+        wrote). Any other source (a policy from another run, the block's own
+        policy) and blocks whose settings were not checked are skipped.
+
+        Raises:
+            ValueError: From check_transfer_layout.
+        """
+
+        if source is None or source == block_name or source not in completed_block_names:
+            return
+        source_spec, target_spec = specs.get(source), specs.get(block_name)
+        if source_spec is not None and target_spec is not None:
+            check_transfer_layout(source_spec, target_spec, source, block_name)
 
     def _run_block(
             self, block: PipelineBlock, completed_block_names: set, last_train_block: Optional[str]
@@ -167,6 +212,8 @@ class PipelineScheduler(BaseScheduler):
             return self._run_evaluate_reward(block, env, profile, framework_config)
 
         policy_strategy, other_env_name = self._resolve_transfer(block, completed_block_names, last_train_block)
+        self._check_transfer(block.name, other_env_name, getattr(self, "_wind_current_specs", {}),
+                             completed_block_names)
         hyperparameters = self._resolve_hyperparameters(block, canonical_name)
 
         self.agent_mgr.set_environment(

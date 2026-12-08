@@ -31,7 +31,7 @@ def test_colav_ugent_uses_the_given_config():
     UGent in a COLAV env gets the configured UKC and runs.
     """
 
-    env = _colav(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI,
+    env = _colav(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI_38,
                  ugent_surrogate_config={"ukc_percent": 125})
     assert isinstance(env.dynamics, UGentSurrogate)
     assert env.dynamics.coefficients.ukc_percent == 125.0
@@ -46,17 +46,17 @@ def test_colav_ugent_without_config_names_the_missing_key():
     """
 
     with pytest.raises(ValueError, match="ukc_percent"):
-        _colav(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI)
+        _colav(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI_38)
 
 
 def test_colav_ugent_refuses_other_ships():
     """
-    UGent's coefficients are for the Tripoli only.
+    UGent's coefficients are for the Tripoli at T = 3.8 m (TRIPOLI_38) only.
     """
 
-    with pytest.raises(ValueError, match="TRIPOLI"):
-        _colav(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.MYZAKO_37,
-               ugent_surrogate_config={"ukc_percent": 363})
+    for ship in (ShipModel.MYZAKO_37, ShipModel.TRIPOLI):
+        with pytest.raises(ValueError, match="TRIPOLI_38"):
+            _colav(dynamics_model=Model.UGENT_SURROGATE, ship_model=ship, ugent_surrogate_config={"ukc_percent": 363})
 
 
 def test_colav_fossen_unchanged():
@@ -104,6 +104,6 @@ def test_planner_env_forwards_ugent_config():
     from fw.environments.py_sim_colav_planner import PySimColavPlannerEnv
 
     env = PySimColavPlannerEnv(time_step=1.0, max_steps=20, ship_pos=START, target_pos=TARGET,
-                               dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI,
+                               dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI_38,
                                ugent_surrogate_config={"ukc_percent": 43})
     assert env.dynamics.coefficients.ukc_percent == 43.0

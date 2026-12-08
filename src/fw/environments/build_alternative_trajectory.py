@@ -62,6 +62,10 @@ class ClearanceField:
     """
 
     def __init__(self, contour):
+        """
+        Rasterize the water inside `contour` (x, y points) and its distance and gradient fields.
+        """
+
         poly = shapely.make_valid(shapely.Polygon(contour))
         self.xs = np.arange(X0, X1, RES)
         self.ys = np.arange(Y0, Y1, RES)
@@ -76,15 +80,27 @@ class ClearanceField:
         self.poly = poly
 
     def _sample(self, grid, p):
+        """
+        Nearest raster value of `grid` at the points `p` (N x 2, or one point).
+        """
+
         p = np.atleast_2d(p)
         i = np.clip(np.round((p[:, 1] - self.ys[0]) / RES).astype(int), 0, len(self.ys) - 1)
         j = np.clip(np.round((p[:, 0] - self.xs[0]) / RES).astype(int), 0, len(self.xs) - 1)
         return grid[i, j]
 
     def clearance(self, p):
+        """
+        Distance [m] to the nearest bank at the points `p`.
+        """
+
         return self._sample(self.dist, p)
 
     def gradient(self, p):
+        """
+        Unit gradient of the clearance at the points `p` (direction away from the bank).
+        """
+
         return np.c_[self._sample(self.gx, p), self._sample(self.gy, p)]
 
 
@@ -209,6 +225,11 @@ def to_waypoints(start, band):
 
 
 def main():
+    """
+    Build the alternative trajectory from the main one and write it to CSV
+    (args: environment folder, output CSV).
+    """
+
     env_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join("fw", "environments")
     out_csv = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
         env_dir, "trajectory_points_no_scale_alternative.csv")

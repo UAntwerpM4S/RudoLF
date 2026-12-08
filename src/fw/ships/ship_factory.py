@@ -25,9 +25,10 @@ class ShipModel(Enum):
     Ship specification presets.
 
     - MYZAKO_29 / MYZAKO_37 (T = 2.85 / 3.65 m) and TRIPOLI_38 / TRIPOLI_45
-      (T = 3.78 / 4.50 m): FH-identified Fossen hull coefficients. The Tripoli
-      drafts are Fossen/Nomoto-only for now (FOSSEN_ONLY_SHIP_MODELS).
-    - MYZAKO_DEFAULT, TRIPOLI: heuristic presets.
+      (T = 3.78 / 4.50 m): FH-identified Fossen hull coefficients. TRIPOLI_38
+      is the Tripoli of the UGent and UAntwerp surrogates.
+    - MYZAKO_DEFAULT, TRIPOLI: heuristic presets (TRIPOLI: the 2.5 m draft in FH).
+    - Tripoli hull (TRIPOLI_HULL_SHIP_MODELS): azipods in FH.
     - B01: model-scale (lambda = 25) Myzako towing-tank model for
       UGentB01Surrogate; Froude-scaled envelope, no FH model, not for the
       full-scale Scheldt environment.
@@ -42,18 +43,19 @@ class ShipModel(Enum):
     B01 = auto()
 
 
-# Temporary, until the ShipModel refactor: FH code, dataset generators and
-# validation tools recognize the Tripoli hull only as ShipModel.TRIPOLI (azipods,
-# exercise file, rudder sign). These Tripoli presets would take the rudder branch
-# there, so FH entry points reject them via require_fh_supported(); UGentSurrogate
-# and UAntwerpSurrogate reject them with their own checks.
-FOSSEN_ONLY_SHIP_MODELS = frozenset({ShipModel.TRIPOLI_38, ShipModel.TRIPOLI_45})
+# Tripoli hull presets (azipods in FH). The UAntwerp Tripoli presets are for
+# ShipModel.TRIPOLI_38 (fw.surrogate.presets).
+TRIPOLI_HULL_SHIP_MODELS = frozenset({ShipModel.TRIPOLI, ShipModel.TRIPOLI_38, ShipModel.TRIPOLI_45})
+
+# Ship models UGentSurrogate accepts: its coefficients come from the Tripoli at
+# T = 3.775 m (its own particulars), i.e. TRIPOLI_38.
+UGENT_SHIP_MODELS = frozenset({ShipModel.TRIPOLI_38})
 
 # Model-scale presets: no FH ship model exists.
 MODEL_SCALE_SHIP_MODELS = frozenset({ShipModel.B01})
 
 # Every preset the FH entry points refuse (see require_fh_supported).
-FH_UNSUPPORTED_SHIP_MODELS = FOSSEN_ONLY_SHIP_MODELS | MODEL_SCALE_SHIP_MODELS
+FH_UNSUPPORTED_SHIP_MODELS = MODEL_SCALE_SHIP_MODELS
 
 
 def require_full_scale_ship(ship_model: ShipModel, where: str) -> None:
@@ -114,13 +116,6 @@ def require_fh_supported(ship_model: ShipModel, where: str) -> None:
         raise ValueError(
             f"{where}: ShipModel.{ship_model.name} is a model-scale (towing tank) preset and has no "
             f"FH ship model. Use it with Model.UGENT_B01_SURROGATE."
-        )
-    if ship_model in FOSSEN_ONLY_SHIP_MODELS:
-        raise ValueError(
-            f"{where}: ShipModel.{ship_model.name} carries FH-identified Fossen coefficients but is "
-            f"not supported by the FH simulator code paths yet (they recognise the Tripoli hull as "
-            f"ShipModel.TRIPOLI only). Use it with Model.FOSSEN or Model.NOMOTO, or use "
-            f"ShipModel.TRIPOLI for FH."
         )
 
 

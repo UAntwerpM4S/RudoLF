@@ -1,6 +1,6 @@
 """
 Ship-bank test: compares dynamics models against FH (ground truth) for one ship
-(SHIP_MODEL: TRIPOLI or MYZAKO_37) sailing parallel to a river bank, over a grid
+(SHIP_MODEL: TRIPOLI_38 or MYZAKO_37) sailing parallel to a river bank, over a grid
 of (initial surge, distance to the bank).
 
 Models:
@@ -55,7 +55,7 @@ from fw.ships.vessel_state import VesselState
 from fw.dynamics.wcu_lookup import EnvironmentData
 from fw.simulators.fh_sim_bridge import FhSimBridge
 from fw.dynamics.ugent_surrogate import UGentSurrogate
-from fw.ships.ship_factory import create_ship, ShipModel
+from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, create_ship, ShipModel
 from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
 from fw.dynamics.fh_tabular_model import FhTabularModel, fh_rudder_sign
 from fw.simulators.fh_interface_utils import fh_heading_to_env_rad, get_current_velocity
@@ -110,9 +110,9 @@ INITIALIZATION_TIME = 0.125          # informational: FhSimBridge's hardcoded se
 # default output_path). Resolved against the working directory at import time.
 OUTPUT_DIR = Path("model_comparison_output").resolve()
 
-# Ship simulated by FH (also used for ship_spec and ray_env). FhSimBridge picks
-# the nowindnocurrent exercise. UGent runs for the Tripoli only; UA_* slots for
-# every ship with a preset.
+# Ship simulated by FH (also used for ship_spec and ray_env). FhSimBridge
+# generates the nowindnocurrent exercise. UGent runs for the Tripoli (TRIPOLI_38)
+# only; UA_* slots for every ship with a preset.
 SHIP_MODEL = ShipModel.MYZAKO_37
 
 # All UA_* model slots, in report order.
@@ -121,7 +121,7 @@ UA_LABELS = ("UA_clean", "UA_confined", "UA_full")
 # Per ship: UA_* slot to UAntwerp surrogate preset (fw/surrogate/presets.py).
 # Shared with the wind and current tests.
 UA_PRESETS_BY_SHIP = {
-    ShipModel.TRIPOLI: {
+    ShipModel.TRIPOLI_38: {
         "UA_clean": "tripoli_clean",
         "UA_confined": "tripoli_confined",
         "UA_full": "tripoli_full",
@@ -211,10 +211,10 @@ _skip_warned: set = set()
 
 def tripoli_models_enabled() -> bool:
     """
-    True if SHIP_MODEL is the Tripoli (Tripoli-only models apply).
+    True if SHIP_MODEL is the Tripoli (TRIPOLI_38; Tripoli-only models apply).
     """
 
-    return SHIP_MODEL == ShipModel.TRIPOLI
+    return SHIP_MODEL == ShipModel.TRIPOLI_38
 
 
 def _note_models_skipped(labels) -> None:
@@ -641,7 +641,7 @@ class FhSession:
             bridge_kwargs["exercise_path"] = str(exercise_path)
         self._bridge = FhSimBridge(
             ship_model=SHIP_MODEL,
-            scenario="DDShip_scenario1_nowindnocurrent",
+            fh_scenario="nowindnocurrent",
             **bridge_kwargs,
         )
         self._fh_model = FhTabularModel(ship_spec, fh_engine=self._bridge)
@@ -687,7 +687,7 @@ class FhSession:
 
         si = self._bridge.ship_interface
         ship_model = self._bridge.ship_model
-        if ship_model == ShipModel.TRIPOLI:
+        if ship_model in TRIPOLI_HULL_SHIP_MODELS:
             needed = {"azipod": len(si.getAzipodControls())}
         else:
             needed = {"rudder": len(si.getRudderControls()), "propeller": len(si.getPropellerControls())}
@@ -852,7 +852,7 @@ def _setup_geometry(seed_point: Tuple[float, float], log_prefix: str = "run_comp
     # the UA_* models), so a single polygon is used. start_pos=seed_point is
     # needed for ship_heading below.
     ray_env = PySimEnv(
-        render_mode=None, time_step=SURROGATE_DT, wind=False, current=False,
+        render_mode=None, time_step=SURROGATE_DT,
         start_pos=np.array(seed_point, dtype=np.float32), ship_model=SHIP_MODEL,
     )
 
@@ -1383,8 +1383,8 @@ def diagnose_fh_initialization() -> None:
     # Explicit overrides, independent of config.py's current defaults.
     framework_config["ship_model"] = SHIP_MODEL
     framework_config["dynamics_model"] = Model.FH_TABULAR
-    framework_config["wind"] = False
-    framework_config["current"] = False
+    framework_config["wind_current"] = {"observe_wind": "off", "observe_current": "off", "wind": "none",
+                                        "current": "none", "fh_scenario": "nowindnocurrent"}
 
     env_factory.initialize_all_environments()
     env_wrapper = env_factory.build_default_environment(

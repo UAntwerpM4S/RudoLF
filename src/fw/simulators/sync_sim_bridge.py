@@ -4,6 +4,7 @@ import threading
 
 from typing import Optional
 from fw.ships.ship_factory import ShipModel
+from fw.simulators.fh_exercise import scenario_wind_current
 
 
 try:
@@ -114,7 +115,7 @@ class SimSyncBridge:
                  local_ip: str = "127.0.0.1",  local_port: int = 5001,
                  connect_timeout: float = 10.0,
                  step_timeout_per_tick: float = 1.0,
-                 wind_current: bool = False):
+                 fh_scenario: str = "nowindnocurrent"):
         """
         Args:
             ship_model: Ship already loaded in the remote simSync instance. Must
@@ -126,13 +127,20 @@ class SimSyncBridge:
             local_port: Local UDP port.
             connect_timeout: Maximum wait [s] for the first state after connecting.
             step_timeout_per_tick: Maximum wait [s] per state update while advancing.
-            wind_current: The running exercise has wind and current. They are
-                read from the live simulation (FhTabularModel.observed_wind_current),
-                which owns them: unlike FhSimBridge, nothing is randomized per episode.
+            fh_scenario: Scenario of the exercise running in simSync
+                (fw.simulators.fh_exercise), declared so the wind/current settings
+                can be checked against it. simSync owns wind and current; they are
+                read from the live simulation and never randomized here.
+
+        Raises:
+            ValueError: Unknown fh_scenario.
         """
 
         self._ship_model = ship_model
-        self.wind_current = bool(wind_current)
+        self.fh_scenario = fh_scenario
+        self.simulates_wind, self.simulates_current = scenario_wind_current(fh_scenario)
+        # API parity with FhSimBridge: simSync owns the wind field.
+        self.random_wind = False
         # API parity with FhSimBridge: no per-episode wind-field transform in realtime mode.
         self.episode_wind_field_transform = None
         self._remote = (remote_ip, remote_port)
@@ -215,8 +223,8 @@ class SimSyncBridge:
 
         Args:
             time_point: Ignored (rewind is not supported in realtime mode).
-            wind_rng: Ignored (the live simulation owns the wind); accepted
-                because PySimEnv passes it when wind is enabled.
+            wind_rng: Ignored (the live simulation owns the wind); accepted for
+                API parity with FhSimBridge.
 
         Raises:
             RuntimeError: If connecting fails or no state arrives in time.

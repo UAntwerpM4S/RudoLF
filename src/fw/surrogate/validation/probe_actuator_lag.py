@@ -15,7 +15,7 @@ introspection) are printed and written to a CSV.
 Usage (from src; runs FH in this process, takes about as long as the
 simulated time):
 
-    python -m fw.surrogate.validation.probe_actuator_lag --ship-model TRIPOLI ^
+    python -m fw.surrogate.validation.probe_actuator_lag --ship-model TRIPOLI_38 ^
         --rudder 0.5 --thrust 0.8 --surge 2.0 --seconds 40
 
 Default position/heading: mid-river at the model_comparison seed point,
@@ -76,7 +76,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--ship-model", choices=[m.name for m in gen.SHIP_PROFILES], default="TRIPOLI")
+    p.add_argument("--ship-model", choices=[m.name for m in gen.SHIP_PROFILES], default="TRIPOLI_38")
     p.add_argument("--configuration", choices=sorted(gen.CONFIGURATIONS), default="confined")
     p.add_argument("--rudder", type=float, default=0.5, help="rudder_action in [-1, 1] (default 0.5)")
     p.add_argument("--thrust", type=float, default=0.8, help="thrust_action in [-1, 1] (default 0.8)")

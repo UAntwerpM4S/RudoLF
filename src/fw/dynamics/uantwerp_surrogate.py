@@ -13,8 +13,12 @@ Configuration (ua_surrogate_config, see config.py):
     {"preset": "tripoli_confined",          # required, see fw.surrogate.presets
      "checkpoint": "x.pth",                 # optional override
      "lookup_csv": "x.csv",                 # optional override (None = no lookup)
-     "env_smoothing_tau": 10.0,             # optional, seconds (None = off)
-     "wind_current": "random"}              # optional, "lookup" (default) or "random"
+     "env_smoothing_tau": 10.0}             # optional, seconds (None = off)
+
+Wind/current source (constructor argument wind_current_source, full_env only;
+PySimEnv passes the 'wind_current' setting, fw.configuration.wind_current):
+"lookup", "random" or "none" (wind and current inputs exactly zero, no wind
+from the ship's own motion; the UKC still comes from the lookup).
 
 Relative checkpoint paths resolve against fw/checkpoints, lookup CSVs against
 fw/dynamics. The checkpoint must match the preset (scenario and ship); its
@@ -38,7 +42,7 @@ Lookup environment (get_env, nearest dataset row):
   when the nearest row changes. Distances beyond LOOKUP_WARN_DISTANCE_M are
   warned about once and counted (lookup_far_count, lookup_max_distance).
 
-Random wind and current (wind_current = "random", full_env, for RL):
+Random wind and current (source "random", full_env, for RL):
 reset_episode(rng) draws per episode a constant earth-fixed true wind
 (direction uniform, speed |N(0, RANDOM_WIND_SPEED_SIGMA)| clipped to
 RANDOM_WIND_SPEED_MAX), converted to apparent wind every step, and a current
@@ -89,10 +93,10 @@ def _finite_position(pos) -> bool:
         return False
 
 # Keys accepted in ua_surrogate_config.
-CONFIG_KEYS = ("preset", "checkpoint", "lookup_csv", "env_smoothing_tau", "wind_current")
-WIND_CURRENT_SOURCES = ("lookup", "random")
+CONFIG_KEYS = ("preset", "checkpoint", "lookup_csv", "env_smoothing_tau")
+WIND_CURRENT_SOURCES = ("lookup", "random", "none")
 
-# wind_current = "random": per-episode distributions (see module docstring).
+# Source "random": per-episode distributions (see module docstring).
 RANDOM_WIND_SPEED_SIGMA = 8.6     # m/s, true wind
 RANDOM_WIND_SPEED_MAX = 25.0      # m/s
 RANDOM_CURRENT_SPEED_MAX = 2.1    # m/s, p99.9 of the full_env datasets
@@ -304,28 +308,37 @@ class UAntwerpSurrogate(DynamicsBase):
     The start thrust is not derived from the surrogate; envs start at min_thrust.
     """
 
+    single_wind_current_source = True
+
     def __init__(self,
                  ship_spec: ShipSpecifications,
                  ua_surrogate_config: Optional[Dict] = None,
                  ship_model: Optional[ShipModel] = None,
-                 ray_caster=None):
+                 ray_caster=None,
+                 wind_current_source: Optional[str] = None):
         """
         Args:
             ship_spec:           Vessel specifications.
             ua_surrogate_config: {"preset": ..., optional "checkpoint", "lookup_csv",
-                                 "env_smoothing_tau", "wind_current"}.
+                                 "env_smoothing_tau"}.
             ship_model:          Ship the caller simulates; must be the preset's ship.
             ray_caster:          Object with ray_cast_distances_batch / ray_cast_distance
                                  (normally a PySimEnv); None creates one on first use.
+            wind_current_source: Wind and current of a full_env preset: "lookup",
+                                 "random" or "none"; None = "lookup" for full_env.
+                                 Other presets accept only None or "none".
 
         Raises:
             ValueError: Missing/unknown preset, unknown config keys, checkpoint or
-                ship not matching the preset, lookup CSV with the wrong width, or an
-                invalid env_smoothing_tau or wind_current.
+                ship not matching the preset, lookup CSV with the wrong width, an
+                invalid env_smoothing_tau, or an invalid wind_current_source.
             FileNotFoundError: If the checkpoint does not exist.
         """
 
         config = dict(ua_surrogate_config or {})
+        if "wind_current" in config:
+            raise ValueError("ua_surrogate_config['wind_current'] is no longer supported; the source comes "
+                             "from the 'wind_current' setting (fw.configuration.wind_current).")
         unknown = sorted(set(config) - set(CONFIG_KEYS))
         if unknown:
             raise ValueError(f"ua_surrogate_config: unknown key(s) {unknown}; accepted: {list(CONFIG_KEYS)} "
@@ -336,10 +349,16 @@ class UAntwerpSurrogate(DynamicsBase):
 
         self.preset = get_preset(config["preset"])
         self.env_smoothing_tau = parse_env_smoothing_tau(config.get("env_smoothing_tau"))
-        self.wind_current_source = config.get("wind_current", "lookup")
-        if self.wind_current_source not in WIND_CURRENT_SOURCES:
-            raise ValueError(f"ua_surrogate_config['wind_current'] must be one of {WIND_CURRENT_SOURCES}, "
-                             f"got {self.wind_current_source!r}.")
+        includes_wind_current = bool(self.preset.scenario.includes_wind_current)
+        if wind_current_source is None:
+            wind_current_source = "lookup" if includes_wind_current else "none"
+        if wind_current_source not in WIND_CURRENT_SOURCES:
+            raise ValueError(f"UAntwerp surrogate: wind_current_source must be one of {WIND_CURRENT_SOURCES}, "
+                             f"got {wind_current_source!r}.")
+        if not includes_wind_current and wind_current_source != "none":
+            raise ValueError(f"UAntwerp surrogate preset '{self.preset.name}' has no wind or current, so "
+                             f"wind_current_source must be 'none', got {wind_current_source!r}.")
+        self.wind_current_source = wind_current_source
         # Per episode (reset_episode): moving average and last model input,
         # both as [ukc, true wind x, y, current x, y] (earth-fixed), and the
         # "random" draw: true wind world vector, current speed and sign, and
@@ -398,7 +417,7 @@ class UAntwerpSurrogate(DynamicsBase):
                 self.wcu_lookup = self._make_lookup(csv)
             else:
                 # Deliberately a warning (lookup CSVs are large and often left out).
-                if not self.scenario.includes_wind_current:
+                if not self.scenario.includes_wind_current or self.wind_current_source == "none":
                     consequence = ""
                 elif self._uses_random_wind_current:
                     consequence = " and ZERO current (the random wind still applies)"
@@ -413,14 +432,23 @@ class UAntwerpSurrogate(DynamicsBase):
         if self.scenario.includes_rays:
             self._env = ray_caster
 
-    @property
-    def models_own_wind_current(self) -> bool:
+    def supported_wind_current_sources(self) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
         """
-        True only for full_env (wind/current from the lookup or, with
-        wind_current = "random", drawn per episode).
+        WIND_CURRENT_SOURCES for full_env, else "none" only.
         """
 
-        return bool(self.scenario.includes_wind_current)
+        if self.scenario.includes_wind_current:
+            return WIND_CURRENT_SOURCES, WIND_CURRENT_SOURCES
+        return ("none",), ("none",)
+
+    def simulated_wind_current(self) -> Tuple[bool, bool]:
+        """
+        (wind, current): both True for full_env with source "lookup" or
+        "random", else both False.
+        """
+
+        simulated = bool(self.scenario.includes_wind_current) and self.wind_current_source != "none"
+        return simulated, simulated
 
     def _make_lookup(self, csv) -> WcuLookup:
         """
@@ -437,7 +465,7 @@ class UAntwerpSurrogate(DynamicsBase):
         if self._env is None:
             # Imported locally to avoid a circular import (py_sim_env imports this module).
             from fw.environments.py_sim_env import PySimEnv
-            self._env = PySimEnv(render_mode=None, time_step=SURROGATE_DT, wind=False, current=False)
+            self._env = PySimEnv(render_mode=None, time_step=SURROGATE_DT)
         return self._env
 
     def get_ukc(self, pos: Optional[np.ndarray]):
@@ -511,6 +539,20 @@ class UAntwerpSurrogate(DynamicsBase):
         """
 
         env = self.get_env(pos, state)
+        if self._uses_no_wind_current:
+            # Exactly zero inputs (no wind from the ship's own motion); only the UKC is smoothed.
+            ukc = float(env.ukc)
+            if self.env_smoothing_tau is not None:
+                if self._env_ema is None:
+                    self._env_ema = np.array([ukc, 0.0, 0.0, 0.0, 0.0])
+                else:
+                    alpha = 1.0 - np.exp(-SURROGATE_DT / self.env_smoothing_tau)
+                    self._env_ema[0] += alpha * (ukc - self._env_ema[0])
+                ukc = float(self._env_ema[0])
+                self.ukc = ukc
+            self._env_world = np.array([ukc, 0.0, 0.0, 0.0, 0.0])
+            return EnvironmentData(ukc=ukc, wind_speed=0.0, wind_direction=0.0,
+                                   current_speed=0.0, current_direction=0.0)
         use_random = self._uses_random_wind_current
         if use_random:
             env = self._random_wind_current(env, state)
@@ -537,6 +579,23 @@ class UAntwerpSurrogate(DynamicsBase):
 
         return self.wind_current_source == "random" and self.scenario.includes_wind_current
 
+    @property
+    def _uses_lookup_rows_for_wind_current(self) -> bool:
+        """
+        True if the lookup row also feeds wind/current: source "lookup", or
+        "random" (current direction along the row's current line).
+        """
+
+        return self.wind_current_source != "none" and self.scenario.includes_wind_current
+
+    @property
+    def _uses_no_wind_current(self) -> bool:
+        """
+        True for source "none" on a scenario with wind and current inputs.
+        """
+
+        return self.wind_current_source == "none" and self.scenario.includes_wind_current
+
     def _random_wind_current(self, env: EnvironmentData, state: VesselState) -> EnvironmentData:
         """
         `env` with this episode's random wind (apparent for `state`) and current
@@ -547,7 +606,7 @@ class UAntwerpSurrogate(DynamicsBase):
         """
 
         if self._random_wind_world is None:
-            raise RuntimeError("UAntwerp surrogate with wind_current='random': no wind/current drawn for this "
+            raise RuntimeError("UAntwerp surrogate with source 'random': no wind/current drawn for this "
                                "episode; call reset_episode(rng) (ShipSimulator.reset(state, rng)).")
         ws, wd = apparent_wind_from_true_world(self._random_wind_world, float(state.heading), float(state.u),
                                                float(state.v))
@@ -566,12 +625,14 @@ class UAntwerpSurrogate(DynamicsBase):
         This episode's drawn wind and current with "random" (wind as true wind,
         direction it comes from, 0 = East, CCW; current_applied False while the
         drawn current was never applied: no lookup, or no reliable row yet);
-        {"wind_current": "lookup"} for full_env with the lookup; empty without
-        wind/current.
+        {"wind_current": "lookup"} or {"wind_current": "none"} for full_env with
+        those sources; empty without wind/current inputs.
         """
 
         if not self.scenario.includes_wind_current:
             return {}
+        if self.wind_current_source == "none":
+            return {"wind_current": "none"}
         if not self._uses_random_wind_current:
             return {"wind_current": "lookup"}
         if self._random_wind_world is None:
@@ -616,10 +677,11 @@ class UAntwerpSurrogate(DynamicsBase):
         Wind and current of the last model input (smoothed if configured), the
         wind as apparent wind for `state` (see DynamicsBase). Before the first
         step of an episode, the environment at `state` starts the episode's
-        moving average. Zeros for scenarios without wind and current.
+        moving average. Zeros for scenarios without wind and current and for
+        source "none".
         """
 
-        if not self.scenario.includes_wind_current:
+        if not self.scenario.includes_wind_current or self.wind_current_source == "none":
             return np.zeros(4, dtype=np.float64)
         if self._env_world is None:
             self._model_env(np.array([state.x, state.y]), state)
@@ -668,8 +730,8 @@ class UAntwerpSurrogate(DynamicsBase):
                     "(> %.0f m); its UKC%s %s used anyway. The lookup does not cover this area well. "
                     "Further cases are only counted (lookup_far_count).",
                     self.preset.name, float(pos[0]), float(pos[1]), distance, LOOKUP_WARN_DISTANCE_M,
-                    ", wind and current" if self.scenario.includes_wind_current else "",
-                    "are" if self.scenario.includes_wind_current else "is")
+                    ", wind and current" if self._uses_lookup_rows_for_wind_current else "",
+                    "are" if self._uses_lookup_rows_for_wind_current else "is")
 
     def step(
         self,

@@ -5,14 +5,17 @@ import numpy as np
 
 from typing import Optional
 from fw.ships.ship_factory import ShipModel, require_fh_supported
+from fw.simulators.fh_exercise import EXERCISE_SUBDIR, exercise_wind_current, write_exercise
 from fw.simulators.fh_interface_utils import (
     WIND_WARMUP_TIME,
     draw_wind_field_transform,
-    fh_exercise_base,
     fh_true_wind_speed,
 )
 
 _logger = logging.getLogger(__name__)
+
+# Ships already warned about (once per process, not once per environment).
+_WARNED_SHIPS = set()
 
 # FH installation root and username for the default paths
 try:
@@ -32,9 +35,10 @@ class FhSimBridge:
     conditions before init, rewinds between episodes, reads the state after each
     step and disposes the simulator.
 
-    With wind_current, the wind/current exercise is loaded and every reset()
-    draws a new wind-field transform (draw_wind_field_transform) for the whole
-    episode; current and tide stay the exercise's. The first rewind verifies
+    The exercise is generated from the scenario name (fw.simulators.fh_exercise)
+    and decides whether FH simulates wind and current. With random_wind, every
+    reset() draws a new wind-field transform (draw_wind_field_transform) for the
+    whole episode; current and tide stay the exercise's. The first rewind verifies
     once that FH applies a transform set after SimulateRewindTo, else reset()
     raises.
 
@@ -60,31 +64,38 @@ class FhSimBridge:
 
     def __init__(self,
                  ship_model: Optional[ShipModel] = ShipModel.MYZAKO_DEFAULT,
-                 scenario: str = "DDShip_scenario1_nowindnocurrent",
+                 fh_scenario: str = "nowindnocurrent",
                  library_path=None,
                  config_path=None,
                  exercise_path=None,
                  output_path=None,
                  rewind_enabled: bool = True,
-                 wind_current: bool = False):
+                 random_wind: bool = False):
         """
-        Resolve file paths and set up logging. The math model itself is
-        initialized lazily on the first reset().
+        Resolve file paths, write the exercise and set up logging. The math
+        model itself is initialized lazily on the first reset().
 
         Args:
-            ship_model (ShipModel): Determines the scenario file suffix.
-            scenario (str): Base scenario name without wind and current,
-                matched against .tab files (not used for the Tripoli).
+            ship_model (ShipModel): Ship of the exercise.
+            fh_scenario (str): Scenario of the exercise (fw.simulators.fh_exercise:
+                "windcurrent", "windnocurrent" or "nowindnocurrent"); the exercise
+                is written into FH's exercise folder, overwriting a file of that
+                name. Not used with exercise_path.
             library_path (str, optional): Path to the SimAPI native library.
             config_path (str, optional): Path to simXdrive.config.xml.
-            exercise_path (str, optional): Explicit path to the .tab exercise file.
+            exercise_path (str, optional): Existing .tab file to load as it is,
+                instead of the generated one.
             output_path (str, optional): Directory for simulation output / logs.
             rewind_enabled (bool): Keep FH snapshots so reset() can rewind
                 between episodes. If False (as in sim_fh_dataset_generator),
                 reset() works only once.
-            wind_current (bool): Load the exercise with wind and current
-                (fh_exercise_base) and randomize the wind field per episode;
-                reset() then needs a wind_rng.
+            random_wind (bool): Draw a new wind-field transform per episode;
+                reset() then needs a wind_rng. Needs an exercise with wind.
+
+        Attributes set here:
+            simulates_wind, simulates_current (bool): Whether the exercise has
+                an active wind / current data line (the exercise decides what
+                FH simulates).
 
         Initial-condition attributes (set before the first reset(); None keeps
         the exercise's value):
@@ -93,29 +104,36 @@ class FhSimBridge:
             initial_wind_field_transform (tuple): (rotation_deg, scale, offset)
                 of the exercise's wind field, applied after enableBridge() and
                 before the first simulateSeconds() (FH ignores it later).
+
+        Raises:
+            ValueError: Unsupported ship, unknown fh_scenario, or random_wind
+                with an exercise without wind (it has no wind field).
+            FileNotFoundError: FH's exercise folder or exercise_path not found.
         """
 
         require_fh_supported(ship_model, "FhSimBridge")
         self._ship_model = ship_model
-        self.exercise_path_exists = True
 
-        base_dir = os.path.join(
-            simexe_path,
-            "database/areas/ScheldeSaeftinge_23_002/invoer/tra"
-        )
-
-        self.wind_current = bool(wind_current)
-        base = fh_exercise_base(ship_model, scenario, self.wind_current)
-        if base != scenario and ship_model != ShipModel.TRIPOLI:
-            _logger.info("[FhSimBridge] wind_current: exercise base '%s' replaces the configured scenario '%s'.",
-                         base, scenario)
-        scenario = base
-        if ship_model == ShipModel.MYZAKO_DEFAULT:
-            scenario_suffix = f"{scenario}_default"
-        elif ship_model == ShipModel.TRIPOLI:
-            scenario_suffix = scenario
+        if exercise_path is not None:
+            if not os.path.isfile(exercise_path):
+                raise FileNotFoundError(f"[FhSimBridge] Exercise file not found: '{exercise_path}'.")
+            self.fh_scenario = None
+            self.exercise_path = str(exercise_path)
         else:
-            scenario_suffix = f"{scenario}_{ship_model.name.lower()}"
+            if ship_model == ShipModel.TRIPOLI and ship_model not in _WARNED_SHIPS:
+                _WARNED_SHIPS.add(ship_model)
+                _logger.warning("FH runs ShipModel.TRIPOLI with deseo_5layers_25.shi (2.5 m draft). The "
+                                "Tripoli of the surrogates and of FH's DDShip_Tripoli_scenario_*.tab exercises "
+                                "is ShipModel.TRIPOLI_38 (deseo_5layers_38.shi).")
+            self.fh_scenario = fh_scenario
+            self.exercise_path = str(write_exercise(ship_model, fh_scenario,
+                                                    os.path.join(simexe_path, EXERCISE_SUBDIR)))
+        self.simulates_wind, self.simulates_current = exercise_wind_current(self.exercise_path)
+
+        self.random_wind = bool(random_wind)
+        if self.random_wind and not self.simulates_wind:
+            raise ValueError(f"[FhSimBridge] random_wind needs an exercise with wind, but "
+                             f"'{self.exercise_path}' has no wind data line (no wind field to randomize).")
 
         self._initial_vessel_state = None
         self.rewind_enabled = bool(rewind_enabled)
@@ -123,30 +141,17 @@ class FhSimBridge:
         self.initial_propeller_rps: Optional[float] = None
         self.initial_rudder_angle: Optional[float] = None          # degrees
         self.initial_wind_field_transform: Optional[tuple] = None  # (rotation_deg, scale, offset)
-        # Wind-field transform of the current episode (wind_current only) and
+        # Wind-field transform of the current episode (random_wind only) and
         # whether a transform set after a rewind was verified to take effect.
         self.episode_wind_field_transform: Optional[tuple] = None
         self._rewind_wind_verified = False
-        # True once reset() set initial_wind_field_transform itself (wind_current).
+        # True once reset() set initial_wind_field_transform itself (random_wind).
         self._owns_initial_wind_transform = False
         self.library_path  = library_path  or os.path.join(simexe_path, 'exe/installed')
         self.config_path   = config_path   or os.path.join(simexe_path, 'config/simXdrive.config.xml')
         self.output_path   = output_path   or os.path.join(
             'C:/Users', user_login, 'Desktop', 'testExercise', 'results'
         )
-
-        self.exercise_path = exercise_path or os.path.join(
-            base_dir, f"{scenario_suffix}.tab"
-        )
-        if not os.path.exists(self.exercise_path):
-            if ship_model not in (ShipModel.MYZAKO_29, ShipModel.MYZAKO_37):
-                self.exercise_path = exercise_path or os.path.join(
-                    base_dir, f"{scenario}.tab"
-                )
-
-            if not os.path.exists(self.exercise_path):
-                _logger.warning("[FhSimBridge] Exercise file not found: '%s'", self.exercise_path)
-                self.exercise_path_exists = False
 
         self.initialize_math_model = True
         self.math_model_initialized = False
@@ -233,15 +238,9 @@ class FhSimBridge:
             snapshot_frequency (int): Snapshot interval [s].
 
         Raises:
-            RuntimeError: If the exercise file is missing, the initial vessel
-                state has not been set, or Initialize() returns False.
+            RuntimeError: If the initial vessel state has not been set, or
+                Initialize() returns False.
         """
-
-        if not self.exercise_path_exists:
-            raise RuntimeError(
-                f"Exercise file does not exist: '{self.exercise_path}'. "
-                "Check SIMEXE_REPO_FOLDER and the scenario name."
-            )
 
         if self._initial_vessel_state is None:
             raise RuntimeError(
@@ -401,7 +400,7 @@ class FhSimBridge:
         Reset the simulation.
 
         The first call initializes the math model from initial_vessel_state;
-        later calls rewind to time_point using the snapshots. With wind_current,
+        later calls rewind to time_point using the snapshots. With random_wind,
         a new wind-field transform is drawn from wind_rng and a wind warm-up is
         simulated (WIND_WARMUP_TIME after initialization,
         REWIND_WIND_WARMUP_TIME after a rewind), so the episode starts with it.
@@ -411,22 +410,22 @@ class FhSimBridge:
                 0.25 s (SimAPI cannot rewind to t=0) and at most the current
                 simulation time (not checked here).
             wind_rng: Random generator for the wind field; required with
-                wind_current, ignored otherwise.
+                random_wind, ignored otherwise.
 
         Raises:
-            ValueError: wind_current without wind_rng, or with a user-set
+            ValueError: random_wind without wind_rng, or with a user-set
                 initial_wind_field_transform.
             RuntimeError: If time_point < 0.25 s, rewind is disabled,
                 initialization fails, or the wind-field transform has no effect.
         """
 
-        if self.wind_current and wind_rng is None:
-            raise ValueError("FhSimBridge with wind_current=True needs a wind_rng in reset().")
-        if self.wind_current and self.initial_wind_field_transform is not None \
+        if self.random_wind and wind_rng is None:
+            raise ValueError("FhSimBridge with random_wind=True needs a wind_rng in reset().")
+        if self.random_wind and self.initial_wind_field_transform is not None \
                 and not self._owns_initial_wind_transform:
-            raise ValueError("initial_wind_field_transform must not be set with wind_current=True: "
+            raise ValueError("initial_wind_field_transform must not be set with random_wind=True: "
                              "reset() draws the wind field per episode.")
-        transform = draw_wind_field_transform(wind_rng) if self.wind_current else None
+        transform = draw_wind_field_transform(wind_rng) if self.random_wind else None
 
         if self.initialize_math_model:
             if transform is not None:

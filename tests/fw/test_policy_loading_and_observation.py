@@ -439,7 +439,7 @@ def test_ugent_yaw_scale_follows_the_ukc():
     from fw.environments.py_sim_env import PySimEnv
 
     for ukc, scale in ((363, 0.06), (125, 0.14), (43, 0.06)):
-        kwargs = dict(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI,
+        kwargs = dict(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel.TRIPOLI_38,
                       ugent_surrogate_config={"ukc_percent": ukc}, target_pos=TARGET, max_steps=5)
         assert PySimEnv(time_step=2.0, start_pos=START, **kwargs).yaw_rate_obs_scale == scale
 
@@ -522,13 +522,15 @@ def test_fossen_policy_in_fh_observes_yaw_with_the_fossen_scale(tmp_path):
 
     from fw.environments.py_sim_env import PySimEnv
     from fw.policies.single_ppo_agent import SinglePPOAgent
-    from tests.fw.test_fh_wind_current import _FakeEnvBridge
+    from fw.configuration.wind_current import WindCurrentSpec
+    from tests.fw.test_fh_wind_current import FH_RANDOM, _FakeEnvBridge
 
+    zeros = WindCurrentSpec(observe_wind="zeros", observe_current="zeros")
     fossen = PySimEnv(time_step=2.0, max_steps=5, start_pos=START, target_pos=TARGET, dynamics_model=Model.FOSSEN,
-                      ship_model=ShipModel.MYZAKO_37, wind=True, current=True)
+                      ship_model=ShipModel.MYZAKO_37, wind_current=zeros)
     SinglePPOAgent(environment=fossen, model_dir=str(tmp_path)).save_policy("fossen_policy")
     fh_env = PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=_FakeEnvBridge(),
-                      wind=True, current=True)
+                      wind_current=FH_RANDOM)
     assert fh_env.yaw_rate_obs_scale == fh_env.own_yaw_rate_obs_scale == 0.04
     agent = SinglePPOAgent(environment=fh_env, model_dir=str(tmp_path))
     agent.load_policy("fossen_policy")

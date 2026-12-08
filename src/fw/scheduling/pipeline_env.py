@@ -4,7 +4,7 @@ Build pipeline environments without the factory cache and resolve block profiles
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from fw.surrogate.presets import get_preset
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
@@ -12,13 +12,14 @@ from fw.configuration.config import load_config_parameters
 from fw.configuration.profile_applier import apply_profile
 from fw.scheduling.run_spec import BLOCK_CONFIG_KEYS, PipelineBlock
 from fw.configuration.config_profile import ModelConfig, ProfileRegistry, VesselProfile
+from fw.configuration.wind_current import SUPPORTED_ENVS, UNSUPPORTED_ENVS, WindCurrentSpec, resolve_wind_current
 
 from fw.configuration.env_factory import (
     resolve_environment_name,
     airsim_env_name,
     COLAV_ENVS,
-    SCENARIO_ENVS,
     UA_SURROGATE_ENVS,
+    WIND_CURRENT_ENVS,
     ENVIRONMENT_CLASSES,
     ENVIRONMENT_CONFIG_BUILDERS,
 )
@@ -84,7 +85,7 @@ def merge_config_override(key: str, base: Any, override: Any) -> Any:
     A block's config override applied to config.py's value for `key`.
 
     A dict (surrogate config) is merged over config.py's dict key by key, so
-    unset keys such as wind_current keep config.py's value. For
+    unset keys keep config.py's value. For
     ua_surrogate_config, config.py's checkpoint and lookup_csv are dropped when
     the block selects another preset. Any other value replaces config.py's.
     """
@@ -102,16 +103,20 @@ def merge_config_override(key: str, base: Any, override: Any) -> Any:
 def describe_block_config(block: PipelineBlock, framework_config: Dict[str, Any]) -> Dict[str, Any]:
     """
     The BLOCK_CONFIG_KEYS entries of a resolved framework config that the
-    block's environment and dynamics model read, for logging and the run record.
+    block's environment and dynamics model read, for logging and the run record
+    (wind_current without fh_scenario unless the block runs FH).
     """
 
     canonical_name = resolve_environment_name(block.env_type)
     dynamics_model = framework_config.get("dynamics_model")
     used = {}
     for key in BLOCK_CONFIG_KEYS:
-        if key == "scenario":
-            if canonical_name in SCENARIO_ENVS:
-                used[key] = framework_config.get(key)
+        if key == "wind_current":
+            if canonical_name in WIND_CURRENT_ENVS:
+                settings = dict(framework_config.get(key) or {})
+                if dynamics_model != Model.FH_TABULAR:
+                    settings.pop("fh_scenario", None)     # only FH reads it
+                used[key] = settings
         elif dynamics_model == SURROGATE_CONFIG_MODEL[key] and (key != "ua_surrogate_config"
                                                                or canonical_name in UA_SURROGATE_ENVS):
             used[key] = framework_config.get(key)
@@ -137,45 +142,40 @@ def resolved_block_configs(blocks) -> Dict[str, Any]:
 def block_framework_config(block: PipelineBlock, profile: VesselProfile) -> Dict[str, Any]:
     """
     The block's framework configuration: config.py, the block's config
-    overrides (merge_config_override), its wind/current flags, then the
-    profile.
+    overrides (merge_config_override), then the profile.
     """
 
     framework_config = load_config_parameters()
     for key, value in block.config_overrides.items():
         framework_config[key] = merge_config_override(key, framework_config.get(key), value)
-    framework_config["wind"] = block.wind
-    framework_config["current"] = block.current
     apply_profile(profile, config=framework_config)
     return framework_config
 
 
-def check_block_wind_current(block: PipelineBlock, framework_config: Dict[str, Any]) -> None:
+def check_block_wind_current(block: PipelineBlock, framework_config: Dict[str, Any]) -> Optional[WindCurrentSpec]:
     """
-    Wind/current combination that PySimEnv would only refuse when the block's
-    environment is built: a full_env UAntwerp preset with the flags off (only
-    for the PySimEnv-based environments, which use ua_surrogate_config). Any
-    other problem (unknown environment or preset) is left to the block.
+    The block's wind_current settings (config.py merged with the block's) against
+    its environment and dynamics model (resolve_wind_current), before any block
+    runs; the warnings come when the block's environment is built. An unknown
+    environment is left to the block.
+
+    Returns:
+        The block's WindCurrentSpec, or None for an unknown environment or one
+        that does not use the settings (AirSim, LunarLander).
 
     Raises:
-        ValueError: For that combination.
+        ValueError: Legacy keys, invalid values or conflicting settings.
     """
 
     try:
         canonical_name = resolve_environment_name(block.env_type)
     except Exception:
-        return
-    if canonical_name not in UA_SURROGATE_ENVS:
-        return
-    ua_config = framework_config.get("ua_surrogate_config") or {}
-    if framework_config.get("dynamics_model") == Model.UANTWERP and "preset" in ua_config and not block.wind:
-        try:
-            preset = get_preset(ua_config["preset"])
-        except ValueError:
-            return
-        if preset.scenario.includes_wind_current:
-            raise ValueError(f"Block '{block.name}': UAntwerp surrogate preset '{preset.name}' simulates wind and "
-                             f"current, so wind and current must be enabled.")
+        return None
+    try:
+        spec = resolve_wind_current(framework_config, canonical_name, warn=False)
+    except ValueError as exc:
+        raise ValueError(f"Block '{block.name}': {exc}") from exc
+    return spec if canonical_name in SUPPORTED_ENVS | UNSUPPORTED_ENVS else None
 
 
 def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str, Any], model: ModelConfig) -> None:

@@ -1,5 +1,5 @@
 """
-Block-level config.py overrides in pipeline specs (scenario, surrogate
+Block-level config.py overrides in pipeline specs (wind_current, surrogate
 configs), load-time validation of pipeline specs, and the reward-evaluation
 environment config.
 """
@@ -17,7 +17,7 @@ from fw.configuration.env_factory import fh_sim_env_name, multi_sim_env_name, py
 SPEC_DIR = Path(pipeline_env.__file__).resolve().parents[1]
 
 _UA_BLOCK = {"name": "b0", "env_type": "PySimEnv", "ship_model": "MYZAKO_37", "dynamics_model": "UANTWERP",
-             "profile": "uantwerp_surrogate_profile", "wind": True, "current": True}
+             "profile": "uantwerp_surrogate_profile"}
 
 
 def _write_spec(tmp_path, block=None, top=None, **block_keys):
@@ -72,7 +72,7 @@ def config_py_ua(monkeypatch):
 def test_every_shipped_spec_loads(spec_file, caplog):
     """
     All pipeline JSON files in src/fw pass the load-time checks, without a
-    block key that has no effect (e.g. a scenario on a PySimEnv block).
+    block key that has no effect.
     """
 
     raw = json.loads((SPEC_DIR / spec_file).read_text(encoding="utf-8"))
@@ -90,7 +90,7 @@ def test_ua_full_spec_resolves_myzako_full():
 
     cfg = _resolved(str(SPEC_DIR / "ua_full_fh_pipeline.json"))
     assert cfg["ua_surrogate_config"]["preset"] == "myzako_full"
-    assert cfg["ua_surrogate_config"]["wind_current"] == "random"
+    assert cfg["wind_current"]["wind"] == cfg["wind_current"]["current"] == "random"
 
 
 def test_override_merges_over_config_py(tmp_path, config_py_ua):
@@ -98,9 +98,9 @@ def test_override_merges_over_config_py(tmp_path, config_py_ua):
     Keys the block does not set keep config.py's value.
     """
 
-    config_py_ua({"preset": "myzako_confined", "env_smoothing_tau": 5.0, "wind_current": "random"})
+    config_py_ua({"preset": "myzako_confined", "env_smoothing_tau": 5.0})
     cfg = _resolved(_write_spec(tmp_path, ua_surrogate_config={"preset": "myzako_full"}))
-    assert cfg["ua_surrogate_config"] == {"preset": "myzako_full", "env_smoothing_tau": 5.0, "wind_current": "random"}
+    assert cfg["ua_surrogate_config"] == {"preset": "myzako_full", "env_smoothing_tau": 5.0}
 
 
 def test_other_preset_drops_preset_specific_keys(tmp_path, config_py_ua):
@@ -109,9 +109,9 @@ def test_other_preset_drops_preset_specific_keys(tmp_path, config_py_ua):
     """
 
     config_py_ua({"preset": "myzako_confined", "checkpoint": "c.pth", "lookup_csv": "l.csv.gz",
-                  "wind_current": "random"})
+                  "env_smoothing_tau": 5.0})
     cfg = _resolved(_write_spec(tmp_path, ua_surrogate_config={"preset": "myzako_full"}))
-    assert cfg["ua_surrogate_config"] == {"preset": "myzako_full", "wind_current": "random"}
+    assert cfg["ua_surrogate_config"] == {"preset": "myzako_full", "env_smoothing_tau": 5.0}
 
 
 def test_same_preset_keeps_preset_specific_keys(tmp_path, config_py_ua):
@@ -120,9 +120,9 @@ def test_same_preset_keeps_preset_specific_keys(tmp_path, config_py_ua):
     """
 
     config_py_ua({"preset": "myzako_full", "checkpoint": "c.pth", "lookup_csv": "l.csv.gz"})
-    cfg = _resolved(_write_spec(tmp_path, ua_surrogate_config={"wind_current": "lookup"}))
+    cfg = _resolved(_write_spec(tmp_path, ua_surrogate_config={"env_smoothing_tau": 3.0}))
     assert cfg["ua_surrogate_config"] == {"preset": "myzako_full", "checkpoint": "c.pth", "lookup_csv": "l.csv.gz",
-                                          "wind_current": "lookup"}
+                                          "env_smoothing_tau": 3.0}
 
 
 def test_empty_override_keeps_config_py(tmp_path):
@@ -152,31 +152,24 @@ def test_ugent_override_merges(tmp_path):
     ugent_surrogate_config is merged over config.py's like the UA config.
     """
 
-    block = {"name": "b0", "env_type": "PySimEnv", "ship_model": "TRIPOLI", "dynamics_model": "UGENT_SURROGATE",
+    block = {"name": "b0", "env_type": "PySimEnv", "ship_model": "TRIPOLI_38", "dynamics_model": "UGENT_SURROGATE",
              "profile": "ugent_surrogate_profile"}
     cfg = _resolved(_write_spec(tmp_path, block=block, ugent_surrogate_config={"ukc_percent": 200}))
     assert cfg["ugent_surrogate_config"]["ukc_percent"] == 200
 
 
-def test_scenario_override_reaches_fh_config(tmp_path):
+def test_wind_current_override_reaches_fh_config(tmp_path):
     """
-    A block scenario reaches the FhSimEnv config.
+    A block's partial wind_current reaches the FhSimEnv config, merged over config.py's.
     """
+
+    from fw.configuration.config import load_config_parameters
 
     block = {"name": "b0", "env_type": "FhSimEnv", "ship_model": "MYZAKO_37", "dynamics_model": "FH_TABULAR",
              "profile": "fh_simulator_profile"}
-    cfg = _resolved(_write_spec(tmp_path, block=block, scenario="my_scenario"))
-    assert pipeline_env._CONFIG_BUILDERS[fh_sim_env_name](cfg)["scenario"] == "my_scenario"
-
-
-def test_scenario_on_pysim_block_warns(tmp_path, caplog):
-    """
-    PySimEnv does not read scenario: loading warns.
-    """
-
-    with caplog.at_level(logging.WARNING, logger="fw.scheduling.run_loader"):
-        load_pipeline_spec(_write_spec(tmp_path, scenario="DDShip_scenario1_nowindnocurrent"))
-    assert "has no effect" in caplog.text
+    cfg = _resolved(_write_spec(tmp_path, block=block, wind_current={"fh_scenario": "nowindnocurrent"}))
+    env_cfg = pipeline_env._CONFIG_BUILDERS[fh_sim_env_name](cfg)
+    assert env_cfg["wind_current"] == dict(load_config_parameters()["wind_current"], fh_scenario="nowindnocurrent")
 
 
 def test_resolved_block_configs_records_preset(tmp_path):
@@ -192,9 +185,9 @@ def test_resolved_block_configs_records_preset(tmp_path):
     ({"ua_surrogate_config": {"preset": "myzako_fulll"}}, "Unknown UAntwerp surrogate preset"),
     ({"ua_surrogate_config": {"preset": "myzako_full", "bogus": 1}}, r"unknown key\(s\) \['bogus'\]"),
     ({"ua_surrogate_config": "myzako_full"}, "must be an object"),
-    ({"ua_surrogate_config": {"preset": "tripoli_full"}}, "is for TRIPOLI"),
+    ({"ua_surrogate_config": {"preset": "tripoli_full"}}, "is for TRIPOLI_38, but this block uses MYZAKO_37"),
     ({"ugent_surrogate_config": {"ukc_percent": 363}}, "only read by dynamics model UGENT_SURROGATE"),
-    ({"scenario": 3}, "'scenario' must be a non-empty string"),
+    ({"wind_current": {"fh_scenario": 3}}, "fh_scenario"),
     ({"ua_surogate_config": {"preset": "myzako_full"}}, r"unknown key\(s\) \['ua_surogate_config'\]"),
     ({"transfer": {"from": "x"}}, r"unknown key\(s\) \['from'\] in transfer"),
     ({"stop_condition": {"max_steps": 5}}, r"unknown key\(s\) \['max_steps'\] in stop_condition"),
@@ -202,7 +195,7 @@ def test_resolved_block_configs_records_preset(tmp_path):
     ({"transfer": []}, "'transfer' must be an object, got list"),
     ({"stop_condition": False}, "'stop_condition' must be an object, got bool"),
     ({"profile_overrides": "x"}, "'profile_overrides' must be an object"),
-    ({"ship_model": "TRIPOLI"}, "preset 'myzako_confined' is for MYZAKO_37, but this block uses TRIPOLI"),
+    ({"ship_model": "TRIPOLI"}, r"preset '\w+' is for MYZAKO_37, but this block uses TRIPOLI"),
     ({"action": "evaluate_reward", "reward_configs": [{"type": "PySimEnv", "wind": True}]},
      r"unknown key\(s\) \['wind'\] in the reward config"),
     ({"action": "evaluate_reward", "reward_configs": [{"type": "FhSimEnv"}]}, "they must match"),
@@ -349,14 +342,14 @@ def test_resolved_block_configs_is_json_serializable(tmp_path):
         "myzako_full"
 
 
-def test_preflight_rejects_full_override_without_wind_current(tmp_path):
+def test_preflight_rejects_full_override_with_two_sources(tmp_path):
     """
-    A block's myzako_full override with wind/current off fails before any block runs.
+    A block's myzako_full override with different wind and current sources fails before any block runs.
     """
 
-    spec = load_pipeline_spec(_write_spec(tmp_path, wind=False, current=False,
+    spec = load_pipeline_spec(_write_spec(tmp_path, wind_current={"wind": "random", "current": "lookup"},
                                           ua_surrogate_config={"preset": "myzako_full"}))
-    with pytest.raises(ValueError, match="must be enabled"):
+    with pytest.raises(ValueError, match="same source"):
         PipelineScheduler._preflight(spec.blocks)
 
 
@@ -417,7 +410,7 @@ def test_run_evaluate_reward_uses_block_override(tmp_path, monkeypatch):
     [(canonical_name, env_config)] = seen
     assert canonical_name == py_sim_env_name
     assert env_config["ua_surrogate_config"]["preset"] == "myzako_full"
-    assert env_config["ua_surrogate_config"]["wind_current"] == framework_config["ua_surrogate_config"]["wind_current"]
+    assert env_config["wind_current"] == framework_config["wind_current"]
     assert (env_config["reward_name"], env_config["reward_weights"]) == ("r1", {"forward": -1.0})
 
 

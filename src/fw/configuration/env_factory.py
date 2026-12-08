@@ -16,6 +16,7 @@ from fw.environments.action_repeat_wrapper import ActionRepeatWrapper
 from fw.common.tools.config_utils import normalize_configuration, get_validated_bool
 from fw.simulators.sync_sim_bridge import SimSyncBridge
 from fw.simulators.fh_sim_bridge import FhSimBridge
+from fw.configuration.wind_current import RANDOM, reject_legacy_keys, resolve_wind_current
 
 from airsim.config.airsim_config import (
     DEFAULT_AIRSIM_SAVE_SLOT,
@@ -274,6 +275,7 @@ class PySimEnvironment(BaseEnvironment):
         target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
 
 
+        wind_current = resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
         self.env = PySimEnv(time_step=2.0, max_steps=14000, start_pos=ship_pos, target_pos=target_pos,
                             overall_contour=self.configuration["overall_contour"],
                             depth_contour=self.configuration["depth_contour"],
@@ -282,8 +284,7 @@ class PySimEnvironment(BaseEnvironment):
                             ship_model=self.configuration["ship_model"],
                             enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
                             enable_ukc_check=self.configuration["enable_ukc_check"],
-                            wind=self.configuration["wind"],
-                            current=self.configuration["current"],
+                            wind_current=wind_current,
                             ua_surrogate_config=self.configuration.get("ua_surrogate_config", {}),
                             ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
                             ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
@@ -318,6 +319,8 @@ class MultiPySimEnvironment(BaseEnvironment):
         target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
 
 
+        # No wind/current support yet: resolve_wind_current refuses anything but all off.
+        resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
         single_pysim_env1 = PySimEnv(time_step=2.0, max_steps=14000, start_pos=ship_pos, target_pos=target_pos,
                              overall_contour=self.configuration["overall_contour"],
                              depth_contour=self.configuration["depth_contour"],
@@ -326,8 +329,6 @@ class MultiPySimEnvironment(BaseEnvironment):
                              ship_model=self.configuration["ship_model"],
                              enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
                              enable_ukc_check=self.configuration["enable_ukc_check"],
-                             wind=self.configuration["wind"],
-                             current=self.configuration["current"],
                              ua_surrogate_config=self.configuration.get("ua_surrogate_config", {}),
                              ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
                              ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
@@ -342,8 +343,6 @@ class MultiPySimEnvironment(BaseEnvironment):
                              ship_model=self.configuration["ship_model"],
                              enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
                              enable_ukc_check=self.configuration["enable_ukc_check"],
-                             wind=self.configuration["wind"],
-                             current=self.configuration["current"],
                              ua_surrogate_config=self.configuration.get("ua_surrogate_config", {}),
                              ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
                              ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
@@ -378,6 +377,8 @@ class PySimColavEnvironment(BaseEnvironment):
         ship_pos = np.array(self.configuration["start_pos"], dtype=np.float32)
         target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
 
+        # No wind/current support yet: resolve_wind_current refuses anything but all off.
+        resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
         self.env = PySimColavEnv(
             time_step=1.0,
             max_steps=1500,
@@ -388,8 +389,8 @@ class PySimColavEnvironment(BaseEnvironment):
             trajectory=self.configuration["trajectory"],
             dynamics_model=self.configuration["dynamics_model"],
             ship_model=self.configuration["ship_model"],
-            wind=self.configuration["wind"],
-            current=self.configuration["current"],
+            wind=False,
+            current=False,
             ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
             ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
             enable_obstacles=self.configuration.get("enable_obstacles", True),
@@ -425,6 +426,8 @@ class MultiPolicyColavEnvironment(BaseEnvironment):
         ship_pos = np.array(self.configuration["start_pos"], dtype=np.float32)
         target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
 
+        # No wind/current support yet: resolve_wind_current refuses anything but all off.
+        resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
         self.env = PySimColavEnv(
             time_step=1.0,
             max_steps=1500,
@@ -435,8 +438,8 @@ class MultiPolicyColavEnvironment(BaseEnvironment):
             trajectory=self.configuration["trajectory"],
             dynamics_model=self.configuration["dynamics_model"],
             ship_model=self.configuration["ship_model"],
-            wind=self.configuration["wind"],
-            current=self.configuration["current"],
+            wind=False,
+            current=False,
             ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
             ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
             enable_obstacles=self.configuration.get("enable_obstacles", True),
@@ -481,12 +484,16 @@ class FhSimEnvironment(BaseEnvironment):
                 "use %s instead.", dynamics_model, Model.FH_TABULAR
             )
 
-        # The exercise follows the wind/current flags (PySimEnv checks that they match).
-        fh_bridge = FhSimBridge(
-            ship_model=self.configuration["ship_model"],
-            scenario=self.configuration["scenario"],
-            wind_current=self.configuration["wind"],
-        )
+        wind_current = resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
+        # Only FH dynamics use the bridge; its exercise is generated from fh_scenario
+        # and decides what FH simulates.
+        fh_bridge = None
+        if dynamics_model == Model.FH_TABULAR:
+            fh_bridge = FhSimBridge(
+                ship_model=self.configuration["ship_model"],
+                fh_scenario=wind_current.fh_scenario,
+                random_wind=wind_current.wind == RANDOM,
+            )
 
         self.env = PySimEnv(time_step=2.0, max_steps=135000, start_pos=ship_pos, target_pos=target_pos,
                             overall_contour=self.configuration["overall_contour"],
@@ -495,10 +502,8 @@ class FhSimEnvironment(BaseEnvironment):
                             ship_model=self.configuration["ship_model"],
                             enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
                             enable_ukc_check=self.configuration["enable_ukc_check"],
-                            scenario=self.configuration["scenario"],
                             dynamics_model=dynamics_model,
-                            wind=self.configuration["wind"],
-                            current=self.configuration["current"],
+                            wind_current=wind_current,
                             ua_surrogate_config=self.configuration.get("ua_surrogate_config", {}),
                             ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
                             ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
@@ -541,6 +546,7 @@ class FhSimSyncEnvironment(BaseEnvironment):
         ship_pos = np.array(self.configuration["start_pos"], dtype=np.float32)
         target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
 
+        wind_current = resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
         fh_bridge = SimSyncBridge(
             ship_model=self.configuration["ship_model"],
             remote_ip=self.configuration.get("remote_ip", "127.0.0.1"),
@@ -549,7 +555,7 @@ class FhSimSyncEnvironment(BaseEnvironment):
             local_port=self.configuration.get("local_port", 5001),
             connect_timeout=self.configuration.get("connect_timeout", 10.0),
             step_timeout_per_tick=self.configuration.get("step_timeout_per_tick", 1.0),
-            wind_current=self.configuration["wind"],
+            fh_scenario=wind_current.fh_scenario,
         )
 
         self.env = PySimEnv(
@@ -557,7 +563,6 @@ class FhSimSyncEnvironment(BaseEnvironment):
             max_steps=135000,
             start_pos=ship_pos,
             target_pos=target_pos,
-            scenario=self.configuration["scenario"],
             dynamics_model=self.configuration["dynamics_model"],
             overall_contour=self.configuration["overall_contour"],
             depth_contour=self.configuration["depth_contour"],
@@ -565,8 +570,7 @@ class FhSimSyncEnvironment(BaseEnvironment):
             ship_model=self.configuration["ship_model"],
             enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
             enable_ukc_check=self.configuration["enable_ukc_check"],
-            wind=self.configuration["wind"],
-            current=self.configuration["current"],
+            wind_current=wind_current,
             ua_surrogate_config=self.configuration.get("ua_surrogate_config", {}),
             ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
             ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
@@ -748,9 +752,9 @@ def build_pysim_config(framework_config: dict, extra: dict | None = None) -> dic
         The keys used by PySimEnvironment and MultiPySimEnvironment.
     """
 
+    reject_legacy_keys(framework_config)
     cfg = {
-        "wind":                         framework_config["wind"],
-        "current":                      framework_config["current"],
+        "wind_current":                 framework_config.get("wind_current"),
         "ship_model":                   framework_config["ship_model"],
         "dynamics_model":               framework_config["dynamics_model"],
         "start_pos":                    framework_config["start_pos"],
@@ -783,9 +787,9 @@ def build_colav_config(framework_config: dict, extra: dict | None = None) -> dic
         The keys used by PySimColavEnvironment.
     """
 
+    reject_legacy_keys(framework_config)
     cfg = {
-        "wind":                framework_config["wind"],
-        "current":             framework_config["current"],
+        "wind_current":        framework_config.get("wind_current"),
         "ship_model":          framework_config["ship_model"],
         "dynamics_model":      framework_config["dynamics_model"],
         "start_pos":           framework_config["start_pos"],
@@ -831,9 +835,10 @@ def build_fhsim_config(framework_config: dict) -> dict:
         The keys used by FhSimEnvironment.
     """
 
+    reject_legacy_keys(framework_config)
     return {
         "ship_model":                   framework_config["ship_model"],
-        "scenario":                     framework_config["scenario"],
+        "wind_current":                 framework_config.get("wind_current"),
         "dynamics_model":               framework_config["dynamics_model"],
         "start_pos":                    framework_config["start_pos"],
         "target_pos":                   framework_config["target_pos"],
@@ -842,8 +847,6 @@ def build_fhsim_config(framework_config: dict) -> dict:
         "trajectory":                   framework_config["trajectory"],
         "enable_bank_collision_check":  get_validated_bool(framework_config, "enable_bank_collision_check", True),
         "enable_ukc_check":             get_validated_bool(framework_config, "enable_ukc_check", True),
-        "wind":                         framework_config["wind"],
-        "current":                      framework_config["current"],
         "ua_surrogate_config":          framework_config["ua_surrogate_config"],
         "ugent_surrogate_config":       framework_config.get("ugent_surrogate_config", {}),
         "ugent_b01_surrogate_config":    framework_config.get("ugent_b01_surrogate_config", {}),
@@ -865,17 +868,16 @@ def build_fhsimsync_config(framework_config: dict) -> dict:
         local_port, connect_timeout, step_timeout_per_tick) when present.
     """
 
+    reject_legacy_keys(framework_config)
     cfg = {
         "ship_model":                   framework_config["ship_model"],
-        "scenario":                     framework_config["scenario"],
+        "wind_current":                 framework_config.get("wind_current"),
         "dynamics_model":               framework_config["dynamics_model"],
         "start_pos":                    framework_config["start_pos"],
         "target_pos":                   framework_config["target_pos"],
         "overall_contour":              framework_config["overall_contour"],
         "depth_contour":                framework_config["depth_contour"],
         "trajectory":                   framework_config["trajectory"],
-        "wind":                         framework_config["wind"],
-        "current":                      framework_config["current"],
         "enable_bank_collision_check":  get_validated_bool(framework_config, "enable_bank_collision_check", True),
         "enable_ukc_check":             get_validated_bool(framework_config, "enable_ukc_check", True),
         "ua_surrogate_config":          framework_config["ua_surrogate_config"],
@@ -982,7 +984,7 @@ def get(environment_name: str, configuration=None):
         return _Factory.get(environment_name, configuration)
     except (ImportError, ConnectionError) as exc:
         logger.warning("AirSim environment unavailable (reason: %s).", exc)
-        # `configuration` is AirSim-scoped and lacks keys like "wind"/"current",
+        # `configuration` is AirSim-scoped and lacks keys like "wind_current",
         # so load the full framework config for the fallback environment.
         from fw.configuration.config import get_config_parameters as _get_fw_config  # avoids circular import
         fallback_framework_config = _get_fw_config()
@@ -1053,9 +1055,11 @@ ENVIRONMENT_CONFIG_BUILDERS = {
     multi_policy_colav_env_name: build_multi_policy_colav_config,
 }
 
-# Environments that read "ua_surrogate_config" and "scenario" from the framework config.
+# Environments that read "ua_surrogate_config" from the framework config.
 UA_SURROGATE_ENVS = frozenset({py_sim_env_name, multi_sim_env_name, fh_sim_env_name, sync_sim_env_name})
-SCENARIO_ENVS = frozenset({fh_sim_env_name, sync_sim_env_name})
+# Environments that read "wind_current" (resolve_wind_current checks it).
+WIND_CURRENT_ENVS = frozenset({py_sim_env_name, multi_sim_env_name, fh_sim_env_name, sync_sim_env_name,
+                               py_sim_colav_env_name, multi_policy_colav_env_name})
 # COLAV environments: Model.UANTWERP is not supported there (no ua_surrogate_config).
 COLAV_ENVS = frozenset({py_sim_colav_env_name, multi_policy_colav_env_name})
 

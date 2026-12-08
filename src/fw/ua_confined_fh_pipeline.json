@@ -4,9 +4,8 @@
   "blocks": [
     {
       "name": "base_train",
-      "wind": false,
-      "current": false,
       "ua_surrogate_config": {"preset": "myzako_confined"},
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "UANTWERP",
@@ -16,8 +15,8 @@
     },
     {
       "name": "chained_train",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none", "fh_scenario": "nowindnocurrent"},
       "env_type": "FhSimEnv",
-      "scenario": "DDShip_scenario1_nowindnocurrent",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FH_TABULAR",
       "profile": "fh_simulator_profile",
@@ -27,8 +26,8 @@
     },
     {
       "name": "check_visualize",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none", "fh_scenario": "nowindnocurrent"},
       "env_type": "FhSimEnv",
-      "scenario": "DDShip_scenario1_nowindnocurrent",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FH_TABULAR",
       "profile": "fh_simulator_profile",

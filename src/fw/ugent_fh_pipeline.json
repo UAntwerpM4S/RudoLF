@@ -4,8 +4,9 @@
   "blocks": [
     {
       "name": "base_train",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
-      "ship_model": "TRIPOLI",
+      "ship_model": "TRIPOLI_38",
       "dynamics_model": "UGENT_SURROGATE",
       "profile": "ugent_surrogate_profile",
       "action": "train",
@@ -14,23 +15,23 @@
     },
     {
       "name": "chained_train",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none", "fh_scenario": "nowindnocurrent"},
       "env_type": "FhSimEnv",
-      "ship_model": "TRIPOLI",
+      "ship_model": "TRIPOLI_38",
       "dynamics_model": "FH_TABULAR",
       "profile": "fh_simulator_profile",
       "action": "train",
-      "scenario": "DDShip_Tripoli_scenario_nowindnocurrent",
       "stop_condition": {"criterion": "TARGET_REWARD", "target_reward": 0.92, "patience": 4, "max_time_steps": 1000},
       "transfer": {"from_block": "base_train"}
     },
     {
       "name": "check_visualize",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none", "fh_scenario": "nowindnocurrent"},
       "env_type": "FhSimEnv",
-      "ship_model": "TRIPOLI",
+      "ship_model": "TRIPOLI_38",
       "dynamics_model": "FH_TABULAR",
       "profile": "fh_simulator_profile",
       "action": "visualize",
-      "scenario": "DDShip_Tripoli_scenario_nowindnocurrent",
       "show_plots": true,
       "transfer": {"from_block": "chained_train"}
     }

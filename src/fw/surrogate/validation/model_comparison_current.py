@@ -1229,7 +1229,7 @@ def _generate(start_x, start_y, start_heading_deg, exercise_path, exercise_path_
         print(f"Calibration written to {CURRENT_OUTPUT_DIR / CALIBRATION_NAME}", flush=True)
         return
 
-    ray_env = PySimEnv(render_mode=None, time_step=SURROGATE_DT, wind=False, current=False,
+    ray_env = PySimEnv(render_mode=None, time_step=SURROGATE_DT,
                        start_pos=np.array([start_x, start_y], dtype=np.float32), ship_model=SHIP_MODEL)
     cutoff_geom = _cutoff_geometry(ray_env)
 

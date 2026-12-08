@@ -5,7 +5,7 @@ from fw.ships.vessel_state import VesselState
 from fw.ships.ship_specs import ShipSpecifications
 from fw.surrogate.schema import env_body_components
 from fw.dynamics.dynamics_model import DynamicsBase
-from fw.ships.ship_factory import ShipModel, require_fh_supported
+from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, ShipModel, require_fh_supported
 from fw.simulators.fh_interface_utils import fh_heading_to_env_rad, fh_wind_current_state
 
 
@@ -31,10 +31,15 @@ def fh_rudder_sign(ship_model: ShipModel) -> float:
         ) from None
 
 
-# Measured for TRIPOLI and MYZAKO_37; the other Myzako presets use the same
-# FH rudder control (setControlValue) and are assumed to share its sign.
+# Attributes every FH engine (FhSimBridge, SimSyncBridge) must have.
+ENGINE_WIND_CURRENT_ATTRIBUTES = ("simulates_wind", "simulates_current", "random_wind")
+
+# Measured for TRIPOLI and MYZAKO_37; the other drafts of each hull use the same
+# FH control (azipods, setControlValue) and are assumed to share its sign.
 _FH_RUDDER_SIGNS = {
     ShipModel.TRIPOLI: 1.0,
+    ShipModel.TRIPOLI_38: 1.0,
+    ShipModel.TRIPOLI_45: 1.0,
     ShipModel.MYZAKO_DEFAULT: -1.0,
     ShipModel.MYZAKO_29: -1.0,
     ShipModel.MYZAKO_37: -1.0,
@@ -60,11 +65,10 @@ class FhTabularModel(DynamicsBase):
     Despite its name, getShipVelocityOverGround() returns body-fixed velocities
     (checked empirically: x aligns with surge regardless of heading).
 
-    FH simulates the exercise's own wind and current (models_own_wind_current);
-    observed_wind_current reads them from FH as the dataset generator does.
+    FH simulates the exercise's own wind and current (simulated_wind_current
+    reports the engine's simulates_wind / simulates_current); observed_wind_current
+    reads them from FH as the dataset generator does.
     """
-
-    models_own_wind_current: bool = True
 
     def __init__(self, ship_spec: ShipSpecifications, fh_engine):
         """
@@ -72,13 +76,23 @@ class FhTabularModel(DynamicsBase):
 
         Args:
             ship_spec:  Vessel specifications (max_rudder_angle for rudder scaling).
-            fh_engine:  Initialized FH engine exposing ship_interface and math_model.
+            fh_engine:  Initialized FH engine exposing ship_interface and math_model,
+                        and ENGINE_WIND_CURRENT_ATTRIBUTES.
+
+        Raises:
+            ValueError: Ship not supported by FH, or an engine without
+                ENGINE_WIND_CURRENT_ATTRIBUTES.
         """
 
         # getattr: also covers engines other than FhSimBridge (e.g. SyncSimBridge).
         engine_ship_model = getattr(fh_engine, "ship_model", None)
         if engine_ship_model is not None:
             require_fh_supported(engine_ship_model, "FhTabularModel")
+        missing = [name for name in ENGINE_WIND_CURRENT_ATTRIBUTES if not hasattr(fh_engine, name)]
+        if missing:
+            raise ValueError(f"FhTabularModel: engine {type(fh_engine).__name__} does not report {missing}; "
+                             f"every FH engine must state whether its exercise has wind and current and "
+                             f"whether it randomizes the wind (see FhSimBridge).")
 
         self.ship_spec: ShipSpecifications = ship_spec
         self._engine = fh_engine
@@ -99,19 +113,19 @@ class FhTabularModel(DynamicsBase):
             rudder_angle: Rudder command [rad], positive = turn to port (not
                           normalized); sign converted with fh_rudder_sign().
                           Rudder ships: normalized to [-1, 1] by the max angle.
-                          TRIPOLI (azipods): passed in degrees to setDesiredDirection().
+                          Tripoli hull (azipods): passed in degrees to setDesiredDirection().
             thrust:       Normalized thrust in [-1, 1], passed to setEngineLeverValue().
             dt:           Step size [s], passed to simulateSeconds().
             enable_rudder_angle_scaling: Rudder ships only: normalize by the
                           framework's max_rudder_angle instead of the FH rudder's
-                          getMaximumAngle() (corrects a mismatch). Ignored for TRIPOLI.
+                          getMaximumAngle() (corrects a mismatch). Ignored for the Tripoli hull.
 
         Returns:
             (u [m/s], v [m/s], r [rad/s]) read from the FH engine after the step.
         """
 
         # --- Set controls ---
-        if self._engine.ship_model == ShipModel.TRIPOLI:
+        if self._engine.ship_model in TRIPOLI_HULL_SHIP_MODELS:
             for rudder in self._engine.ship_interface.getAzipodControls():
                 # FH sign is +1 for azipods.
                 val_deg = fh_rudder_sign(self._engine.ship_model) * np.degrees(rudder_angle)
@@ -154,6 +168,27 @@ class FhTabularModel(DynamicsBase):
         vel = ship_interface.getShipVelocityOverGround()
         return (float(pos.x), float(pos.y), fh_heading_to_env_rad(ship_interface.getShipHeading()),
                 float(vel.x), float(vel.y), float(np.radians(ship_interface.getShipYawRate())))
+
+    def simulated_wind_current(self) -> Tuple[bool, bool]:
+        """
+        (wind, current) of the engine's exercise.
+        """
+
+        return bool(self._engine.simulates_wind), bool(self._engine.simulates_current)
+
+    def supported_wind_current_sources(self) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+        """
+        Wind "none", "exercise" or "random"; current "none" or "exercise".
+        """
+
+        return ("none", "exercise", "random"), ("none", "exercise")
+
+    def engine_randomizes_wind(self) -> Optional[bool]:
+        """
+        The engine's random_wind.
+        """
+
+        return bool(self._engine.random_wind)
 
     def episode_conditions(self) -> Dict[str, object]:
         """

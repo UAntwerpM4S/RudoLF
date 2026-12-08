@@ -4,7 +4,7 @@ CLI for generating surrogate training data with the FH dataset generator
 (sim_fh_dataset_generator.collect_supervised_dataset): writes the full CSV and,
 unless --no-split, train/val/test .npz files split by episode.
 
---ship-model (TRIPOLI / MYZAKO_37) and --configuration (full = ship-bank + UKC +
+--ship-model (TRIPOLI_38 / MYZAKO_37) and --configuration (full = ship-bank + UKC +
 wind + current, confined = ship-bank + UKC) select the data.
 
 Each .npz carries its schema.DatasetIdentity:
@@ -12,7 +12,7 @@ Each .npz carries its schema.DatasetIdentity:
   * ray_layout: ray_features.RAY_LAYOUT_VERSION
   * ship_model: --ship-model
   * sway_convention: schema.SWAY_CONVENTION (sway positive to port)
-  * rudder_max_deg: angle of rudder_action = +-1; 35 deg for TRIPOLI, FH's
+  * rudder_max_deg: angle of rudder_action = +-1; 35 deg for TRIPOLI_38, FH's
     getMaximumAngle() for MYZAKO_37 (probed before the run). Must equal the
     ship's maximum rudder angle in ship_factory, else generation is refused.
 """
@@ -262,7 +262,7 @@ def main():
     parser.add_argument("--ship-model",
                         choices=[m.name for m in SHIP_PROFILES],
                         default=DEFAULT_SHIP_MODEL.name,
-                        help="Ship to simulate (TRIPOLI: azipods, +-35 deg; MYZAKO_37: rudder + "
+                        help="Ship to simulate (TRIPOLI_38: azipods, +-35 deg; MYZAKO_37: rudder + "
                              "propeller, +-75 deg); stored in the .npz identity")
 
     parser.add_argument("--configuration",

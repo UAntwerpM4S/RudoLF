@@ -12,7 +12,8 @@ matplotlib.rcParams['figure.raise_window'] = False
 from shapely.geometry import Point, Polygon
 from typing import Dict, List, Optional, Tuple, cast
 from fw.environments.tools import create_checkpoints_from_simple_path
-from fw.ships.ship_factory import create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel
+from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
+                                   require_hull_coefficients, ShipModel)
 from fw.simulators.ship_simulator import ShipSimulator
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.vessel_state import VesselState
@@ -46,6 +47,10 @@ TARGET_AREA_SIZE = 7.0
 MAX_FIG_WIDTH = 1200
 MAX_FIG_HEIGHT = 900
 DPI = 100
+
+# LOS look-ahead coefficient c, thesis Eq. (4.15) (default 0.5, p. 118). c >= 2 * w_los (= 1.0)
+# avoids the brief reference swing away from a bend at the 2*Rk waypoint switch.
+LOS_LOOKAHEAD_COEFF = 0.5
 
 # Geometry / termination
 PERPENDICULAR_LINE_LENGTH = 50.0
@@ -132,6 +137,7 @@ class PySimBaseEnv(BaseEnv):
             minimal_path_render: bool = False,
             ugent_surrogate_config: Optional[Dict] = None,
             ugent_b01_surrogate_config: Optional[Dict] = None,
+            los_lookahead_coeff: float = LOS_LOOKAHEAD_COEFF,
     ) -> None:
         """
         Args:
@@ -156,6 +162,10 @@ class PySimBaseEnv(BaseEnv):
                 {"ukc_percent": 363}; see fw.dynamics.ugent_surrogate.
             ugent_b01_surrogate_config: Config for Model.UGENT_B01_SURROGATE,
                 e.g. {"ukc_percent": 379}; see fw.dynamics.ugent_b01_surrogate.
+            los_lookahead_coeff: LOS look-ahead coefficient c, thesis Eq. (4.15).
+
+        Raises:
+            ValueError: los_lookahead_coeff not positive and finite.
         """
 
         super().__init__(render_mode)
@@ -175,6 +185,10 @@ class PySimBaseEnv(BaseEnv):
         self.time_step = float(time_step)
         self.dynamics_model = dynamics_model
         self.verbose = bool(verbose) if verbose is not None else False
+        # LOS look-ahead coefficient c (los_guidance_heading); set before the first LOS call.
+        self.los_lookahead_coeff = float(los_lookahead_coeff)
+        if not (math.isfinite(self.los_lookahead_coeff) and self.los_lookahead_coeff > 0.0):
+            raise ValueError(f"los_lookahead_coeff must be positive and finite, got {los_lookahead_coeff}.")
         self.previous_ship_pos = None
         self.previous_heading = None
         self.performed_action = None
@@ -275,6 +289,10 @@ class PySimBaseEnv(BaseEnv):
         if getattr(self, "random_segment_start", False):
             self._apply_random_starting_checkpoint()
 
+        # LOS guidance index (thesis waypoint selection); after a random start,
+        # which may set checkpoint_index. See los_guidance_heading.
+        self._los_guidance_idx = self.checkpoint_index
+
         self.previous_heading = 0.0
         self.cross_error = 0.0
         self.step_count = 0
@@ -357,10 +375,10 @@ class PySimBaseEnv(BaseEnv):
             require_hull_coefficients(self.ship_model, f"{type(self).__name__} with Model.NOMOTO")
             self.dynamics = Nomoto(self.ship.specifications)
         elif self.dynamics_model == Model.UGENT_SURROGATE:
-            if self.ship_model != ShipModel.TRIPOLI:
+            if self.ship_model not in UGENT_SHIP_MODELS:
                 raise ValueError(
-                    f"Model.UGENT_SURROGATE is identified for ShipModel.TRIPOLI only, "
-                    f"got ship_model={self.ship_model}."
+                    f"Model.UGENT_SURROGATE is identified for the Tripoli "
+                    f"({sorted(m.name for m in UGENT_SHIP_MODELS)}), got ship_model={self.ship_model}."
                 )
             # No bank geometry here, so no bank-distance provider: bank forces
             # are zero (PySimEnv does set one).
@@ -958,7 +976,8 @@ class PySimBaseEnv(BaseEnv):
 
         cross_track_error = self._distance_from_point_to_line(self.ship_pos, prev_checkpoint_pos, current_checkpoint_pos)
         self.cross_error = cross_track_error
-        self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), self.phys_sim.state.heading)
+        self.heading_error = self._calculate_heading_error(
+            self.los_guidance_heading(update_guidance_index=True), self.phys_sim.state.heading)
         self.velocities = self.phys_sim.state.u
 
         self.ukc = self.get_keel_clearance()
@@ -967,7 +986,7 @@ class PySimBaseEnv(BaseEnv):
         # Both in rad. The 1e-6 tolerance keeps a move at exactly the maximum slew
         # rate out of the -1 penalty despite float32 rounding.
         max_rudder_change = self.ship.specifications.max_rudder_rate * self.time_step + 1e-6  # rad
-        heading_error = self._calculate_heading_error(self.los_guidance_heading(), self.phys_sim.state.heading)
+        heading_error = self.heading_error   # same value; one LOS evaluation per step
         distance_traveled = abs(np.linalg.norm(self.ship_pos - self.previous_ship_pos))
         velocity = distance_traveled / self.time_step
         target_velocity = 4
@@ -1071,20 +1090,33 @@ class PySimBaseEnv(BaseEnv):
         line_start, line_end = checkpoint['perpendicular_line']
         return self._segments_intersect(self.previous_ship_pos, self.ship_pos, line_start, line_end)
 
-    def los_guidance_heading(self):
+    def los_guidance_heading(self, update_guidance_index: bool = False) -> float:
         """
-        Desired LOS heading (rad) for the current path segment.
+        Desired LOS heading [rad] toward the current path segment (same angle convention
+        as the ship heading).
 
-        LOS guidance law from Changyuan Chen's PhD thesis "Numerical and
-        Experimental Study on Ship Motion Control Systems in Shallow Water"
-        (Flanders Hydraulics).
+        LOS guidance law of C. Chen's PhD thesis "Numerical and Experimental Study on Ship
+        Motion Control Systems in Shallow Water", section 4.3 (printed pp. 117-120).
+
+        Waypoint selection (thesis 4.3.3): at a bend, once the ship is within 2*Rk of Pk,
+        Pk+1 becomes the current waypoint. That switch is kept in self._los_guidance_idx,
+        which never runs behind the env's checkpoint_index.
+
+        Args:
+            update_guidance_index: Store that switch for the following steps. Pass True
+                from exactly one call per step (_calculate_reward); other calls only read.
         """
 
-        current_checkpoint_idx = min(self.checkpoint_index, len(self.checkpoints) - 1)
+        n_checkpoints = len(self.checkpoints)
+        current_checkpoint_idx = min(max(self._los_guidance_idx, self.checkpoint_index), n_checkpoints - 1)
+        if update_guidance_index:
+            self._los_guidance_idx = current_checkpoint_idx
+
         p_k = self.checkpoints[current_checkpoint_idx]['pos'].copy()
         pos = self.ship_pos
 
-        if current_checkpoint_idx + 1 > len(self.checkpoints) - 1:
+        if current_checkpoint_idx + 1 > n_checkpoints - 1:
+            # Virtual waypoint on the extension of the last segment.
             p_k_plus_1 = self.checkpoints[-1]['pos'].copy()
             direction = p_k_plus_1 - self.checkpoints[-2]['pos']
             p_k_plus_1 += direction
@@ -1099,16 +1131,16 @@ class PySimBaseEnv(BaseEnv):
         if current_checkpoint_idx > 0:
             p_k_min_1 = self.checkpoints[current_checkpoint_idx - 1]['pos'].copy()
         else:
-            # None: use a virtual one behind the ship
+            # Virtual checkpoint behind the first one.
             p_k_min_1 = p_k - (p_k_plus_1 - p_k)
         x_k_min_1, y_k_min_1 = p_k_min_1[:]
 
         seg_sq = (x_k - x_k_min_1) ** 2 + (y_k - y_k_min_1) ** 2
         if seg_sq < EPSILON:
-            # Coincident checkpoints: point directly at p_k_plus_1
+            # Coincident checkpoints: head for p_k_plus_1.
             return math.atan2(y_k_plus_1 - y, x_k_plus_1 - x)
 
-        # Orthogonal projection A of the ship onto the line p_k_min_1, p_k
+        # Orthogonal projection A of the ship onto the line p_k_min_1, p_k, Eq. (4.12)-(4.13).
         proj_scalar = (
                           (x - x_k_min_1) * (x_k - x_k_min_1) +
                           (y - y_k_min_1) * (y_k - y_k_min_1)
@@ -1117,20 +1149,20 @@ class PySimBaseEnv(BaseEnv):
         x_a = x_k_min_1 + proj_scalar * (x_k - x_k_min_1)
         y_a = y_k_min_1 + proj_scalar * (y_k - y_k_min_1)
 
-        # Look-ahead distance L_A
-        c = 0.5   # LOS look-ahead coefficient (thesis default, p. 148)
+        # Look-ahead distance L_A, Eq. (4.14)-(4.15).
+        c = self.los_lookahead_coeff   # Look-ahead coefficient, Eq. (4.15) (LOS_LOOKAHEAD_COEFF)
         delta_y = math.sqrt((x - x_a) ** 2 + (y - y_a) ** 2)
-        l_pp = 0.95 * self.ship.specifications.length
+        l_pp = self.ship.specifications.length   # specifications.length is the Lpp
         l_a_sq = (delta_y + c * l_pp) ** 2 - delta_y ** 2
-        l_a = math.sqrt(max(l_a_sq, 0.0))   # clamp float negatives
+        l_a = math.sqrt(max(l_a_sq, 0.0))   # clamp against floating-point negatives
 
-        # LOS point Ploss
+        # LOS position Ploss, Eq. (4.16)-(4.17).
         seg_len = math.sqrt(seg_sq)
         x_loss = x_a + ((x_k - x_k_min_1) / seg_len) * l_a
         y_loss = y_a + ((y_k - y_k_min_1) / seg_len) * l_a
 
-        # Acceptance-circle radius Rk of the current checkpoint
-        w_los = 0.5   # acceptance-circle coefficient (thesis default, p. 148)
+        # Acceptance circle radius Rk of the current checkpoint.
+        w_los = 0.5   # Acceptance-circle coefficient (thesis default, p. 118)
         r_k = w_los * l_pp
 
         heading_p_k_min_1_p_k = self._safe_heading_from_vector(p_k - p_k_min_1)
@@ -1138,33 +1170,40 @@ class PySimBaseEnv(BaseEnv):
         heading_difference = self.normalize_angle(
             heading_p_k_min_1_p_k - heading_p_k_p_k_plus_1
         )
-        collinear = abs(heading_difference) < (1.0 / 57.0)   # within ~1 deg
+        # Collinearity tolerance (~1 deg): our choice, the thesis gives none.
+        collinear = abs(heading_difference) < (1.0 / 57.0)
 
         if collinear:
             dist_a_pk = math.sqrt((x_a - x_k) ** 2.0 + (y_a - y_k) ** 2.0)
-            if dist_a_pk > r_k:  # |A Pk| > Rk
+            if dist_a_pk > r_k:  # |A Pk| > Rk, Eq. (4.19)
                 los_angle = math.atan2(y_loss - y, x_loss - x)
-            else:  # |A Pk| < Rk: aim at Pk+1 instead of Ploss
+            else:  # |A Pk| <= Rk: aim at Pk+1 instead of Ploss, Eq. (4.20)
                 los_angle = math.atan2(y_k_plus_1 - y, x_k_plus_1 - x)
         else:
             dist_p_pk = math.sqrt((x - x_k) ** 2 + (y - y_k) ** 2)
             if dist_p_pk > 2 * r_k:  # |P Pk| > 2*Rk
-                if l_a < dist_p_pk:  # LA < |P Pk|
+                # Along-track distance from A to Pk (negative once A has passed Pk).
+                dist_a_pk_along = (1.0 - proj_scalar) * seg_len
+                if l_a <= dist_a_pk_along:  # L_A does not exceed Pk, Eq. (4.19)
                     los_angle = math.atan2(y_loss - y, x_loss - x)
-                else:  # LA > |P Pk|: carry the look-ahead L'A onto the next segment
+                else:
+                    # Shortened look-ahead L'A along the next segment, Eq. (4.21)-(4.24).
                     next_seg_sq = (x_k_plus_1 - x_k) ** 2 + (y_k_plus_1 - y_k) ** 2
                     if next_seg_sq < EPSILON:
                         return math.atan2(y_k_plus_1 - y, x_k_plus_1 - x)
 
                     next_seg_len = math.sqrt(next_seg_sq)
-                    l_accent_a = l_a - math.sqrt(
-                        (x_k - x_a) ** 2 + (y_k - y_a) ** 2
-                    )
+                    l_accent_a = l_a - dist_a_pk_along
                     x_accent_loss = x_k + ((x_k_plus_1 - x_k) / next_seg_len) * l_accent_a
                     y_accent_loss = y_k + ((y_k_plus_1 - y_k) / next_seg_len) * l_accent_a
 
                     los_angle = math.atan2(y_accent_loss - y, x_accent_loss - x)
-            else:  # |P Pk| < 2*Rk: switch to the next segment (Pk-1, Pk := Pk, Pk+1)
+            else:  # |P Pk| < 2*Rk
+                # Thesis 4.3.3: the next waypoint becomes the current waypoint, kept for
+                # the following steps (Pk-1 := Pk, Pk := Pk+1).
+                if update_guidance_index and current_checkpoint_idx < n_checkpoints - 1:
+                    self._los_guidance_idx = current_checkpoint_idx + 1
+
                 x_k_min_1, y_k_min_1 = x_k, y_k
                 x_k, y_k = x_k_plus_1, y_k_plus_1
 

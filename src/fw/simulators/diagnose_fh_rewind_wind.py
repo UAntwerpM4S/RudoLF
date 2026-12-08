@@ -111,15 +111,13 @@ def main(argv: Sequence[str] = None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ship", default="MYZAKO_37", help="ShipModel name (default MYZAKO_37).")
-    parser.add_argument("--scenario", default=None, help="Scenario as in the config (default: FhSimBridge's).")
+    parser.add_argument("--scenario", default="windcurrent",
+                        help="FH scenario with wind (fw.simulators.fh_exercise, default windcurrent).")
     parser.add_argument("--heading-deg", type=float, default=55.3, help="Start heading [deg], CCW from East.")
     parser.add_argument("--modes", default="ABC", help="Modes to run, e.g. A or AB (default ABC).")
     args = parser.parse_args(argv)
 
-    kwargs = {"ship_model": ShipModel[args.ship], "wind_current": True}
-    if args.scenario is not None:
-        kwargs["scenario"] = args.scenario
-    bridge = FhSimBridge(**kwargs)
+    bridge = FhSimBridge(ship_model=ShipModel[args.ship], fh_scenario=args.scenario, random_wind=True)
     print(f"Exercise: {bridge.exercise_path}")
     x, y = DEFAULT_FRAMEWORK_SHIP_POS
     bridge.initial_vessel_state = VesselState(terminated=False, truncated=False, x=x, y=y,
