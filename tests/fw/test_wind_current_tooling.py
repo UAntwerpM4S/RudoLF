@@ -364,7 +364,6 @@ def test_tripoli_pipelines_validate_in_fh_on_the_38_draft(spec_file, ships):
             assert pipeline_env.resolve_block_profile(block).actuator.max_rudder_angle_deg in (None, 35.0)
 
 
-
 @pytest.mark.parametrize("ship_model, ok", [("TRIPOLI", False), ("TRIPOLI_38", True), ("TRIPOLI_45", False),
                                             ("MYZAKO_37", False)])
 def test_ugent_accepts_only_the_tripoli_38_draft(ship_model, ok):
@@ -379,7 +378,7 @@ def test_ugent_accepts_only_the_tripoli_38_draft(ship_model, ok):
     build = lambda: PySimEnv(dynamics_model=Model.UGENT_SURROGATE, ship_model=ShipModel[ship_model],
                              ugent_surrogate_config={"ukc_percent": 363})
     if ok:
-        assert PySimEnv is not None and build().dynamics is not None
+        assert build().dynamics is not None
     else:
         with pytest.raises(ValueError, match="identified for the Tripoli"):
             build()

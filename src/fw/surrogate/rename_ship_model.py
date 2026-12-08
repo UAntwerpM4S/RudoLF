@@ -6,10 +6,14 @@ e.g. after the Tripoli of the surrogates became ShipModel.TRIPOLI_38:
         fw/checkpoints/best_surrogate_tripoli_*.pth data/tripoli_*.npz
 
 Wildcards (*, ?) are expanded here too, so the command also works in
-Windows cmd / PowerShell. Only the ship_model entry changes. A file whose stored ship model is not
---from is refused (nothing is written), so a run can be repeated safely. Each
-file is replaced atomically; the original is kept as <file>.bak unless
---no-backup is given.
+Windows cmd / PowerShell; an argument that is an existing path is used as it
+is (e.g. a folder with brackets in its name). Only the ship_model entry
+changes. A file whose stored ship model is not --from is refused (nothing is
+written), so a run can be repeated safely. Each file is replaced atomically;
+the original is kept as <file>.bak unless --no-backup is given, and a file
+whose <file>.bak already exists is refused (a second rename never overwrites
+the original backup). A file that cannot be read is reported and the others
+are still processed.
 """
 
 import os
@@ -34,10 +38,14 @@ def _replace(path: Path, write, backup: bool) -> None:
     """
 
     tmp = path.with_name(path.name + ".renaming" + path.suffix)
+    bak = path.with_name(path.name + ".bak")
+    if backup and bak.exists():
+        raise ValueError(f"{path}: backup {bak.name} already exists (an earlier rename's original?); "
+                         f"move it away or use --no-backup.")
     try:
         write(tmp)
         if backup:
-            shutil.copy2(path, path.with_name(path.name + ".bak"))
+            shutil.copy2(path, bak)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -55,6 +63,8 @@ def rename_checkpoint(path: Path, old: str, new: str, backup: bool = True) -> No
     import torch
 
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    if not isinstance(ckpt, dict):
+        raise ValueError(f"{path}: not a surrogate checkpoint (a {type(ckpt).__name__}, not a dict).")
     stored = str(ckpt.get(CHECKPOINT_SHIP_MODEL_KEY))
     if stored != old:
         raise ValueError(f"{path}: ship_model is {stored!r}, not {old!r}; left unchanged.")
@@ -103,7 +113,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     refused: List[str] = []
     paths: List[Path] = []
     for pattern in args.files:
-        if glob.has_magic(pattern):
+        if not Path(pattern).exists() and any(char in pattern for char in "*?["):
             matches = sorted(glob.glob(pattern))
             if not matches:
                 refused.append(f"{pattern}: no matching file.")
@@ -120,9 +130,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 raise ValueError(f"{path}: not a .pth checkpoint or .npz dataset.")
             print(f"{path}: {args.old} -> {args.new}")
-        except (ValueError, OSError) as exc:
-            refused.append(str(exc))
-            print(exc, file=sys.stderr)
+        except Exception as exc:     # report the file, go on with the others
+            message = str(exc) if isinstance(exc, (ValueError, OSError)) else \
+                f"{path}: could not be read ({type(exc).__name__}: {exc})."
+            refused.append(message)
+            print(message, file=sys.stderr)
     return len(refused)
 
 

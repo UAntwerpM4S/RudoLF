@@ -157,3 +157,41 @@ def test_rename_ship_model_expands_wildcards_itself(tmp_path):
     for name in ("best_surrogate_tripoli_clean.pth", "best_surrogate_tripoli_full.pth"):
         assert torch.load(tmp_path / name, weights_only=False)["ship_model"] == "TRIPOLI_38"
     assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(tmp_path / "nothing_*.npz")]) == 1
+
+
+
+def test_rename_keeps_the_original_backup_and_takes_bracket_paths(tmp_path):
+    """
+    An existing .bak is never overwritten (that file is refused); an existing
+    path with brackets is used as it is, not as a wildcard.
+    """
+
+    import torch
+    from fw.surrogate.rename_ship_model import main
+
+    folder = tmp_path / "Proj [2025]"
+    folder.mkdir()
+    ckpt = folder / "best.pth"
+    torch.save({"ship_model": "TRIPOLI"}, ckpt)
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", str(ckpt)]) == 0
+    original_backup = (folder / "best.pth.bak").read_bytes()
+    assert main(["--from", "TRIPOLI_38", "--to", "TRIPOLI_45", str(ckpt)]) == 1
+    assert (folder / "best.pth.bak").read_bytes() == original_backup
+    assert torch.load(ckpt, weights_only=False)["ship_model"] == "TRIPOLI_38"
+
+
+def test_rename_reports_a_bad_file_and_continues(tmp_path, capsys):
+    """
+    A corrupt or non-dict checkpoint is reported; the other files are still renamed.
+    """
+
+    import torch
+    from fw.surrogate.rename_ship_model import main
+
+    (tmp_path / "a_corrupt.pth").write_bytes(b"not a checkpoint")
+    torch.save([1, 2, 3], tmp_path / "b_list.pth")
+    torch.save({"ship_model": "TRIPOLI"}, tmp_path / "c_good.pth")
+    assert main(["--from", "TRIPOLI", "--to", "TRIPOLI_38", "--no-backup", str(tmp_path / "*.pth")]) == 2
+    assert torch.load(tmp_path / "c_good.pth", weights_only=False)["ship_model"] == "TRIPOLI_38"
+    err = capsys.readouterr().err
+    assert "a_corrupt.pth: could not be read" in err and "not a surrogate checkpoint" in err

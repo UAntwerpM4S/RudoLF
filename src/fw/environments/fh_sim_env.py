@@ -36,7 +36,7 @@ class FhSimEnv(PySimEnv):
                  trajectory: Optional[str] = None,
                  dynamics_model: Optional[Model] = Model.FH_TABULAR,
                  ship_model: Optional[ShipModel] = ShipModel.MYZAKO_DEFAULT,
-                 scenario: str = "DDShip_scenario1_nowindnocurrent"):
+                 fh_scenario: str = "nowindnocurrent"):
         """
         Deprecated; use PySimEnv instead.
 
@@ -50,7 +50,7 @@ class FhSimEnv(PySimEnv):
             overall_contour, depth_contour, trajectory: Map/path CSV files.
             dynamics_model: Dynamics model (only Model.FH_TABULAR is supported).
             ship_model: Ship model preset.
-            scenario: FH Simulator scenario name.
+            fh_scenario: FH scenario of the generated exercise (fw.simulators.fh_exercise).
 
         Raises:
             RuntimeError: If fw.simulators.fh_sim_bridge cannot be imported
@@ -65,7 +65,7 @@ class FhSimEnv(PySimEnv):
         try:
             fh_bridge_module = importlib.import_module('fw.simulators.fh_sim_bridge')
             fh_bridge_class = getattr(fh_bridge_module, "FhSimBridge")
-            self._fh_sim = fh_bridge_class(ship_model, scenario)
+            self._fh_sim = fh_bridge_class(ship_model=ship_model, fh_scenario=fh_scenario)
         except ModuleNotFoundError as e:
             raise RuntimeError(
                 "FH Simulator bridge module 'fw.simulators.fh_sim_bridge' could not be "

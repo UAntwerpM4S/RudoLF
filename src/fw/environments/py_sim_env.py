@@ -258,7 +258,8 @@ class PySimEnv(BaseEnv):
             ship_model: Ship model (full scale).
             wind_current: Wind/current settings (observation and, for the
                 UAntwerp full_env surrogate, its source); None = nothing
-                observed or simulated.
+                observed and source "none" (with FH the bridge's exercise
+                still decides what FH simulates).
             ua_surrogate_config: Model.UANTWERP config, e.g. {"preset": "tripoli_confined"}.
             ugent_surrogate_config: UGent config, e.g. {"ukc_percent": 363}.
             ugent_b01_surrogate_config: UGent B01 config, e.g. {"ukc_percent": 379}.

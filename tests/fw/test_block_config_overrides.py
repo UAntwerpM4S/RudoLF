@@ -185,7 +185,7 @@ def test_resolved_block_configs_records_preset(tmp_path):
     ({"ua_surrogate_config": {"preset": "myzako_fulll"}}, "Unknown UAntwerp surrogate preset"),
     ({"ua_surrogate_config": {"preset": "myzako_full", "bogus": 1}}, r"unknown key\(s\) \['bogus'\]"),
     ({"ua_surrogate_config": "myzako_full"}, "must be an object"),
-    ({"ua_surrogate_config": {"preset": "tripoli_full"}}, "is for TRIPOLI"),
+    ({"ua_surrogate_config": {"preset": "tripoli_full"}}, "is for TRIPOLI_38, but this block uses MYZAKO_37"),
     ({"ugent_surrogate_config": {"ukc_percent": 363}}, "only read by dynamics model UGENT_SURROGATE"),
     ({"wind_current": {"fh_scenario": 3}}, "fh_scenario"),
     ({"ua_surogate_config": {"preset": "myzako_full"}}, r"unknown key\(s\) \['ua_surogate_config'\]"),

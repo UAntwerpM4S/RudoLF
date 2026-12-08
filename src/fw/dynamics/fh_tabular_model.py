@@ -31,11 +31,11 @@ def fh_rudder_sign(ship_model: ShipModel) -> float:
         ) from None
 
 
-# Measured for TRIPOLI and MYZAKO_37; the other drafts of each hull use the same
-# FH control (azipods, setControlValue) and are assumed to share its sign.
 # Attributes every FH engine (FhSimBridge, SimSyncBridge) must have.
 ENGINE_WIND_CURRENT_ATTRIBUTES = ("simulates_wind", "simulates_current", "random_wind")
 
+# Measured for TRIPOLI and MYZAKO_37; the other drafts of each hull use the same
+# FH control (azipods, setControlValue) and are assumed to share its sign.
 _FH_RUDDER_SIGNS = {
     ShipModel.TRIPOLI: 1.0,
     ShipModel.TRIPOLI_38: 1.0,
