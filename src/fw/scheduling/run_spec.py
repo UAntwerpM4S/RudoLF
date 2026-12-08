@@ -41,9 +41,8 @@ class TransferSpec:
 
 
 # Block keys overriding the config.py entry of the same name for that block
-# (pipeline_env.merge_config_override): "scenario" replaces it, the surrogate
-# configs are merged over config.py's dict key by key.
-BLOCK_CONFIG_KEYS = ("scenario", "ua_surrogate_config", "ugent_surrogate_config", "ugent_b01_surrogate_config")
+# (pipeline_env.merge_config_override): merged over config.py's dict key by key.
+BLOCK_CONFIG_KEYS = ("wind_current", "ua_surrogate_config", "ugent_surrogate_config", "ugent_b01_surrogate_config")
 
 # Accepted keys of a reward_configs entry (Trainer.evaluate_reward).
 REWARD_CONFIG_KEYS = frozenset({"type", "reward_name", "reward_weights"})
@@ -65,8 +64,6 @@ class PipelineBlock:
     dynamics_model: Optional[str] = None
     profile_overrides: Dict[str, Any] = field(default_factory=dict)
     action: str = "train"
-    wind: bool = False
-    current: bool = False
     show_plots: bool = False
     stop_condition: StopConditionSpec = field(default_factory=StopConditionSpec)
     hyperparameter_overrides: Dict[str, Any] = field(default_factory=dict)

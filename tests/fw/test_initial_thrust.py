@@ -164,6 +164,7 @@ class _FakeFhBridge:
         self.ship_interface = _FakeShipInterface()
         self.math_model = None
         self.reset_calls = []
+        self.simulates_wind = self.simulates_current = self.random_wind = False
 
     def reset(self, *args, **kwargs):
         """

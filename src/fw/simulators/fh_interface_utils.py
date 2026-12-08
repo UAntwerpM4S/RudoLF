@@ -8,13 +8,13 @@ FhTabularModel), the dataset generator and the model-comparison tests.
     earth-fixed current (over ground minus through water, flowing toward).
   * Wind-field randomization: the per-episode wind-field transform
     distribution and the warm-up FH needs before WindState shows it.
-  * Exercise names: the scenario base name per wind/current setting.
+
+Exercise files: fw.simulators.fh_exercise.
 """
 
 import numpy as np
 
 from typing import Tuple
-from fw.ships.ship_factory import ShipModel
 from fw.surrogate.schema import apparent_to_true_wind
 
 # FH heading convention: "math" (0 = East, CCW) or "compass" (0 = North, CW).
@@ -28,12 +28,6 @@ WIND_WARMUP_TIME = 1.0  # s
 # |N(0, WIND_SCALE_SIGMA)| clipped to WIND_SCALE_MAX, Offset 0.
 WIND_SCALE_SIGMA = 7.8   # about 80% of the wind scales between 0 and 10
 WIND_SCALE_MAX = 25.0
-
-# Exercise base names with wind and current (the no-wind bases are the
-# configured 'scenario' and, for the Tripoli, TRIPOLI_NO_WIND_CURRENT_EXERCISE).
-WIND_CURRENT_SCENARIO = "DDShip_scenario3_windcurrent"
-TRIPOLI_WIND_CURRENT_EXERCISE = "DDShip_Tripoli_scenario_windcurrent"
-TRIPOLI_NO_WIND_CURRENT_EXERCISE = "DDShip_Tripoli_scenario_nowindnocurrent"
 
 
 def _wrap_pi(angle: float) -> float:
@@ -142,15 +136,3 @@ def draw_wind_field_transform(rng: np.random.Generator) -> Tuple[float, float]:
     rotation = float(rng.uniform(0.0, 360.0))
     scale = float(np.clip(np.abs(rng.normal(loc=0.0, scale=WIND_SCALE_SIGMA)), 0.0, WIND_SCALE_MAX))
     return rotation, scale
-
-
-def fh_exercise_base(ship_model: ShipModel, scenario: str, wind_current: bool) -> str:
-    """
-    Exercise base name of a ship: the wind/current exercise with `wind_current`,
-    otherwise `scenario` (the Tripoli has fixed names). FhSimBridge adds the
-    ship suffix for the Myzako presets.
-    """
-
-    if ship_model == ShipModel.TRIPOLI:
-        return TRIPOLI_WIND_CURRENT_EXERCISE if wind_current else TRIPOLI_NO_WIND_CURRENT_EXERCISE
-    return WIND_CURRENT_SCENARIO if wind_current else scenario

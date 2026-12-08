@@ -1,64 +1,158 @@
 """
-FhSimBridge with wind and current, without an FH installation: exercise
-selection by the wind/current flag, and the per-episode wind-field transform
-(on a fake math model) including the one-time check after a rewind.
+FhSimBridge and wind/current without an FH installation: the exercise generated
+from the scenario name, the per-episode wind-field transform (on a fake math
+model) including the one-time check after a rewind, and PySimEnv's FH
+observation per WindCurrentSpec.
 """
 
 import os
 import pytest
 import numpy as np
 
+from pathlib import Path
 from types import SimpleNamespace
 from fw.simulators import fh_sim_bridge
 from fw.ships.ship_factory import ShipModel
 from fw.simulators.fh_sim_bridge import FhSimBridge
+from fw.configuration.wind_current import WindCurrentSpec
+from fw.simulators.fh_exercise import EXERCISE_SUBDIR, FH_SCENARIOS
 from fw.simulators.fh_interface_utils import WIND_SCALE_MAX, draw_wind_field_transform
 
-EXERCISE_SUBDIR = "database/areas/ScheldeSaeftinge_23_002/invoer/tra"
+# Ship model -> (file name part, shi, oev), as given for the DDShip exercises.
+SHIP_FILES = {
+    ShipModel.MYZAKO_DEFAULT: ("myzako_default", "myzako_6DOF_34_3layers.shi", "d2b_inl.inv"),
+    ShipModel.MYZAKO_29: ("myzako_29", "myzako_6DOF_29.shi", "d2b_inl.inv"),
+    ShipModel.MYZAKO_37: ("myzako_37", "myzako_6DOF_37.shi", "d2b_inl.inv"),
+    ShipModel.TRIPOLI: ("tripoli_default", "deseo_5layers_25.shi", "Norrbin_0.5T.inv"),
+    ShipModel.TRIPOLI_38: ("tripoli_38", "deseo_5layers_38.shi", "Norrbin_0.5T.inv"),
+    ShipModel.TRIPOLI_45: ("tripoli_45", "deseo_5layers_45.shi", "Norrbin_0.5T.inv"),
+}
+
+# The DDShip_Myzako_scenario_windcurrent.tab exercise from FH (CRLF, no final newline).
+MYZAKO_DEFAULT_WINDCURRENT = (
+    "shi,myzako_6DOF_34_3layers.shi\r\noev,d2b_inl.inv\r\n \r\nalg,DDSHIP_scenario1.inv\r\n"
+    "ini,schelde.coordinate-systems.v30.xml\r\nkan,ECA_TGD_Duplex.inv\r\necdis,default\r\n"
+    "rad,ECATGDDuplex.cnt\r\ndata,..\\win\\SW5.wind.v30.xml\r\n"
+    "data,..\\bod\\Duplex_005.sea-floor.v30.xml\r\n"
+    "data,..\\sne\\Duplex_005_-01h00HWstat_HwPros20190324_1704_3Dt.current.v30.xml\r\n"
+    "data,..\\tide\\Duplex_005_-01h00HWstat_HwPros20190324_1704_2Dt.tide.v30.xml\r\n"
+    "**col,ECA_TGD_Duplex_col.inv\r\npos,DDShip_scenario1.xml\r\nsle,none.inv"
+)
 
 
-@pytest.mark.parametrize("ship, wind_current, expected", [
-    (ShipModel.TRIPOLI, True, "DDShip_Tripoli_scenario_windcurrent.tab"),
-    (ShipModel.TRIPOLI, False, "DDShip_Tripoli_scenario_nowindnocurrent.tab"),
-    (ShipModel.MYZAKO_37, True, "DDShip_scenario3_windcurrent_myzako_37.tab"),
-    (ShipModel.MYZAKO_37, False, "DDShip_scenario1_nowindnocurrent_myzako_37.tab"),
-    (ShipModel.MYZAKO_29, True, "DDShip_scenario3_windcurrent_myzako_29.tab"),
-    (ShipModel.MYZAKO_29, False, "DDShip_scenario1_nowindnocurrent_myzako_29.tab"),
-    (ShipModel.MYZAKO_DEFAULT, True, "DDShip_scenario3_windcurrent_default.tab"),
-    (ShipModel.MYZAKO_DEFAULT, False, "DDShip_scenario1_nowindnocurrent_default.tab"),
-])
-def test_exercise_follows_the_wind_current_flag(tmp_path, monkeypatch, ship, wind_current, expected):
+@pytest.fixture
+def tra(tmp_path, monkeypatch):
     """
-    The exercise file name per ship and flag (default scenario base).
+    FH's exercise folder under a temporary SIMEXE_REPO_FOLDER.
     """
 
     folder = tmp_path / EXERCISE_SUBDIR
     folder.mkdir(parents=True)
-    (folder / expected).write_text("")
     monkeypatch.setattr(fh_sim_bridge, "simexe_path", str(tmp_path))
-    bridge = FhSimBridge(ship_model=ship, output_path=str(tmp_path / "out"), wind_current=wind_current)
+    return folder
+
+
+@pytest.mark.parametrize("ship", list(SHIP_FILES))
+@pytest.mark.parametrize("scenario", list(FH_SCENARIOS))
+def test_exercise_is_generated_from_the_scenario(tra, tmp_path, ship, scenario):
+    """
+    DDShip_<ship>_scenario_<scenario>.tab in the exercise folder, with the ship's
+    shi/oev lines and the wind/current lines active as the scenario says; the
+    tide line always stays active.
+    """
+
+    part, shi, oev = SHIP_FILES[ship]
+    bridge = FhSimBridge(ship_model=ship, fh_scenario=scenario, output_path=str(tmp_path / "out"))
     try:
-        assert os.path.basename(bridge.exercise_path) == expected
-        assert bridge.exercise_path_exists
-        assert bridge.wind_current is wind_current
+        path = Path(bridge.exercise_path)
+        assert path.parent == tra and path.name == f"DDShip_{part}_scenario_{scenario}.tab"
+        lines = path.read_bytes().decode("ascii").split("\r\n")
+        assert lines[:2] == [f"shi,{shi}", f"oev,{oev}"]
+        wind, current = FH_SCENARIOS[scenario]
+        assert (bridge.simulates_wind, bridge.simulates_current) == (wind, current)
+        assert any(l == ("" if wind else "**") + "data,..\\win\\SW5.wind.v30.xml" for l in lines)
+        assert any(l.startswith(("" if current else "**") + "data,..\\sne\\") for l in lines)
+        assert any(l.startswith("data,..\\tide\\") for l in lines)
+        assert bridge.fh_scenario == scenario and not bridge.random_wind
     finally:
         bridge.dispose()
 
 
-@pytest.mark.parametrize("ship", [ShipModel.TRIPOLI, ShipModel.MYZAKO_37])
-def test_exercises_match_the_dataset_generator(tmp_path, ship):
+def test_generated_exercise_equals_the_fh_file(tra, tmp_path):
     """
-    RL loads the exercises the generator used: "full" with, "confined" without wind/current.
+    The Myzako default windcurrent exercise is byte-identical to FH's own file.
     """
 
-    from fw.surrogate.sim_fh_dataset_generator import SHIP_PROFILES
+    bridge = FhSimBridge(ship_model=ShipModel.MYZAKO_DEFAULT, fh_scenario="windcurrent",
+                         output_path=str(tmp_path / "out"))
+    assert Path(bridge.exercise_path).read_bytes() == MYZAKO_DEFAULT_WINDCURRENT.encode("ascii")
+    bridge.dispose()
 
-    for wind_current, configuration in ((True, "full"), (False, "confined")):
-        bridge = FhSimBridge(ship_model=ship, output_path=str(tmp_path / "out"), wind_current=wind_current)
-        try:
-            assert os.path.basename(bridge.exercise_path) == SHIP_PROFILES[ship].exercises[configuration][0]
-        finally:
-            bridge.dispose()
+
+def test_existing_exercise_is_overwritten(tra, tmp_path):
+    """
+    A file of the same name is replaced by the generated exercise.
+    """
+
+    stale = tra / "DDShip_myzako_37_scenario_nowindnocurrent.tab"
+    stale.write_text("data,..\\win\\SW5.wind.v30.xml")
+    bridge = FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="nowindnocurrent",
+                         output_path=str(tmp_path / "out"))
+    assert Path(bridge.exercise_path) == stale and not bridge.simulates_wind
+    assert stale.read_text().startswith("shi,myzako_6DOF_37.shi")
+    bridge.dispose()
+
+
+def test_missing_exercise_folder_fails_at_construction(tmp_path, monkeypatch):
+    """
+    Without FH's exercise folder the bridge refuses to be built.
+    """
+
+    monkeypatch.setattr(fh_sim_bridge, "simexe_path", str(tmp_path))
+    with pytest.raises(FileNotFoundError, match="SIMEXE_REPO_FOLDER"):
+        FhSimBridge(ship_model=ShipModel.MYZAKO_37, output_path=str(tmp_path / "out"))
+
+
+def test_unknown_scenario_and_unsupported_ship_are_refused(tra, tmp_path):
+    """
+    Only FH_SCENARIOS; model-scale ships have no FH exercise.
+    """
+
+    with pytest.raises(ValueError, match="Unknown FH scenario"):
+        FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="DDShip_scenario3_windcurrent",
+                    output_path=str(tmp_path / "out"))
+    with pytest.raises(ValueError, match="model-scale"):
+        FhSimBridge(ship_model=ShipModel.B01, output_path=str(tmp_path / "out"))
+
+
+def test_random_wind_needs_a_scenario_with_wind(tra, tmp_path):
+    """
+    No wind line, no wind field to randomize.
+    """
+
+    with pytest.raises(ValueError, match="random_wind"):
+        FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="nowindnocurrent", random_wind=True,
+                    output_path=str(tmp_path / "out"))
+    FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="windnocurrent", random_wind=True,
+                output_path=str(tmp_path / "out")).dispose()
+
+
+def test_explicit_exercise_path_is_loaded_as_it_is(tra, tmp_path):
+    """
+    exercise_path: no file is generated; wind/current come from its active lines.
+    """
+
+    custom = tmp_path / "custom.tab"
+    custom.write_text("shi,x.shi\n**data,..\\win\\SW5.wind.v30.xml\ndata,..\\sne\\a.current.v30.xml\n")
+    bridge = FhSimBridge(ship_model=ShipModel.TRIPOLI_38, exercise_path=str(custom),
+                         output_path=str(tmp_path / "out"))
+    assert bridge.exercise_path == str(custom) and bridge.fh_scenario is None
+    assert (bridge.simulates_wind, bridge.simulates_current) == (False, True)
+    assert list(tra.iterdir()) == []
+    bridge.dispose()
+    with pytest.raises(FileNotFoundError):
+        FhSimBridge(ship_model=ShipModel.MYZAKO_37, exercise_path=str(tmp_path / "missing.tab"),
+                    output_path=str(tmp_path / "out"))
 
 
 def test_wind_draw_matches_the_generator_distribution():
@@ -161,12 +255,16 @@ class _FakeMathModel:
 
 def _bridge(tmp_path, monkeypatch, ignore_after_rewind=False, real_dispose=False):
     """
-    FhSimBridge(wind_current=True) whose initialization creates a _FakeMathModel
+    FhSimBridge(random_wind=True) whose initialization creates a _FakeMathModel
     (a new one per initialization; `fake` is the first). real_dispose keeps the
     bridge's own _dispose_math_model (it logs the fake's missing Terminate/Dispose).
     """
 
-    bridge = FhSimBridge(ship_model=ShipModel.MYZAKO_37, output_path=str(tmp_path / "out"), wind_current=True)
+    folder = tmp_path / EXERCISE_SUBDIR
+    folder.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(fh_sim_bridge, "simexe_path", str(tmp_path))
+    bridge = FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="windcurrent", random_wind=True,
+                         output_path=str(tmp_path / "out"))
     fakes = [_FakeMathModel(ignore_after_rewind)]
 
     def init(**_kwargs):
@@ -234,12 +332,13 @@ def test_ignored_transform_after_rewind_is_detected(tmp_path, monkeypatch):
     bridge.dispose()
 
 
-def test_wind_current_needs_an_rng(tmp_path):
+def test_random_wind_needs_an_rng(tra, tmp_path):
     """
-    reset() without wind_rng is refused with wind_current.
+    reset() without wind_rng is refused with random_wind.
     """
 
-    bridge = FhSimBridge(ship_model=ShipModel.MYZAKO_37, output_path=str(tmp_path / "out"), wind_current=True)
+    bridge = FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="windcurrent", random_wind=True,
+                         output_path=str(tmp_path / "out"))
     with pytest.raises(ValueError, match="wind_rng"):
         bridge.reset()
     bridge.dispose()
@@ -306,13 +405,13 @@ class _FakeEnvBridge:
     """
 
     ship_model = ShipModel.MYZAKO_37
-    wind_current = True
 
-    def __init__(self):
+    def __init__(self, simulates_wind=True, simulates_current=True, random_wind=True):
         """
         No math model; the ship interface is _FakeShipInterface.
         """
 
+        self.simulates_wind, self.simulates_current, self.random_wind = simulates_wind, simulates_current, random_wind
         self.initial_vessel_state = None
         self.ship_interface = _FakeShipInterface()
         self.resets = []
@@ -328,6 +427,10 @@ class _FakeEnvBridge:
         """
         Nothing to release.
         """
+
+
+FH_RANDOM = WindCurrentSpec(observe_wind="actual", observe_current="actual", wind="random", current="exercise",
+                            fh_scenario="windcurrent")
 
 
 def test_fh_observed_wind_current_in_the_dataset_convention():
@@ -354,7 +457,7 @@ def test_env_reset_draws_the_wind_from_its_rng_and_observes_fh():
 
     bridge = _FakeEnvBridge()
     env = PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=bridge,
-                   wind=True, current=True)
+                   wind_current=FH_RANDOM)
     obs, _ = env.reset(seed=0)
     assert bridge.resets == [{"wind_rng": env._rng}]
     np.testing.assert_allclose(obs[-4:], normalize_wind_current([5.0 * np.cos(np.radians(30.0)), 2.5, 0.0, -0.5]),
@@ -371,7 +474,7 @@ def test_env_reset_starts_from_fh_state():
     from fw.environments.py_sim_env import PySimEnv, YAW_RATE_OBS_SCALES
 
     env = PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=_FakeEnvBridge(),
-                   wind=True, current=True)
+                   wind_current=FH_RANDOM)
     obs, _ = env.reset(seed=0)
     s = env.phys_sim.state
     assert (s.x, s.y, s.u, s.v) == (2250.0, -40.0, 2.0, 0.5)
@@ -384,60 +487,94 @@ def test_env_reset_starts_from_fh_state():
                                          np.radians(0.5) / YAW_RATE_OBS_SCALES[Model.FH_TABULAR]], rtol=1e-6)
 
 
-def test_bridge_without_wind_current_support_is_named_in_the_error():
+def test_fh_observation_is_zero_for_what_the_exercise_lacks():
     """
-    A bridge without wind_current is refused with wind on, accepted without.
+    observe "actual" gives exactly 0 for a quantity the exercise does not have
+    (FH's WindState would still report a wind), and the observation follows
+    the spec's layout; without random_wind reset() gets no wind_rng.
+    """
+
+    from fw.dynamics.dynamics_model import Model
+    from fw.environments.py_sim_env import PySimEnv
+    from fw.environments.wind_current_obs import normalize_wind_current
+
+    spec = WindCurrentSpec(observe_wind="actual", observe_current="actual", wind="none", current="exercise",
+                           fh_scenario="nowindnocurrent")
+    bridge = _FakeEnvBridge(simulates_wind=False, simulates_current=True, random_wind=False)
+    env = PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=bridge,
+                   wind_current=spec)
+    obs, _ = env.reset(seed=0)
+    assert bridge.resets == [{}]
+    np.testing.assert_allclose(obs[-4:], normalize_wind_current([0.0, 0.0, 0.0, -0.5]), atol=1e-6)
+    assert obs[-4] == 0.0 and obs[-3] == 0.0
+
+    current_only = WindCurrentSpec(observe_wind="off", observe_current="actual", wind="exercise",
+                                   current="exercise", fh_scenario="windcurrent")
+    env = PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37,
+                   fh_bridge=_FakeEnvBridge(random_wind=False), wind_current=current_only)
+    obs, _ = env.reset(seed=0)
+    assert obs.shape == (15,)
+    np.testing.assert_allclose(obs[-2:], normalize_wind_current([0.0, 0.0, 0.0, -0.5])[2:], atol=1e-6)
+
+
+def test_engine_without_wind_current_attributes_is_refused():
+    """
+    Fail fast: an FH engine must report simulates_wind, simulates_current and random_wind.
+    """
+
+    from fw.dynamics.fh_tabular_model import FhTabularModel
+    from fw.ships.ship_factory import create_ship
+
+    engine = SimpleNamespace(ship_model=ShipModel.MYZAKO_37, simulates_wind=False)
+    with pytest.raises(ValueError, match=r"does not report \['simulates_current', 'random_wind'\]"):
+        FhTabularModel(create_ship(ShipModel.MYZAKO_37).specifications, engine)
+
+
+@pytest.mark.parametrize("wind, random_wind, match", [
+    ("exercise", True, "its engine randomizes the wind"),
+    ("random", False, "its engine does not randomize the wind"),
+])
+def test_directly_built_fh_env_must_match_the_engine_wind(wind, random_wind, match):
+    """
+    wind='random' exactly when the engine randomizes the wind, also for a directly built PySimEnv.
     """
 
     from fw.dynamics.dynamics_model import Model
     from fw.environments.py_sim_env import PySimEnv
 
-    class _NoWindBridge(_FakeEnvBridge):
-        """
-        _FakeEnvBridge without the wind_current attribute.
-        """
-
-        wind_current = property(lambda self: (_ for _ in ()).throw(AttributeError()))
-
-    with pytest.raises(ValueError, match="does not support wind and current"):
-        PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=_NoWindBridge(),
-                 wind=True, current=True)
-    PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=_NoWindBridge())
+    spec = WindCurrentSpec(observe_wind="actual", observe_current="actual", wind=wind, current="exercise",
+                           fh_scenario="windcurrent")
+    with pytest.raises(ValueError, match=match):
+        PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37,
+                 fh_bridge=_FakeEnvBridge(random_wind=random_wind), wind_current=spec)
 
 
-@pytest.mark.parametrize("wind_current", [True, False])
-def test_sim_sync_bridge_follows_the_wind_current_flag(monkeypatch, wind_current):
+@pytest.mark.parametrize("scenario", list(FH_SCENARIOS))
+def test_sim_sync_bridge_declares_its_running_scenario(monkeypatch, scenario):
     """
-    SimSyncBridge takes wind and current from the live simulation: PySimEnv
-    accepts it when the flags match, refuses it when they differ, and reset()
-    takes (and ignores) the wind_rng PySimEnv passes with wind on.
+    SimSyncBridge reports wind/current from the declared scenario, never
+    randomizes, and reset() takes (and ignores) a wind_rng.
     """
 
-    from fw.dynamics.dynamics_model import Model
-    from fw.environments.py_sim_env import PySimEnv
     from fw.simulators.sync_sim_bridge import SimSyncBridge
 
-    bridge = SimSyncBridge(ship_model=ShipModel.MYZAKO_37, wind_current=wind_current)
-    assert bridge.wind_current is wind_current
-    assert bridge.episode_wind_field_transform is None
-
-    PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=bridge,
-             wind=wind_current, current=wind_current)
-    with pytest.raises(ValueError, match="its exercise must match the flags"):
-        PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37, fh_bridge=bridge,
-                 wind=not wind_current, current=not wind_current)
-
+    bridge = SimSyncBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario=scenario)
+    assert (bridge.simulates_wind, bridge.simulates_current) == FH_SCENARIOS[scenario]
+    assert bridge.random_wind is False and bridge.episode_wind_field_transform is None
     connects = []
     monkeypatch.setattr(bridge, "_connect", lambda: connects.append(True))
     bridge.reset(wind_rng=np.random.default_rng(0))
     assert connects == [True]
+    with pytest.raises(ValueError, match="Unknown FH scenario"):
+        SimSyncBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="scenario3")
 
 
-def test_fh_sim_sync_environment_passes_the_wind_flag(monkeypatch):
+def test_fh_sim_sync_environment_passes_the_scenario(monkeypatch):
     """
-    FhSimSyncEnvironment builds its SimSyncBridge with wind_current = the 'wind' setting.
+    FhSimSyncEnvironment builds its SimSyncBridge with fh_scenario from wind_current.
     """
 
+    from fw.dynamics.dynamics_model import Model
     from fw.configuration import env_factory
 
     created = []
@@ -449,20 +586,23 @@ def test_fh_sim_sync_environment_passes_the_wind_flag(monkeypatch):
 
         def __init__(self, **kwargs):
             """
-            Record kwargs and take wind_current from them.
+            Record kwargs; wind/current from the declared scenario.
             """
 
-            super().__init__()
+            wind, current = FH_SCENARIOS[kwargs["fh_scenario"]]
+            super().__init__(simulates_wind=wind, simulates_current=current, random_wind=False)
             created.append(kwargs)
-            self.wind_current = kwargs["wind_current"]
 
     monkeypatch.setattr(env_factory, "SimSyncBridge", _RecordingBridge)
     from fw.configuration.config import get_config_parameters
 
-    for wind in (True, False):
-        config = dict(get_config_parameters(), env_type=["FhSimSyncEnv"], wind=wind, current=wind)
+    for scenario in ("windcurrent", "nowindnocurrent"):
+        wind_current = {"observe_wind": "actual", "observe_current": "actual", "wind": "exercise",
+                        "current": "exercise", "fh_scenario": scenario}
+        config = dict(get_config_parameters(), env_type=["FhSimSyncEnv"], dynamics_model=Model.FH_TABULAR,
+                      ship_model=ShipModel.MYZAKO_37, wind_current=wind_current)
         env_factory.FhSimSyncEnvironment("FhSimSyncEnv", env_factory.build_fhsimsync_config(config))
-        assert created[-1]["wind_current"] is wind
+        assert created[-1]["fh_scenario"] == scenario
 
 
 def test_non_finite_rewind_probe_fails(tmp_path, monkeypatch):
@@ -479,7 +619,7 @@ def test_non_finite_rewind_probe_fails(tmp_path, monkeypatch):
     bridge.dispose()
 
 
-def test_user_set_initial_transform_is_refused_with_wind_current(tmp_path, monkeypatch):
+def test_user_set_initial_transform_is_refused_with_random_wind(tmp_path, monkeypatch):
     """
     reset() draws the wind itself: a caller's initial_wind_field_transform is an error.
     """
@@ -531,3 +671,51 @@ def test_read_state_in_framework_conventions():
 
     model = FhTabularModel(create_ship(ShipModel.MYZAKO_37).specifications, _FakeEnvBridge())
     np.testing.assert_allclose(model.read_state(), [2250.0, -40.0, np.pi / 2, 2.0, 0.5, np.radians(0.5)])
+
+
+def test_generated_tripoli_exercise_equals_the_fh_file(tra, tmp_path):
+    """
+    The Tripoli default windcurrent exercise differs from the Myzako one only in shi/oev.
+    """
+
+    expected = MYZAKO_DEFAULT_WINDCURRENT.replace("myzako_6DOF_34_3layers.shi", "deseo_5layers_25.shi") \
+                                         .replace("d2b_inl.inv", "Norrbin_0.5T.inv")
+    bridge = FhSimBridge(ship_model=ShipModel.TRIPOLI, fh_scenario="windcurrent", output_path=str(tmp_path / "out"))
+    assert Path(bridge.exercise_path).read_bytes() == expected.encode("ascii")
+    bridge.dispose()
+
+
+def test_identical_exercise_is_not_rewritten(tra, tmp_path):
+    """
+    An exercise that is already identical is left untouched (no rewrite while FH may read it).
+    """
+
+    first = FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="windcurrent", output_path=str(tmp_path / "out"))
+    path = Path(first.exercise_path)
+    stamp = path.stat().st_mtime_ns
+    os.utime(path, ns=(stamp - 10**9, stamp - 10**9))
+    FhSimBridge(ship_model=ShipModel.MYZAKO_37, fh_scenario="windcurrent", output_path=str(tmp_path / "out")).dispose()
+    assert path.stat().st_mtime_ns == stamp - 10**9
+    assert not list(tra.glob("*.tmp"))
+    first.dispose()
+
+
+def test_failed_exercise_write_leaves_no_temp_file(tra, monkeypatch):
+    """
+    If the swap fails (e.g. FH holds the file on Windows), the error propagates
+    and no temporary file stays in the exercise folder.
+    """
+
+    from fw.simulators import fh_exercise
+
+    def refuse(*_args):
+        """
+        os.replace stand-in that fails like a locked target.
+        """
+
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(fh_exercise.os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        fh_exercise.write_exercise(ShipModel.MYZAKO_37, "windcurrent", tra)
+    assert list(tra.iterdir()) == []

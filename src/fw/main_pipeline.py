@@ -118,7 +118,7 @@ if __name__ == "__main__" or __name__ == "fw.main_pipeline":
                         )
 
             resolved_config_snapshot = dataclasses.asdict(spec)
-            # Per block, the scenario and surrogate configs actually used
+            # Per block, the wind_current and surrogate configs actually used
             # (config.py merged with the block's overrides).
             resolved_config_snapshot["resolved_block_config"] = resolved_block_configs(spec.blocks)
         except Exception as exc:

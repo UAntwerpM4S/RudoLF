@@ -41,17 +41,39 @@ class DynamicsBase:
       equals the training step, which the subclass enforces.
 
     Wind and current exist only in models that simulate them themselves
-    (`models_own_wind_current`: FhTabularModel, UAntwerpSurrogate full_env).
-    `observed_wind_current()` gives them to the RL observation (zeros for all
-    other models); `reset_episode()` clears per-episode model state.
+    (`simulated_wind_current()`: FhTabularModel per its exercise,
+    UAntwerpSurrogate full_env per its source). `observed_wind_current()` gives
+    them to the RL observation (zeros for all other models); `reset_episode()`
+    clears per-episode model state.
     """
 
-    models_own_wind_current: bool = False
+    single_wind_current_source: bool = False
     """
-    True if this model simulates wind and current itself (default False: no
-    wind or current at all). Subclasses override it as a class attribute or, if
-    it depends on the instance, as a read-only property.
+    True if wind and current must come from the same source (UAntwerpSurrogate).
     """
+
+    def simulated_wind_current(self) -> Tuple[bool, bool]:
+        """
+        (wind, current): whether this model simulates them (default: neither).
+        """
+
+        return False, False
+
+    def supported_wind_current_sources(self) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+        """
+        (wind sources, current sources) this model supports
+        (fw.configuration.wind_current); default: "none" only.
+        """
+
+        return ("none",), ("none",)
+
+    def engine_randomizes_wind(self) -> Optional[bool]:
+        """
+        Whether the model's engine draws a random wind per episode, for models
+        whose engine decides that (FH); None for all others.
+        """
+
+        return None
 
     def observed_wind_current(self, state: VesselState) -> np.ndarray:
         """

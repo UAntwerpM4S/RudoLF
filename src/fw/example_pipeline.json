@@ -3,13 +3,12 @@
   "blocks": [
     {
       "name": "pysim_fossen_base",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",
       "profile": "default_profile",
       "action": "train",
-      "wind": false,
-      "current": false,
       "stop_condition": {
         "criterion": "NBR_POLICY_UPDATES",
         "target_reward": 0.99,
@@ -19,6 +18,7 @@
     },
     {
       "name": "fhsim_transfer",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none", "fh_scenario": "nowindnocurrent"},
       "env_type": "FhSimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FH_TABULAR",
@@ -39,6 +39,7 @@
     },
     {
       "name": "fhsim_transfer_visualize",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none", "fh_scenario": "nowindnocurrent"},
       "env_type": "FhSimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FH_TABULAR",

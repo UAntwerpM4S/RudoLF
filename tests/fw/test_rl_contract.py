@@ -314,9 +314,11 @@ def test_observation_stays_in_its_space(ship_model, smoothing):
     """
 
     from fw.environments.py_sim_env import PySimEnv, YAW_RATE_OBS_SCALES
+    from fw.configuration.wind_current import WindCurrentSpec
 
+    zeros = WindCurrentSpec(observe_wind="zeros", observe_current="zeros")
     env = PySimEnv(time_step=2.0, max_steps=50, start_pos=START, target_pos=TARGET,
-                   dynamics_model=Model.FOSSEN, ship_model=ship_model, wind=True, current=True)
+                   dynamics_model=Model.FOSSEN, ship_model=ship_model, wind_current=zeros)
     env.enable_smoothing = smoothing
     obs, _ = env.reset(seed=0)
     assert obs.shape == env.observation_space.shape == (17,)

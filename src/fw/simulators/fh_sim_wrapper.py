@@ -2,7 +2,7 @@ import copy
 import logging
 import numpy as np
 
-from fw.ships.ship_factory import ShipModel
+from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS
 from fw.ships.vessel_state import VesselState
 from fw.ships.actuator_state import ActuatorState
 from fw.ships.ship_specs import ShipSpecifications
@@ -88,7 +88,7 @@ class FhSimWrapper(BaseSimulator):
 
         sign = fh_rudder_sign(self._engine.ship_model)   # framework to FH command sign
 
-        if self._engine.ship_model == ShipModel.TRIPOLI:
+        if self._engine.ship_model in TRIPOLI_HULL_SHIP_MODELS:
             # [-1, 1] spans the ship's own rudder limit (35 deg for the Tripoli),
             # as FhTabularModel sends to the azipods.
             framework_max_deg = np.rad2deg(self._specs.max_rudder_angle)

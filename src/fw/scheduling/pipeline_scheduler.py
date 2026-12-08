@@ -71,8 +71,8 @@ class PipelineScheduler(BaseScheduler):
         Raises:
             RuntimeError: If there are no blocks.
             ValueError: If block names are invalid or clash (ignoring case), or a
-                block's wind/current flags do not fit its environment or
-                UAntwerp preset (both checked before any block runs).
+                block's wind_current settings conflict with its environment or
+                dynamics model (both checked before any block runs).
         """
 
         blocks = blocks if blocks is not None else self._blocks
@@ -111,7 +111,7 @@ class PipelineScheduler(BaseScheduler):
     def _preflight(blocks: list) -> None:
         """
         Check the block names and output folders (validate_block_names, also for
-        blocks built in Python), and every block's wind/current flags and
+        blocks built in Python), and every block's wind/current settings and
         dynamics/surrogate configuration against its resolved configuration
         (check_block_wind_current, check_block_dynamics_config) before the
         first block runs. Other resolution errors are left to the block itself.

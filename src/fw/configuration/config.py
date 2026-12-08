@@ -157,12 +157,23 @@ CONFIG_PARAMETERS = {
                                         # "myzako_pysim_to_fhsim_transfer_profile"
     'action': "train",  # Valid action values: "train", "visualize", "evaluate_reward"
     'log_level': "INFO",  # Valid: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
-    # Wind and current, both or neither: the observation gets 4 wind/current
-    # features (real for FH_TABULAR and the UAntwerp *_full presets, zeros
-    # otherwise); FH then loads its wind/current exercise with a random wind
-    # field per episode. The *_full presets require them.
-    'wind': False,
-    'current': False,
+    # Wind and current (fw.configuration.wind_current), three independent settings:
+    #   observe_wind/observe_current: "off" (no slots), "zeros" (2 slots, always 0),
+    #     "actual" (2 slots, the simulated values; 0 when nothing is simulated)
+    #   wind/current (source): "none", "random", "lookup" or "exercise".
+    #     FH: wind "none"/"exercise"/"random" (random wind field per episode),
+    #     current "none"/"exercise"; the fh_scenario decides what FH simulates.
+    #     UAntwerp *_full presets: "none"/"random"/"lookup", wind = current.
+    #     Other models: "none".
+    #   fh_scenario: FH exercise "windcurrent", "windnocurrent" or "nowindnocurrent",
+    #     generated on the fly for the ship model (fw.simulators.fh_exercise).
+    'wind_current': {
+        'observe_wind': "off",
+        'observe_current': "off",
+        'wind': "none",
+        'current': "none",
+        'fh_scenario': "nowindnocurrent",
+    },
     'enable_ukc_check': True,
     'enable_bank_collision_check': True,
     'visualize_best_trained': False,
@@ -172,7 +183,6 @@ CONFIG_PARAMETERS = {
     'overall_contour': "env_Sche_no_scale.csv",
     'depth_contour': "env_Sche_250cm_no_scale.csv",
     'trajectory': "trajectory_points_no_scale.csv",
-    'scenario': "DDShip_scenario1_nowindnocurrent",
     # UAntwerp surrogate (Model.UANTWERP). "preset" (fw/surrogate/presets.py) is
     # {tripoli,myzako}_{clean,confined,full}: clean = open water, confined = UKC
     # lookup, full = UKC + wind + current lookup (.csv.gz). Optional overrides:
@@ -180,11 +190,9 @@ CONFIG_PARAMETERS = {
     # the env time step must be a multiple of 0.1 s. "env_smoothing_tau" [s]:
     # moving average of the looked-up UKC (and wind/current with "lookup";
     # with "random" also the time constant of the averaged river line, which
-    # then defaults to 10 s); None = off (e.g. 10.0 for RL). "wind_current"
-    # (*_full presets only, no effect otherwise): "random" = random wind and
-    # current per episode (current along the averaged river line of the
-    # lookup), "lookup" = from the lookup CSV at every step.
-    'ua_surrogate_config': {"preset": "myzako_confined", "env_smoothing_tau": None, "wind_current": "random"},
+    # then defaults to 10 s); None = off (e.g. 10.0 for RL). Wind/current
+    # source: 'wind_current' above.
+    'ua_surrogate_config': {"preset": "myzako_full", "env_smoothing_tau": None},
     'ugent_surrogate_config': {"ukc_percent": 363},
     # UGent B01 model-scale surrogate (Model.UGENT_B01_SURROGATE, ShipModel.B01).
     # "ukc_percent" required (tested 379, 153, 35; interpolated in between, clamped

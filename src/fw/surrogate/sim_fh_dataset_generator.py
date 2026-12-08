@@ -786,7 +786,7 @@ def load_supervised_dataset(file_name: str, plot: bool = True,
 
     if plot:
         start_xy = x_values[:, 0:2].astype(np.float64)
-        env = PySimEnv(render_mode=None, time_step=0.1, wind=False, current=False)
+        env = PySimEnv(render_mode=None, time_step=0.1)
         plot_xy_points_and_trajectories(env, start_xy, [])
 
     return x_values, y_values, episode_ids, counter
@@ -1047,7 +1047,7 @@ def probe_fh_rudder_max_deg(ship_model: Union[ShipModel, str], configuration: st
         candidates = [tuple(float(v) for v in start_xy)]
     else:
         # Away from map cut-off edges, like the episode starts.
-        env = PySimEnv(render_mode=None, time_step=0.1, wind=False, current=False)
+        env = PySimEnv(render_mode=None, time_step=0.1)
         cutoff = _cutoff_geometry(env) if CUTOFF_CLEARANCE > 0 else None
         candidates = [tuple(float(v) for v in p)
                       for p in _sample_points(env.sample_point_in_river, PROBE_ATTEMPTS, cutoff)]
@@ -1175,8 +1175,6 @@ def run_simulation(sim_config: SimConfig, sim_setup: SimSetup) -> SimSetup:
     env = PySimEnv(
         render_mode=None,
         time_step=sim_setup.dt,
-        wind=False,
-        current=False,
     )
     cutoff = _worker_cutoff_geometry(env)
 
@@ -1884,7 +1882,7 @@ def collect_supervised_dataset(
     shutil.rmtree(output_path, ignore_errors=True)
     output_path.mkdir(parents=True, exist_ok=True)
 
-    env = PySimEnv(render_mode=None, time_step=dt, wind=False, current=False)
+    env = PySimEnv(render_mode=None, time_step=dt)
 
     # Cut-off handling must be explicitly disabled (CUTOFF_CLEARANCE = 0) or have a geometry.
     cutoff_geom, cutoff_n, cutoff_length = None, 0, 0.0

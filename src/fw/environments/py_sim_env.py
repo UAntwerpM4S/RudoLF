@@ -15,7 +15,8 @@ from shapely import LineString
 from typing import Dict, List, Optional, Tuple, cast
 from fw.environments.tools import create_checkpoints_from_simple_path
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
-from fw.environments.wind_current_obs import WIND_CURRENT_OBS_DIM, normalize_wind_current
+from fw.environments.wind_current_obs import normalize_wind_current
+from fw.configuration.wind_current import ACTUAL, OFF, WindCurrentSpec, check_against_dynamics, spec_or_default
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from fw.ships.ship_factory import create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel
 from fw.simulators.ship_simulator import ShipSimulator
@@ -199,9 +200,12 @@ class PySimEnv(BaseEnv):
     e.g. SimSyncBridge). With FH only normalized rudder and thrust are set, and
     each episode starts from FH's actual state after its reset.
 
-    With wind = current = True the observation gets 4 wind/current features
-    (fw.environments.wind_current_obs): real values for FH and the full_env
-    UAntwerp surrogate, zeros for the other models.
+    Wind and current follow a WindCurrentSpec (fw.configuration.wind_current,
+    checked by resolve_wind_current before the env is built): observed wind
+    and current get 2 features each (fw.environments.wind_current_obs), with
+    the values the dynamics model simulates ("actual") or zeros. What is
+    simulated is the dynamics model's (simulated_wind_current): the FH
+    exercise, or the UAntwerp full_env source.
     """
 
     SUPPORTS_MODEL_SCALE_SHIPS: bool = False
@@ -225,8 +229,7 @@ class PySimEnv(BaseEnv):
             trajectory: Optional[str] = None,
             dynamics_model: Optional[Model] = Model.FOSSEN,
             ship_model: Optional[ShipModel] = ShipModel.MYZAKO_DEFAULT,
-            wind: bool = False,
-            current: bool = False,
+            wind_current: Optional[WindCurrentSpec] = None,
             ua_surrogate_config: Optional[Dict] = None,
             ugent_surrogate_config: Optional[Dict] = None,
             ugent_b01_surrogate_config: Optional[Dict] = None,
@@ -235,8 +238,7 @@ class PySimEnv(BaseEnv):
             #Reward configuration
             reward_name: str = "default",
             reward_weights: Optional[Dict[str, float]] = None,
-            # FH Simulator configuration (only used when dynamics_model == Model.FH_TABULAR)
-            scenario: Optional[str] = "DDShip_scenario1_nowindnocurrent",
+            # FH Simulator bridge (only used when dynamics_model == Model.FH_TABULAR)
             fh_bridge: Optional[object] = None,
             los_lookahead_coeff: float = LOS_LOOKAHEAD_COEFF,
     ) -> None:
@@ -253,8 +255,9 @@ class PySimEnv(BaseEnv):
             trajectory_points_no_scale.csv).
             dynamics_model: Dynamics model.
             ship_model: Ship model (full scale).
-            wind: Observe wind and current (must equal `current`).
-            current: Observe wind and current (must equal `wind`).
+            wind_current: Wind/current settings (observation and, for the
+                UAntwerp full_env surrogate, its source); None = nothing
+                observed or simulated.
             ua_surrogate_config: Model.UANTWERP config, e.g. {"preset": "tripoli_confined"}.
             ugent_surrogate_config: UGent config, e.g. {"ukc_percent": 363}.
             ugent_b01_surrogate_config: UGent B01 config, e.g. {"ukc_percent": 379}.
@@ -262,20 +265,16 @@ class PySimEnv(BaseEnv):
             enable_ukc_check: Terminate on insufficient UKC.
             reward_name: Reward profile name.
             reward_weights: Optional per-component reward weights.
-            scenario: FH scenario name (record-keeping only).
             fh_bridge: FH bridge, required for Model.FH_TABULAR.
             los_lookahead_coeff: LOS look-ahead coefficient c, thesis Eq. (4.15).
 
         Raises:
             RuntimeError: Model.FH_TABULAR without fh_bridge.
-            ValueError: wind != current; an FH bridge whose wind_current differs
-                from the flags; a full_env UAntwerp surrogate with the flags off;
-                los_lookahead_coeff not positive and finite.
+            ValueError: los_lookahead_coeff not positive and finite, or
+                wind_current settings the dynamics model does not support.
         """
 
-        if bool(wind) != bool(current):
-            raise ValueError(f"wind={wind} and current={current}: wind and current must be enabled "
-                             f"or disabled together.")
+        self.wind_current: WindCurrentSpec = spec_or_default(wind_current)
 
         # FH bridge check first, so a missing bridge fails before expensive setup.
         self._fh_sim = None
@@ -290,25 +289,11 @@ class PySimEnv(BaseEnv):
                     "non-FH_TABULAR dynamics_model for pure-Python simulation "
                     "without external dependencies."
                 )
-            if not hasattr(fh_bridge, "wind_current"):
-                if wind:
-                    raise ValueError(
-                        f"wind={wind}/current={current}: the FH bridge {type(fh_bridge).__name__} does not "
-                        f"support wind and current (no wind_current setting); disable them."
-                    )
-            elif bool(fh_bridge.wind_current) != bool(wind):
-                raise ValueError(
-                    f"wind={wind}/current={current}, but the FH bridge {type(fh_bridge).__name__} has "
-                    f"wind_current={fh_bridge.wind_current}: its exercise must match the flags "
-                    f"(FhSimBridge(wind_current=...))."
-                )
             self._fh_sim = fh_bridge
 
         super().__init__(render_mode)
 
         # Core parameters
-        self.wind = bool(wind)
-        self.current = bool(current)
         self.start_pos = start_pos
         self.overall_contour = overall_contour if overall_contour is not None else "env_Sche_no_scale.csv"
         self.depth_contour = depth_contour if depth_contour is not None else "env_Sche_250cm_no_scale.csv"
@@ -321,7 +306,6 @@ class PySimEnv(BaseEnv):
         self.max_steps = int(max_steps)
         self.time_step = float(time_step)
         self.dynamics_model: Model = dynamics_model if dynamics_model is not None else Model.FOSSEN
-        self.scenario = scenario
         self.verbose = bool(verbose) if verbose is not None else False
         # LOS look-ahead coefficient c (los_guidance_heading); set before the first LOS call.
         self.los_lookahead_coeff = float(los_lookahead_coeff)
@@ -523,8 +507,8 @@ class PySimEnv(BaseEnv):
             ShipSimulator using this env's ship and time step.
 
         Raises:
-            ValueError: Ship not supported by the dynamics model, or a full_env
-                UAntwerp surrogate with wind and current disabled.
+            ValueError: Ship not supported by the dynamics model, or wind_current
+                settings the model does not support (check_against_dynamics).
             RuntimeError: Unknown dynamics model, or FH_TABULAR without a bridge.
         """
 
@@ -560,15 +544,8 @@ class PySimEnv(BaseEnv):
         elif self.dynamics_model == Model.UANTWERP:
             # Rays are cast against this environment's own river polygon.
             self.dynamics = UAntwerpSurrogate(self.ship.specifications, ua_surrogate_config,
-                                              ship_model=self.ship_model, ray_caster=self)
-            # full_env presets take wind/current from their lookup CSV; the agent
-            # must observe them.
-            if self.dynamics.models_own_wind_current and not self.wind:
-                raise ValueError(
-                    f"The UAntwerp surrogate preset '{self.dynamics.preset.name}' simulates wind and "
-                    f"current (lookup CSV or random per episode), so wind and current must be enabled "
-                    f"(observation)."
-                )
+                                              ship_model=self.ship_model, ray_caster=self,
+                                              wind_current_source=self.wind_current.wind)
         elif self.dynamics_model == Model.FH_TABULAR:
             # Guard for code paths that bypass __init__.
             if self._fh_sim is None:
@@ -580,12 +557,16 @@ class PySimEnv(BaseEnv):
         else:
             raise RuntimeError(f"Unknown dynamics model {self.dynamics_model} specified.")
 
-        # Only models with a real current get the surge limits widened by
-        # RANDOM_CURRENT_SPEED_MAX; for the others it would lift their only speed limit.
+        # Same rules as resolve_wind_current, also for a directly built env (errors only).
+        check_against_dynamics(self.wind_current, self.dynamics)
+
+        # Only a simulated current widens the surge limits by RANDOM_CURRENT_SPEED_MAX
+        # (surge over ground); for the others it would lift their only speed limit.
+        self.simulates_wind, self.simulates_current = self.dynamics.simulated_wind_current()
         sim_limits = None
-        if self.wind and self.dynamics.models_own_wind_current:
-            sim_limits = (float(self.ship.specifications.surge_limits[0]) - RANDOM_CURRENT_SPEED_MAX,
-                          self._surge_cap())
+        if self.simulates_current:
+            low, high = (float(x) for x in self.ship.specifications.surge_limits)
+            sim_limits = (low - RANDOM_CURRENT_SPEED_MAX, high + RANDOM_CURRENT_SPEED_MAX)
         return ShipSimulator(self.ship.specifications, self.dynamics, self.time_step, surge_limits=sim_limits)
 
     def set_yaw_rate_obs_scale(self, scale: Optional[float] = None) -> None:
@@ -611,14 +592,14 @@ class PySimEnv(BaseEnv):
 
     def _surge_cap(self) -> float:
         """
-        Scale [m/s] of the observed surge, equal for every model: the ship's upper
-        surge limit, raised by RANDOM_CURRENT_SPEED_MAX with wind and current (surge
-        is over ground). Also, the simulator's upper surge limit for models with their
-        own wind/current (their lower limit drops by the same amount).
+        Scale [m/s] of the observed surge, following the observation layout only
+        (same layout, same scale for every model): the ship's upper surge limit,
+        raised by RANDOM_CURRENT_SPEED_MAX when the current is observed ("zeros"
+        or "actual"; surge is over ground).
         """
 
         high = float(self.ship.specifications.surge_limits[1])
-        return high + RANDOM_CURRENT_SPEED_MAX if self.wind else high
+        return high + RANDOM_CURRENT_SPEED_MAX if self.wind_current.observe_current != OFF else high
 
     def __deepcopy__(self, memo):
         """
@@ -1314,8 +1295,8 @@ class PySimEnv(BaseEnv):
     def _initialize_observation_space(self) -> gym.spaces.Box:
         """
         Box in [-1, 1]: 13 base features (velocities, checkpoint distances, cross-track
-        and heading errors, actual rudder, LOS error, actual thrust) plus, with wind and
-        current, the 4 features of fw.environments.wind_current_obs. Surge is scaled by
+        and heading errors, actual rudder, LOS error, actual thrust), then 2 wind and 2
+        current features when observed (fw.environments.wind_current_obs). Surge is scaled by
         _surge_cap(), yaw rate by yaw_rate_obs_scale; rudder and thrust are on the
         scale of the policy action.
         """
@@ -1358,9 +1339,10 @@ class PySimEnv(BaseEnv):
             dtype=np.float32,
         )
 
-        if self.wind:
-            base_low = np.hstack([base_low, -np.ones(WIND_CURRENT_OBS_DIM, dtype=np.float32)])
-            base_high = np.hstack([base_high, np.ones(WIND_CURRENT_OBS_DIM, dtype=np.float32)])
+        n_wc = self.wind_current.obs_dim
+        if n_wc:
+            base_low = np.hstack([base_low, -np.ones(n_wc, dtype=np.float32)])
+            base_high = np.hstack([base_high, np.ones(n_wc, dtype=np.float32)])
 
         return gym.spaces.Box(low=base_low, high=base_high, dtype=np.float32)
 
@@ -1368,11 +1350,11 @@ class PySimEnv(BaseEnv):
         """
         Reset hook, called by reset() before _initialize_simulation(). With FH,
         rewinds its math model to t = 0.25 s (the earliest rewind point), drawing a
-        new wind field from the env RNG when wind and current are on.
+        new wind field from the env RNG when the bridge randomizes the wind.
         """
 
         if self._fh_sim is not None:
-            if self.wind:
+            if getattr(self._fh_sim, "random_wind", False):
                 # noinspection PyUnresolvedReferences
                 self._fh_sim.reset(wind_rng=self._rng)
             else:
@@ -1569,10 +1551,34 @@ class PySimEnv(BaseEnv):
             norm_thrust,                            # Actual thrust
         ])
 
-        if self.wind:
-            obs = np.hstack([obs, normalize_wind_current(self.dynamics.observed_wind_current(self.phys_sim.state))])
+        if self.wind_current.obs_dim:
+            obs = np.hstack([obs, self._wind_current_features()])
 
         return obs.astype(np.float32)
+
+    def _wind_current_features(self) -> np.ndarray:
+        """
+        Observed wind (2) and current (2) features, each only if observed: the
+        dynamics model's values with "actual" and a simulated quantity, else 0.
+        """
+
+        spec = self.wind_current
+        use_wind = spec.observe_wind == ACTUAL and self.simulates_wind
+        use_current = spec.observe_current == ACTUAL and self.simulates_current
+        components = np.zeros(4, dtype=np.float64)
+        if use_wind or use_current:
+            components = np.array(self.dynamics.observed_wind_current(self.phys_sim.state), dtype=np.float64)
+            if not use_wind:
+                components[:2] = 0.0
+            if not use_current:
+                components[2:] = 0.0
+        features = normalize_wind_current(components)
+        parts = []
+        if spec.observe_wind != OFF:
+            parts.append(features[:2])
+        if spec.observe_current != OFF:
+            parts.append(features[2:])
+        return np.concatenate(parts).astype(np.float32)
 
     # -----------------------
     # Dynamics update & step

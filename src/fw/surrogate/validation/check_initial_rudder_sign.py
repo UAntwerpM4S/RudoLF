@@ -28,7 +28,7 @@ _SRC_DIR = str(Path(__file__).resolve().parents[3])     # src (this file: src/fw
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from fw.ships.ship_factory import ShipModel
+from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, ShipModel
 from fw.ships.vessel_state import VesselState
 from fw.simulators.fh_sim_bridge import FhSimBridge
 from fw.dynamics.fh_tabular_model import fh_rudder_sign
@@ -52,10 +52,10 @@ def _wrap_deg(a: float) -> float:
 
 def _controls(si, ship_model):
     """
-    (steering, propeller) controls: azipods and no propellers for TRIPOLI, else rudders and propellers.
+    (steering, propeller) controls: azipods and no propellers for the Tripoli hull, else rudders and propellers.
     """
 
-    if ship_model == ShipModel.TRIPOLI:
+    if ship_model in TRIPOLI_HULL_SHIP_MODELS:
         return list(si.getAzipodControls()), []
     return list(si.getRudderControls()), list(si.getPropellerControls())
 
@@ -85,7 +85,7 @@ def run_once(ship_model: ShipModel, initial_deg: float, x: float, y: float, head
             if hasattr(r0, "getMaximumAngle"):
                 print(f"  FH getMaximumAngle() = {r0.getMaximumAngle()} deg")
         # Read back the actuator angle after initialization, before any command.
-        getter = "getActualDirection" if ship_model == ShipModel.TRIPOLI else "getActualAngle"
+        getter = "getActualDirection" if ship_model in TRIPOLI_HULL_SHIP_MODELS else "getActualAngle"
         if hasattr(rudders[0], getter):
             try:
                 actual = f"{float(getattr(rudders[0], getter)()):+.2f} deg"
@@ -96,7 +96,7 @@ def run_once(ship_model: ShipModel, initial_deg: float, x: float, y: float, head
         t = 0.0
         while t < DURATION - 1e-9:
             for c in rudders:
-                if ship_model == ShipModel.TRIPOLI:
+                if ship_model in TRIPOLI_HULL_SHIP_MODELS:
                     c.setDesiredDirection(0.0)
                     c.setEngineLeverValue(THRUST)
                 else:

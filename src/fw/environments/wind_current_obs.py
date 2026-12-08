@@ -1,5 +1,5 @@
 """
-Wind and current features of the RL observation (PySimEnv with wind=current=True).
+Wind and current features of the RL observation (PySimEnv, see fw.configuration.wind_current).
 
 The four features are the "body_components" of the surrogate dataset
 (fw.surrogate.schema.env_body_components), from DynamicsBase.observed_wind_current:

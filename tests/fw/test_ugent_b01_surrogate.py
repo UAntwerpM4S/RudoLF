@@ -409,7 +409,7 @@ def test_b01_observes_no_wind_or_current(spec):
     """
 
     model = UGentB01Surrogate(spec, {"ukc_percent": 379})
-    assert not model.models_own_wind_current
+    assert model.simulated_wind_current() == (False, False)
     np.testing.assert_array_equal(model.observed_wind_current(_state()), np.zeros(4))
 
 

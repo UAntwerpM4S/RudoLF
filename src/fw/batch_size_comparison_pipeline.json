@@ -5,6 +5,7 @@
   "blocks": [
     {
       "name": "bs64_seed1",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",
@@ -26,6 +27,7 @@
     },
     {
       "name": "bs256_seed1",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",
@@ -47,6 +49,7 @@
     },
     {
       "name": "bs512_seed1",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",
@@ -68,6 +71,7 @@
     },
     {
       "name": "bs64_seed2",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",
@@ -89,6 +93,7 @@
     },
     {
       "name": "bs256_seed2",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",
@@ -110,6 +115,7 @@
     },
     {
       "name": "bs512_seed2",
+      "wind_current": {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"},
       "env_type": "PySimEnv",
       "ship_model": "MYZAKO_37",
       "dynamics_model": "FOSSEN",

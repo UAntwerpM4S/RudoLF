@@ -1755,7 +1755,7 @@ def _generate(start_x, start_y, start_heading_deg, exercise_path, wind_speeds, r
     ship_spec = create_ship(SHIP_MODEL).specifications
     thrust = float(min(1.0, speed / 6.0))
 
-    ray_env = PySimEnv(render_mode=None, time_step=SURROGATE_DT, wind=False, current=False,
+    ray_env = PySimEnv(render_mode=None, time_step=SURROGATE_DT,
                        start_pos=np.array([start_x, start_y], dtype=np.float32), ship_model=SHIP_MODEL)
     cutoff_geom = _cutoff_geometry(ray_env)
 

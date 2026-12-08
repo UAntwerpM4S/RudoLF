@@ -196,7 +196,8 @@ def _mock_engine(ship_model, vog=(5.0, 0.4), yaw_deg=1.5):
         getShipVelocityOverGround=lambda: SimpleNamespace(x=vog[0], y=vog[1]),
         getShipYawRate=lambda: yaw_deg)
     engine = SimpleNamespace(ship_model=ship_model, ship_interface=itf,
-                             math_model=SimpleNamespace(simulateSeconds=lambda dt: None))
+                             math_model=SimpleNamespace(simulateSeconds=lambda dt: None),
+                             simulates_wind=False, simulates_current=False, random_wind=False)
     return engine, rudder
 
 

@@ -1,6 +1,6 @@
 """
 Wind/current tooling: importability of the FH validation scripts, early pipeline
-validation of the wind/current flags, and the dataset-layout check of the scale tool.
+validation of the wind_current settings, and the dataset-layout check of the scale tool.
 """
 
 import pytest
@@ -32,27 +32,53 @@ def _block(**extra):
     return block
 
 
-@pytest.mark.parametrize("wind, current", [(True, False), (False, True)])
-def test_pipeline_rejects_unequal_wind_and_current_at_load(wind, current):
+OFF = {"observe_wind": "off", "observe_current": "off", "wind": "none", "current": "none"}
+
+
+@pytest.mark.parametrize("legacy", [{"wind": True}, {"current": False}, {"scenario": "DDShip_scenario3_windcurrent"}])
+def test_pipeline_rejects_legacy_keys_at_load(legacy):
     """
-    A block with wind != current fails when the spec is loaded, not when the env is built.
+    The former wind/current/scenario block keys fail at load with the new syntax in the message.
     """
 
     from fw.scheduling.run_loader import PipelineSpecError, _parse_spec
 
-    with pytest.raises(PipelineSpecError, match="together"):
-        _parse_spec({"blocks": [_block(wind=wind, current=current)]}, "test")
+    with pytest.raises(PipelineSpecError, match="no longer supported.*wind_current"):
+        _parse_spec({"blocks": [_block(**legacy)]}, "test")
 
 
-def test_pipeline_accepts_equal_wind_and_current():
+@pytest.mark.parametrize("wind_current, match", [
+    ({"observe": "off"}, "unknown key"),
+    ({"observe_wind": "yes"}, "observe_wind"),
+    ({"wind": "csv"}, "'wind'"),
+    ({"fh_scenario": "DDShip_scenario3_windcurrent"}, "fh_scenario"),
+    ("off", "must be an object"),
+])
+def test_pipeline_rejects_invalid_wind_current_at_load(wind_current, match):
     """
-    Both on (or both off) is accepted and carried into the block.
+    Unknown keys and invalid values in a block's wind_current fail at load.
     """
 
+    from fw.scheduling.run_loader import PipelineSpecError, _parse_spec
+
+    with pytest.raises(PipelineSpecError, match=match):
+        _parse_spec({"blocks": [_block(wind_current=wind_current)]}, "test")
+
+
+def test_block_wind_current_is_merged_over_config_py():
+    """
+    A partial block wind_current keeps config.py's other keys; no key changes otherwise.
+    """
+
+    from fw.configuration.config import load_config_parameters
+    from fw.scheduling import pipeline_env
     from fw.scheduling.run_loader import _parse_spec
 
-    spec = _parse_spec({"blocks": [_block(wind=True, current=True)]}, "test")
-    assert spec.blocks[0].wind and spec.blocks[0].current
+    block = _parse_spec({"blocks": [_block(wind_current={"observe_wind": "zeros"})]}, "test").blocks[0]
+    resolved = pipeline_env.block_framework_config(block, pipeline_env.resolve_block_profile(block))
+    expected = dict(load_config_parameters()["wind_current"], observe_wind="zeros")
+    assert resolved["wind_current"] == expected
+    assert "wind" not in resolved and "current" not in resolved and "scenario" not in resolved
 
 
 def test_scale_tool_refuses_a_non_full_env_csv(tmp_path):
@@ -115,29 +141,43 @@ def full_preset_config(monkeypatch):
     monkeypatch.setattr(pipeline_env, "load_config_parameters", load)
 
 
-def test_preflight_rejects_full_preset_without_wind_current(full_preset_config):
+def test_preflight_rejects_conflicting_settings(full_preset_config):
     """
-    A UAntwerp full_env block with the flags off fails before any block runs.
+    A UAntwerp full_env block with two sources, or a Fossen block with a source
+    or an "actual" observation, fails before any block runs; unobserved wind is accepted.
     """
 
     from fw.scheduling.pipeline_scheduler import PipelineScheduler
 
-    blocks = _pipeline_blocks(dynamics_model="UANTWERP", ship_model="MYZAKO_37")
-    with pytest.raises(ValueError, match="must be enabled"):
-        PipelineScheduler._preflight(blocks)
+    mixed = {"observe_wind": "actual", "observe_current": "actual", "wind": "random", "current": "none"}
+    with pytest.raises(ValueError, match="same source"):
+        PipelineScheduler._preflight(_pipeline_blocks(dynamics_model="UANTWERP", ship_model="MYZAKO_37",
+                                                      wind_current=mixed))
+    with pytest.raises(ValueError, match="does not simulate wind"):
+        PipelineScheduler._preflight(_pipeline_blocks(dynamics_model="FOSSEN", wind_current={"wind": "random"}))
+    with pytest.raises(ValueError, match="use 'zeros'"):
+        PipelineScheduler._preflight(_pipeline_blocks(dynamics_model="FOSSEN",
+                                                      wind_current=dict(OFF, observe_current="actual")))
+    PipelineScheduler._preflight(_pipeline_blocks(dynamics_model="FOSSEN",
+                                                  wind_current=dict(OFF, observe_current="zeros")))
     PipelineScheduler._preflight(_pipeline_blocks(dynamics_model="UANTWERP", ship_model="MYZAKO_37",
-                                                  wind=True, current=True))
+                                                  wind_current={"observe_wind": "off", "observe_current": "off",
+                                                                "wind": "random", "current": "random"}))
 
 
-def test_preflight_accepts_simsync_with_and_without_wind_current():
+def test_preflight_simsync_owns_its_wind():
     """
-    simSync reads wind and current from the live simulation: both flag settings pass the preflight.
+    simSync: wind "random" is refused, the declared exercise's wind/current are accepted.
     """
 
     from fw.scheduling.pipeline_scheduler import PipelineScheduler
 
-    PipelineScheduler._preflight(_pipeline_blocks(env_type="FhSimSyncEnv", wind=True, current=True))
-    PipelineScheduler._preflight(_pipeline_blocks(env_type="FhSimSyncEnv"))
+    fh = {"wind": "exercise", "current": "exercise", "fh_scenario": "windcurrent"}
+    PipelineScheduler._preflight(_pipeline_blocks(env_type="FhSimSyncEnv", dynamics_model="FH_TABULAR",
+                                                  wind_current=fh))
+    with pytest.raises(ValueError, match="simSync owns its wind field"):
+        PipelineScheduler._preflight(_pipeline_blocks(env_type="FhSimSyncEnv", dynamics_model="FH_TABULAR",
+                                                      wind_current=dict(fh, wind="random")))
 
 
 def test_preflight_leaves_other_errors_to_the_block(monkeypatch):
@@ -156,23 +196,7 @@ def test_preflight_leaves_other_errors_to_the_block(monkeypatch):
         raise KeyError("no such profile")
 
     monkeypatch.setattr(pipeline_scheduler, "resolve_block_profile", broken)
-    PipelineScheduler._preflight(_pipeline_blocks(wind=True, current=True))
-
-
-def test_bridge_logs_the_replaced_scenario(tmp_path, caplog):
-    """
-    With wind_current the configured Myzako scenario is replaced by the wind/current base, and this is logged.
-    """
-
-    import logging
-    from fw.ships.ship_factory import ShipModel
-    from fw.simulators.fh_sim_bridge import FhSimBridge
-
-    with caplog.at_level(logging.INFO, logger="fw.simulators.fh_sim_bridge"):
-        FhSimBridge(ship_model=ShipModel.MYZAKO_37, output_path=str(tmp_path), wind_current=True).dispose()
-        FhSimBridge(ship_model=ShipModel.MYZAKO_37, output_path=str(tmp_path), wind_current=False).dispose()
-    lines = [r.getMessage() for r in caplog.records if "replaces the configured scenario" in r.getMessage()]
-    assert len(lines) == 1 and "DDShip_scenario3_windcurrent" in lines[0]
+    PipelineScheduler._preflight(_pipeline_blocks(wind_current={"wind": "lookup"}))
 
 
 def _execute(monkeypatch, blocks, ua_preset):
@@ -228,8 +252,7 @@ def test_execute_runs_a_lunar_block_under_a_full_preset_config(monkeypatch):
     Pre-flight only checks PySimEnv-based blocks: a Lunar block next to a UA full block runs.
     """
 
-    blocks = _blocks(dict(env_type="PySimEnv", dynamics_model="UANTWERP", ship_model="MYZAKO_37",
-                          wind=True, current=True),
+    blocks = _blocks(dict(env_type="PySimEnv", dynamics_model="UANTWERP", ship_model="MYZAKO_37"),
                      dict(env_type="LunarLander", dynamics_model="UANTWERP"))
     metrics = _execute(monkeypatch, blocks, "myzako_full")
     assert [metrics[b]["status"] for b in ("b0", "b1")] == ["success", "success"]
@@ -241,18 +264,62 @@ def test_execute_leaves_a_preset_typo_to_its_block(monkeypatch):
     """
 
     blocks = _blocks(dict(env_type="PySimEnv", dynamics_model="UANTWERP", ship_model="MYZAKO_37"),
-                     dict(env_type="PySimEnv"))
+                     dict(env_type="PySimEnv", dynamics_model="FOSSEN", wind_current=OFF))
     metrics = _execute(monkeypatch, blocks, "myzako_confinedd")
     assert metrics["b0"]["status"] == "failure" and "myzako_confinedd" in metrics["b0"]["error"]
     assert metrics["b1"]["status"] == "success"
 
 
-def test_execute_stops_before_any_block_on_a_wind_current_mismatch(monkeypatch):
+def test_execute_stops_before_any_block_on_a_wind_current_conflict(monkeypatch):
     """
-    A full preset with the flags off in a later block stops the run before the first block.
+    A conflicting wind_current in a later block stops the run before the first block.
     """
 
-    blocks = _blocks(dict(env_type="PySimEnv"),
-                     dict(env_type="PySimEnv", dynamics_model="UANTWERP", ship_model="MYZAKO_37"))
-    with pytest.raises(ValueError, match="must be enabled"):
+    blocks = _blocks(dict(env_type="PySimEnv", dynamics_model="FOSSEN", wind_current=OFF),
+                     dict(env_type="PySimEnv", dynamics_model="UANTWERP", ship_model="MYZAKO_37",
+                          wind_current={"wind": "lookup", "current": "random"}))
+    with pytest.raises(ValueError, match="Block 'b1'.*same source"):
         _execute(monkeypatch, blocks, "myzako_full")
+
+
+def test_unsupported_envs_need_everything_off():
+    """
+    MultiSimEnv and the COLAV envs refuse any wind/current setting but all off.
+    """
+
+    from fw.dynamics.dynamics_model import Model
+    from fw.configuration.wind_current import resolve_wind_current
+
+    for env_name in ("MultiSimEnv", "PySimColavEnv", "MultiPolicyColavEnv"):
+        config = {"dynamics_model": Model.FOSSEN, "wind_current": dict(OFF, fh_scenario="windcurrent")}
+        resolve_wind_current(config, env_name)
+        for change in ({"observe_wind": "zeros"}, {"current": "exercise"}):
+            config["wind_current"] = dict(OFF, fh_scenario="windcurrent", **change)
+            with pytest.raises(ValueError, match="does not support wind and current yet"):
+                resolve_wind_current(config, env_name)
+
+
+def test_fh_scenario_on_a_non_fh_block_warns(caplog):
+    """
+    A block that sets fh_scenario itself without FH dynamics is warned about;
+    an FH block, or a block that only inherits fh_scenario, is not.
+    """
+
+    import logging
+    from fw.scheduling.run_loader import _parse_spec
+
+    def warnings_for(**block):
+        """
+        'has no effect' warnings when loading one block.
+        """
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="fw.scheduling.run_loader"):
+            _parse_spec({"blocks": [_block(**block)]}, "test")
+        return [r.getMessage() for r in caplog.records if "has no effect" in r.getMessage()]
+
+    lines = warnings_for(dynamics_model="FOSSEN", wind_current=dict(OFF, fh_scenario="windcurrent"))
+    assert len(lines) == 1 and "fh_scenario" in lines[0] and "FOSSEN" in lines[0]
+    assert warnings_for(dynamics_model="FOSSEN", wind_current=OFF) == []
+    assert warnings_for(env_type="FhSimEnv", dynamics_model="FH_TABULAR", ship_model="MYZAKO_37",
+                        wind_current=dict(OFF, fh_scenario="windcurrent")) == []

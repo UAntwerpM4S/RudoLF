@@ -1,13 +1,14 @@
 """
 Wind and current in the RL observation: the shared body-component encoding,
-the UAntwerp surrogate's smoothing and observation, and PySimEnv's flag rules
-and observation layout.
+the UAntwerp surrogate's smoothing, sources and observation, and PySimEnv's
+observation layout and surge handling per WindCurrentSpec.
 """
 
 import pytest
 import numpy as np
 
 from fw.dynamics.dynamics_model import Model
+from fw.configuration.wind_current import WindCurrentSpec
 from fw.dynamics.wcu_lookup import EnvironmentData
 from fw.environments.wind_current_obs import (
     CURRENT_OBS_SCALE,
@@ -41,14 +42,16 @@ def full_env_model(tmp_path_factory):
 
 def _ua(ckpt, preset="myzako_full", **config):
     """
-    UAntwerpSurrogate for the Myzako without a lookup CSV.
+    UAntwerpSurrogate for the Myzako without a lookup CSV; config key
+    "wind_current" is passed as wind_current_source.
     """
 
     from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
 
+    source = config.pop("wind_current", None)
     spec = create_ship(ShipModel.MYZAKO_37).specifications
     return UAntwerpSurrogate(spec, {"preset": preset, "checkpoint": str(ckpt), "lookup_csv": None, **config},
-                             ship_model=ShipModel.MYZAKO_37)
+                             ship_model=ShipModel.MYZAKO_37, wind_current_source=source)
 
 
 def _env_sequence(values):
@@ -248,69 +251,128 @@ def _env(**kwargs):
     return PySimEnv(render_mode=None, **kwargs)
 
 
-@pytest.mark.parametrize("wind, current", [(True, False), (False, True)])
-def test_wind_and_current_must_be_equal(wind, current):
+def _wc(observe="off", source="none", observe_current=None, current=None):
     """
-    Only both or neither.
-    """
-
-    with pytest.raises(ValueError, match="together"):
-        _env(wind=wind, current=current)
-
-
-@pytest.mark.parametrize("flags, dim", [(False, BASE_OBS_DIM), (True, BASE_OBS_DIM + WIND_CURRENT_OBS_DIM)])
-def test_observation_layout_and_zeros_for_white_box_models(flags, dim):
-    """
-    The flags add 4 features; Fossen observes zeros.
+    WindCurrentSpec with the same observation and source for wind and current
+    unless observe_current / current are given.
     """
 
-    env = _env(dynamics_model=Model.FOSSEN, wind=flags, current=flags)
+    return WindCurrentSpec(observe_wind=observe, observe_current=observe if observe_current is None else observe_current,
+                           wind=source, current=source if current is None else current)
+
+
+def _full_cfg(ckpt, **extra):
+    """
+    ua_surrogate_config of the full_env Myzako test checkpoint without a lookup.
+    """
+
+    return {"preset": "myzako_full", "checkpoint": str(ckpt), "lookup_csv": None, **extra}
+
+
+def test_ua_wind_and_current_need_one_source(full_env_model):
+    """
+    The full_env surrogate takes one source for wind and current.
+    """
+
+    with pytest.raises(ValueError, match="same source"):
+        _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=_full_cfg(full_env_model),
+             wind_current=_wc("actual", "random", current="none"))
+
+
+@pytest.mark.parametrize("observe_wind, observe_current, dim", [
+    ("off", "off", BASE_OBS_DIM),
+    ("zeros", "off", BASE_OBS_DIM + 2),
+    ("off", "zeros", BASE_OBS_DIM + 2),
+    ("zeros", "zeros", BASE_OBS_DIM + WIND_CURRENT_OBS_DIM),
+])
+def test_observation_layout_and_zeros_for_white_box_models(observe_wind, observe_current, dim):
+    """
+    Each observed quantity adds 2 features, independently; Fossen observes zeros.
+    """
+
+    env = _env(dynamics_model=Model.FOSSEN, wind_current=_wc(observe_wind, observe_current=observe_current))
     obs, _ = env.reset(seed=0)
     assert env.observation_space.shape == (dim,) and obs.shape == (dim,)
-    if flags:
-        np.testing.assert_array_equal(obs[BASE_OBS_DIM:], np.zeros(WIND_CURRENT_OBS_DIM))
-        obs, *_ = env.step(np.array([0.2, 0.5], dtype=np.float32))
-        np.testing.assert_array_equal(obs[BASE_OBS_DIM:], np.zeros(WIND_CURRENT_OBS_DIM))
+    np.testing.assert_array_equal(obs[BASE_OBS_DIM:], np.zeros(dim - BASE_OBS_DIM))
+    obs, *_ = env.step(np.array([0.2, 0.5], dtype=np.float32))
+    np.testing.assert_array_equal(obs[BASE_OBS_DIM:], np.zeros(dim - BASE_OBS_DIM))
 
 
-def test_full_env_surrogate_requires_the_flags(full_env_model):
+def test_full_env_surrogate_without_wind_current_observation(full_env_model):
     """
-    A full_env preset with wind/current off is refused; on, its observation has the 4 features.
+    A full_env preset may run unobserved (the checks warn) or observed with its 4 features.
     """
 
-    config = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None}
-    with pytest.raises(ValueError, match="must be enabled"):
-        _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config)
-    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind=True, current=True)
+    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=_full_cfg(full_env_model),
+               wind_current=_wc("off", "random"))
+    assert env.observation_space.shape == (BASE_OBS_DIM,)
+    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=_full_cfg(full_env_model),
+               wind_current=_wc("actual", "lookup"))
     obs, _ = env.reset(seed=0)
     assert obs.shape == (BASE_OBS_DIM + WIND_CURRENT_OBS_DIM,)
     np.testing.assert_array_equal(obs[BASE_OBS_DIM:], np.zeros(WIND_CURRENT_OBS_DIM))  # no lookup: calm
 
 
-class _Bridge:
+def test_observed_zeros_hide_a_simulated_wind(full_env_model):
     """
-    Minimal FH bridge stand-in (only the attributes PySimEnv checks at construction).
-    """
-
-    ship_model = ShipModel.MYZAKO_37
-
-    def __init__(self, wind_current=None):
-        """
-        wind_current None: no such attribute (as SimSyncBridge).
-        """
-
-        if wind_current is not None:
-            self.wind_current = wind_current
-
-
-@pytest.mark.parametrize("bridge_wc, flags", [(False, True), (None, True), (True, False)])
-def test_fh_bridge_exercise_must_match_the_flags(bridge_wc, flags):
-    """
-    The bridge's wind_current (absent = False) must equal the flags.
+    observe "zeros" gives zeros although the random wind acts; "actual" shows it.
     """
 
-    with pytest.raises(ValueError, match="wind_current"):
-        _env(dynamics_model=Model.FH_TABULAR, fh_bridge=_Bridge(bridge_wc), wind=flags, current=flags)
+    hidden = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=_full_cfg(full_env_model),
+                  wind_current=_wc("zeros", "random"))
+    shown = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=_full_cfg(full_env_model),
+                 wind_current=_wc("actual", "random"))
+    obs_hidden, _ = hidden.reset(seed=11)
+    obs_shown, _ = shown.reset(seed=11)
+    np.testing.assert_array_equal(obs_hidden[BASE_OBS_DIM:], np.zeros(WIND_CURRENT_OBS_DIM))
+    assert np.any(obs_shown[BASE_OBS_DIM:BASE_OBS_DIM + 2] != 0.0)
+    np.testing.assert_array_equal(hidden.dynamics._random_wind_world, shown.dynamics._random_wind_world)
+
+
+def test_ua_source_none_gives_exactly_zero_inputs_and_observation(full_env_model):
+    """
+    Source "none": wind and current inputs exactly 0 (no wind from the ship's
+    own motion), the UKC still from get_env, nothing simulated, zero observation.
+    """
+
+    model = _ua(full_env_model, wind_current="none", env_smoothing_tau=2.0)
+    assert model.simulated_wind_current() == (False, False)
+    model.get_env = _env_sequence([_calm(4.0, wind_speed=7.0, wind_direction=0.4, current_speed=1.2)])
+    state = make_state(x=1.0, y=2.0, heading=0.3, u=3.0, v=0.2, r=0.0)
+    env = model._model_env(np.array([1.0, 2.0]), state)
+    assert (env.wind_speed, env.wind_direction, env.current_speed, env.current_direction) == (0.0, 0.0, 0.0, 0.0)
+    assert env.ukc == pytest.approx(4.0)
+    np.testing.assert_array_equal(model.observed_wind_current(state), np.zeros(4))
+    assert model.episode_conditions() == {"wind_current": "none"}
+
+    pysim = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=_full_cfg(full_env_model),
+                 wind_current=_wc("actual", "none"))
+    obs, _ = pysim.reset(seed=0)
+    np.testing.assert_array_equal(obs[BASE_OBS_DIM:], np.zeros(WIND_CURRENT_OBS_DIM))
+    assert pysim.phys_sim._surge_limits is None                 # no simulated current
+
+
+def test_non_full_preset_accepts_only_source_none(tiny_models):
+    """
+    A preset without wind/current inputs refuses any source but "none".
+    """
+
+    with pytest.raises(ValueError, match="must be 'none'"):
+        _ua(tiny_models["confined_ukc"], preset="myzako_confined", wind_current="random")
+    model = _ua(tiny_models["confined_ukc"], preset="myzako_confined")
+    assert model.wind_current_source == "none" and model.simulated_wind_current() == (False, False)
+
+
+def test_legacy_wind_current_key_in_the_surrogate_config_is_refused(full_env_model):
+    """
+    ua_surrogate_config['wind_current'] is gone; the error names the new setting.
+    """
+
+    from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
+
+    spec = create_ship(ShipModel.MYZAKO_37).specifications
+    with pytest.raises(ValueError, match="no longer supported"):
+        UAntwerpSurrogate(spec, _full_cfg(full_env_model, wind_current="random"), ship_model=ShipModel.MYZAKO_37)
 
 
 def test_env_reset_restarts_the_smoothing(full_env_model):
@@ -320,7 +382,7 @@ def test_env_reset_restarts_the_smoothing(full_env_model):
 
     config = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None,
               "env_smoothing_tau": 10.0}
-    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind=True, current=True)
+    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind_current=_wc("actual", "lookup"))
     env.reset(seed=0)
     env.dynamics._env_ema = np.full(5, 999.0)   # stale state of a previous episode
     env.reset(seed=1)
@@ -381,7 +443,7 @@ def _raw_env(model, raw):
 
 def test_invalid_wind_current_source_is_refused(full_env_model):
     """
-    wind_current must be "lookup" or "random".
+    The source must be "lookup", "random" or "none".
     """
 
     with pytest.raises(ValueError, match="wind_current"):
@@ -489,25 +551,13 @@ def test_random_mode_smooths_only_the_ukc(full_env_model):
     assert got[3] == pytest.approx(model._random_current_speed, abs=1e-6)
 
 
-def test_random_mode_has_no_effect_without_wind_current(tiny_models):
-    """
-    A confined preset accepts wind_current="random" and stays without wind and current.
-    """
-
-    model = _ua(tiny_models["confined_ukc"], preset="myzako_confined", wind_current="random")
-    model.reset_episode(np.random.default_rng(0))
-    assert model._random_wind_world is None
-    np.testing.assert_array_equal(model.observed_wind_current(make_state(x=1.0, y=2.0, heading=0.0)), np.zeros(4))
-
-
 def test_env_draws_a_new_episode_from_its_rng(full_env_model):
     """
     PySimEnv.reset(seed) draws reproducibly; the next reset draws a new wind and current.
     """
 
-    config = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None,
-              "wind_current": "random"}
-    envs = [_env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind=True, current=True)
+    config = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None}
+    envs = [_env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind_current=_wc("actual", "random"))
             for _ in range(2)]
     obs = [env.reset(seed=11)[0] for env in envs]
     np.testing.assert_array_equal(obs[0], obs[1])
@@ -612,11 +662,11 @@ def test_episode_end_is_logged_with_outcome_and_conditions(full_env_model, caplo
 
     import logging
 
-    config = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None,
-              "wind_current": "random"}
+    config = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None}
     from fw.common.default_positions import DEFAULT_FRAMEWORK_SHIP_POS, DEFAULT_FRAMEWORK_TARGET_POS
 
-    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind=True, current=True, max_steps=2,
+    env = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=config, wind_current=_wc("actual", "random"),
+               max_steps=2,
                start_pos=np.array(DEFAULT_FRAMEWORK_SHIP_POS, dtype=np.float32),
                target_pos=np.array(DEFAULT_FRAMEWORK_TARGET_POS, dtype=np.float32))
     env.reset(seed=0)
@@ -816,21 +866,25 @@ def test_diagnostic_offset_paths_use_the_route_direction(tmp_path):
 
 def test_surge_cap_is_raised_with_wind_and_current(full_env_model, tiny_models):
     """
-    With wind and current every model observes surge against the ship's cap +
-    RANDOM_CURRENT_SPEED_MAX, but only models with their own wind/current get it
-    as simulator limit. The simulator keeps the ship's own specs object.
+    With the current observed every model observes surge against the ship's
+    cap + RANDOM_CURRENT_SPEED_MAX (observation layout only); only a simulated
+    current widens the simulator limits. The simulator keeps the ship's own
+    specs object.
     """
 
     from fw.dynamics.uantwerp_surrogate import RANDOM_CURRENT_SPEED_MAX
 
-    full_cfg = {"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None,
-                "wind_current": "random"}
+    full_cfg = _full_cfg(full_env_model)
     confined_cfg = {"preset": "myzako_confined", "checkpoint": str(tiny_models["confined_ukc"]), "lookup_csv": None}
-    full = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=full_cfg, wind=True, current=True)
-    no_current = [_env(dynamics_model=Model.UANTWERP, ua_surrogate_config=confined_cfg, wind=True, current=True),
-                  _env(dynamics_model=Model.FOSSEN, wind=True, current=True)]
+    full = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=full_cfg, wind_current=_wc("actual", "random"))
+    no_current = [_env(dynamics_model=Model.UANTWERP, ua_surrogate_config=confined_cfg, wind_current=_wc("zeros")),
+                  _env(dynamics_model=Model.FOSSEN, wind_current=_wc("zeros")),
+                  _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=full_cfg, wind_current=_wc("actual", "none")),
+                  _env(dynamics_model=Model.FOSSEN, wind_current=_wc("off", observe_current="zeros"))]
     plain = [_env(dynamics_model=Model.FOSSEN),
+             _env(dynamics_model=Model.FOSSEN, wind_current=_wc("zeros", observe_current="off")),
              _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=confined_cfg)]
+    unobserved = _env(dynamics_model=Model.UANTWERP, ua_surrogate_config=full_cfg, wind_current=_wc("off", "random"))
     low, high = full.ship.specifications.surge_limits
     raised = high + RANDOM_CURRENT_SPEED_MAX
     assert full._surge_cap() == raised
@@ -841,7 +895,9 @@ def test_surge_cap_is_raised_with_wind_and_current(full_env_model, tiny_models):
     for env in plain:
         assert env._surge_cap() == env.ship.specifications.surge_limits[1]
         assert env.phys_sim._surge_limits is None
-    for env in [full] + no_current + plain:
+    assert unobserved._surge_cap() == high
+    assert unobserved.phys_sim._surge_limits == (low - RANDOM_CURRENT_SPEED_MAX, raised)
+    for env in [full, unobserved] + no_current + plain:
         assert env.phys_sim._specs is env.ship.specifications     # profiles patch it in place
 
 
@@ -853,7 +909,7 @@ def test_model_without_current_keeps_its_own_speed_limit():
 
     from fw.ships.vessel_state import VesselState
 
-    env = _env(dynamics_model=Model.FOSSEN, wind=True, current=True)
+    env = _env(dynamics_model=Model.FOSSEN, wind_current=_wc("zeros"))
     env.reset(seed=0)
     cap = env.ship.specifications.surge_limits[1]
     s = env.phys_sim.state
@@ -886,9 +942,8 @@ def test_surge_above_the_ship_cap_is_kept_and_observed(full_env_model):
 
     from fw.ships.vessel_state import VesselState
 
-    env = _env(dynamics_model=Model.UANTWERP, wind=True, current=True,
-               ua_surrogate_config={"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None,
-                                    "wind_current": "random"})
+    env = _env(dynamics_model=Model.UANTWERP, wind_current=_wc("actual", "random"),
+               ua_surrogate_config=_full_cfg(full_env_model))
     env.reset(seed=0)
     u = env.ship.specifications.surge_limits[1] + 1.5
     s = env.phys_sim.state
@@ -910,10 +965,9 @@ def test_head_current_can_push_a_full_env_ship_backwards(full_env_model):
 
     from fw.ships.vessel_state import VesselState
 
-    full = _env(dynamics_model=Model.UANTWERP, wind=True, current=True,
-                ua_surrogate_config={"preset": "myzako_full", "checkpoint": str(full_env_model), "lookup_csv": None,
-                                     "wind_current": "random"})
-    fossen = _env(dynamics_model=Model.FOSSEN, wind=True, current=True)
+    full = _env(dynamics_model=Model.UANTWERP, wind_current=_wc("actual", "random"),
+                ua_surrogate_config=_full_cfg(full_env_model))
+    fossen = _env(dynamics_model=Model.FOSSEN, wind_current=_wc("zeros"))
     for env, expected in ((full, -1.5), (fossen, 0.0)):
         env.reset(seed=0)
         s = env.phys_sim.state

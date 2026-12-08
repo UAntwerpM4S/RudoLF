@@ -23,7 +23,9 @@ from fw.scheduling.run_spec import block_name_error, validate_block_names
 from fw.dynamics.ugent_b01_surrogate import CONFIG_KEYS as UGENT_B01_CONFIG_KEYS
 from fw.scheduling.run_spec import BLOCK_CONFIG_KEYS, COMMENT_KEY_PREFIX, REWARD_CONFIG_KEYS
 from fw.scheduling.run_spec import PipelineBlock, PipelineSpec, StopConditionSpec, TransferSpec
-from fw.configuration.env_factory import resolve_environment_name, EnvironmentRegistryError, SCENARIO_ENVS
+from fw.configuration.env_factory import resolve_environment_name, EnvironmentRegistryError
+from fw.configuration.wind_current import EXAMPLE as WIND_CURRENT_EXAMPLE, LEGACY_KEYS as WIND_CURRENT_LEGACY_KEYS
+from fw.configuration.wind_current import check_partial_config as check_wind_current_config
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +41,7 @@ _SURROGATE_CONFIG_KEYS = {
 _KNOWN_SPEC_KEYS = {"on_block_failure", "log_level", "blocks"}
 _KNOWN_BLOCK_KEYS = {
     "name", "env_type", "profile", "ship_model", "dynamics_model", "profile_overrides", "action",
-    "reward_configs", "stop_condition", "transfer", "on_failure", "wind", "current", "show_plots",
+    "reward_configs", "stop_condition", "transfer", "on_failure", "show_plots",
     "hyperparameter_overrides", *BLOCK_CONFIG_KEYS,
 }
 _KNOWN_STOP_CONDITION_KEYS = {"criterion", "max_time_steps", "target_reward", "target_loss", "patience"}
@@ -158,6 +160,10 @@ def _parse_block(raw_block: Dict[str, Any], index: int, seen_names: Set[str], so
     if not isinstance(raw_block, dict):
         raise PipelineSpecError(f"{where}: a block must be a JSON object, got {type(raw_block).__name__}.")
     # A misspelt or unsupported key would otherwise be dropped silently.
+    legacy = [key for key in WIND_CURRENT_LEGACY_KEYS if key in raw_block]
+    if legacy:
+        raise PipelineSpecError(f"{where} ('{raw_block.get('name')}'): {legacy} are no longer supported; "
+                                f"use (all keys optional, merged over config.py) {WIND_CURRENT_EXAMPLE}.")
     _reject_unknown_keys(raw_block, _KNOWN_BLOCK_KEYS, where, f"block '{raw_block.get('name')}'")
 
     name = raw_block.get("name")
@@ -220,13 +226,6 @@ def _parse_block(raw_block: Dict[str, Any], index: int, seen_names: Set[str], so
     if on_failure is not None:
         _validate_choice("on_failure", on_failure, _VALID_FAILURE_MODES, f"{where} ('{name}')")
 
-    # Checked here, not hours later when PySimEnv is built.
-    wind = get_validated_bool(raw_block, "wind", False)
-    current = get_validated_bool(raw_block, "current", False)
-    if wind != current:
-        raise PipelineSpecError(f"{where} ('{name}'): 'wind' ({wind}) and 'current' ({current}) must be "
-                                f"enabled or disabled together.")
-
     config_overrides = _parse_config_overrides(raw_block, where, name)
 
     block = PipelineBlock(
@@ -237,8 +236,6 @@ def _parse_block(raw_block: Dict[str, Any], index: int, seen_names: Set[str], so
         dynamics_model=dynamics_model,
         profile_overrides=_get_dict(raw_block, "profile_overrides", where, name),
         action=action,
-        wind=wind,
-        current=current,
         show_plots=get_validated_bool(raw_block, "show_plots", False),
         stop_condition=stop_condition,
         hyperparameter_overrides=_get_dict(raw_block, "hyperparameter_overrides", where, name),
@@ -291,8 +288,8 @@ def _parse_config_overrides(raw_block: Dict[str, Any], where: str, name: str) ->
     (checked against the resolved block by _check_block_config).
 
     Raises:
-        PipelineSpecError: A non-string scenario, a non-dict surrogate config or
-            an unknown key in a surrogate config.
+        PipelineSpecError: A non-dict entry, an unknown key in a surrogate
+            config, or an unknown key or invalid value in wind_current.
     """
 
     overrides: Dict[str, Any] = {}
@@ -300,15 +297,20 @@ def _parse_config_overrides(raw_block: Dict[str, Any], where: str, name: str) ->
         if key not in raw_block:
             continue
         value = raw_block[key]
-        if key == "scenario":
-            if not isinstance(value, str) or not value:
-                raise PipelineSpecError(f"{where} ('{name}'): 'scenario' must be a non-empty string.")
-            overrides[key] = value
-            continue
         if not isinstance(value, dict):
             raise PipelineSpecError(f"{where} ('{name}'): '{key}' must be an object, got {type(value).__name__}.")
-        _reject_unknown_keys(value, _SURROGATE_CONFIG_KEYS[key], f"{where} ('{name}')", key)
-        overrides[key] = {k: v for k, v in value.items() if not str(k).startswith(COMMENT_KEY_PREFIX)}
+        cleaned = {k: v for k, v in value.items() if not str(k).startswith(COMMENT_KEY_PREFIX)}
+        if key == "wind_current":
+            try:
+                check_wind_current_config(cleaned)
+            except ValueError as exc:
+                raise PipelineSpecError(f"{where} ('{name}'): {exc}") from exc
+        else:
+            if key == "ua_surrogate_config" and "wind_current" in value:
+                raise PipelineSpecError(f"{where} ('{name}'): ua_surrogate_config['wind_current'] is no longer "
+                                        f"supported; set the source in {WIND_CURRENT_EXAMPLE}.")
+            _reject_unknown_keys(value, _SURROGATE_CONFIG_KEYS[key], f"{where} ('{name}')", key)
+        overrides[key] = cleaned
     return overrides
 
 
@@ -318,8 +320,8 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
     (pipeline_env.check_block_dynamics_config, for every block): UANTWERP on a
     COLAV env, a surrogate config for another dynamics model, and the UAntwerp
     preset in effect against the block's ship, plus the name of a preset given
-    by the block (a config.py typo is left to the block, as in _preflight). A
-    scenario on an environment that does not read it is logged as a warning.
+    by the block (a config.py typo is left to the block, as in _preflight).
+    An fh_scenario set by a block without FH dynamics is logged as a warning.
     If the block's profile cannot be resolved, the rest is left to the block
     itself (as PipelineScheduler._preflight does).
 
@@ -329,10 +331,6 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
 
     # Imported here: pipeline_env imports the environment factories.
     from fw.scheduling import pipeline_env
-
-    if "scenario" in block.config_overrides and resolve_environment_name(block.env_type) not in SCENARIO_ENVS:
-        logger.warning("%s ('%s'): 'scenario' has no effect on env_type '%s'; only %s read it.",
-                       where, block.name, block.env_type, sorted(SCENARIO_ENVS))
 
     preset_name = block.config_overrides.get("ua_surrogate_config", {}).get("preset")
     if preset_name is not None:
@@ -346,6 +344,12 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
         framework_config = pipeline_env.block_framework_config(block, profile)
     except Exception:
         return
+
+    if ("fh_scenario" in block.config_overrides.get("wind_current", {})
+            and framework_config.get("dynamics_model") != Model.FH_TABULAR):
+        logger.warning("%s ('%s'): wind_current['fh_scenario'] has no effect; only FH_TABULAR blocks use it "
+                       "(dynamics_model %s).", where, block.name,
+                       getattr(framework_config.get("dynamics_model"), "name", framework_config.get("dynamics_model")))
 
     try:
         pipeline_env.check_block_dynamics_config(block, framework_config, profile.model)

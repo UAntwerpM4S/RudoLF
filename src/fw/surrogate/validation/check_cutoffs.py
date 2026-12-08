@@ -70,7 +70,7 @@ def main() -> None:
     Classify the map cut-offs, print the runs and save cutoff_check.png.
     """
 
-    env = PySimEnv(render_mode=None, time_step=0.1, wind=False, current=False)
+    env = PySimEnv(render_mode=None, time_step=0.1)
     poly = env.polygon_shape
     minx, miny, maxx, maxy = poly.bounds
     contour = os.path.basename(str(env.depth_contour))
