@@ -13,7 +13,7 @@ class Reward:
         "heading_alignment": -0.5,
         "cross_track": -0.05,
         "rudder_change": -0.4,
-        "rudder_angle": -0.05,
+        "rudder_angle": -0.075,
         "thrust_change": 0.0,
     }
 
@@ -108,7 +108,7 @@ class Reward:
         and p = 4 above.
         """
 
-        return (abs(rudder_angle) / 0.2) ** (2 if abs(rudder_angle) < 0.2 else 4)
+        return (abs(rudder_angle) / 0.33) ** (2 if abs(rudder_angle) < 0.33 else 4)
 
     def r_thrust_change(self, thrust_change: float, max_thrust_change: float, **_: float) -> float:
         """
