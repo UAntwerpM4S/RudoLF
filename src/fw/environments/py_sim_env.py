@@ -24,6 +24,7 @@ from fw.simulators.ship_simulator import ShipSimulator
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.vessel_state import VesselState
 from fw.environments.base_env import BaseEnv
+from fw.environments.speed_stretches import resolve_stretches, stretch_target_speed
 from fw.reward.reward import Reward
 
 from fw.dynamics.nomoto import Nomoto
@@ -52,7 +53,16 @@ MAX_GRID_POS = 14500
 SUCCESS_REWARD = 50.0
 CHECKPOINT_AREA_SIZE = 5.0
 TARGET_AREA_SIZE = 7.0
-TARGET_SURGE_VELOCITY_MS = 4.0  # m/s, target for velocity reward shaping
+# Target speed over ground [m/s] (velocity reward and observation) when no other
+# is configured (configure_speed): eval_target_speed's default.
+DEFAULT_TARGET_SPEED_MS = 4.0
+# Ramp lengths [m] outside the target-speed stretches (configure_speed); same
+# defaults as ScenarioConfig.target_speed_ramp_down_m / target_speed_ramp_up_m.
+DEFAULT_TARGET_SPEED_RAMP_DOWN_M = 600.0
+DEFAULT_TARGET_SPEED_RAMP_UP_M = 350.0
+# Spawn-key element of the start/target speed generator (speed_rng), so it is
+# independent of the env's main RNG for the same seed.
+_SPEED_RNG_SPAWN_KEY = 0x5EED
 
 # Scale [rad/s] of the observed yaw rate per dynamics model, covering the largest
 # |yaw_rate| measured with that model (the simulator's yaw_rate_limits are far wider).
@@ -80,6 +90,41 @@ UGENT_YAW_RATE_OBS_SCALES = {
     125: 0.14,
     43: 0.06,
 }
+
+
+def speed_rng(seed: Union[None, int, np.random.SeedSequence] = None) -> np.random.Generator:
+    """
+    Generator for a PySimEnv's per-episode start and target speed draws.
+
+    Derived from `seed` but independent of the env's main RNG seeded with the
+    same value, so adding speed draws leaves start positions and wind/current
+    draws unchanged. None gives an unseeded generator.
+    """
+
+    if seed is None:
+        return np.random.default_rng()
+    seq = seed if isinstance(seed, np.random.SeedSequence) else np.random.SeedSequence(seed)
+    return np.random.default_rng(
+        np.random.SeedSequence(seq.entropy, spawn_key=tuple(seq.spawn_key) + (_SPEED_RNG_SPAWN_KEY,)))
+
+
+def _speed_pair(name: str, pair) -> Optional[Tuple[float, float]]:
+    """
+    A (low, high) speed pair as floats, or None.
+
+    Raises:
+        ValueError: If it is not two finite numbers with low <= high.
+    """
+
+    if pair is None:
+        return None
+    try:
+        low, high = (float(v) for v in pair)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a (low, high) pair of speeds, got {pair!r}.") from exc
+    if not (math.isfinite(low) and math.isfinite(high) and low <= high):
+        raise ValueError(f"{name} needs finite speeds with low <= high, got {pair!r}.")
+    return low, high
 
 
 def yaw_rate_obs_scale(dynamics: DynamicsBase, dynamics_model: Model, specs) -> float:
@@ -201,6 +246,11 @@ class PySimEnv(BaseEnv):
     e.g. SimSyncBridge). With FH only normalized rudder and thrust are set, and
     each episode starts from FH's actual state after its reset.
 
+    Target speed over ground: observed (feature 13, observe_target_speed) and
+    used by the velocity reward. Training episodes draw it, and the start speed,
+    once per episode; in evaluation_mode (visualization) it is eval_target_speed
+    or follows target_speed_stretches along the trajectory (configure_speed).
+
     Wind and current follow a WindCurrentSpec (fw.configuration.wind_current,
     checked by resolve_wind_current before the env is built): observed wind
     and current get 2 features each (fw.environments.wind_current_obs), with
@@ -242,6 +292,7 @@ class PySimEnv(BaseEnv):
             # FH Simulator bridge (only used when dynamics_model == Model.FH_TABULAR)
             fh_bridge: Optional[object] = None,
             los_lookahead_coeff: float = LOS_LOOKAHEAD_COEFF,
+            observe_target_speed: bool = True,
     ) -> None:
         """
         Args:
@@ -270,6 +321,9 @@ class PySimEnv(BaseEnv):
             reward_weights: Optional per-component reward weights.
             fh_bridge: FH bridge, required for Model.FH_TABULAR.
             los_lookahead_coeff: LOS look-ahead coefficient c, thesis Eq. (4.15).
+            observe_target_speed: Observe the target speed (feature 13). False
+                keeps the 13 base features and a fixed DEFAULT_TARGET_SPEED_MS
+                (configure_speed is refused).
 
         Raises:
             RuntimeError: Model.FH_TABULAR without fh_bridge.
@@ -341,6 +395,23 @@ class PySimEnv(BaseEnv):
 
         # RNG: environment-local RNG for reproducibility when seeded via reset()
         self._rng: np.random.Generator = np.random.default_rng()
+
+        # Target speed over ground [m/s] and start speed (configure_speed). Until
+        # configured: fixed DEFAULT_TARGET_SPEED_MS and initial_speed.
+        self.observe_target_speed = bool(observe_target_speed)
+        self.target_speed_range: Optional[Tuple[float, float]] = None
+        self.initial_speed_range: Optional[Tuple[float, float]] = None
+        self.eval_target_speed: float = DEFAULT_TARGET_SPEED_MS
+        self.target_speed_stretches: Optional[List[Tuple[float, float, float]]] = None
+        self.target_speed_ramp_down_m: float = DEFAULT_TARGET_SPEED_RAMP_DOWN_M
+        self.target_speed_ramp_up_m: float = DEFAULT_TARGET_SPEED_RAMP_UP_M
+        self._sailing_stretches: Optional[List[Tuple[float, float, float]]] = None
+        # True during visualization: fixed start speed, eval target speed or profile.
+        self.evaluation_mode: bool = False
+        self.target_speed: float = DEFAULT_TARGET_SPEED_MS
+        self._start_speed_drawn = False   # this episode's start speed came from initial_speed_range
+        self._logged_unused_start_range = False
+        self._speed_rng: np.random.Generator = speed_rng(None)
 
         if start_pos is not None:
             self.initial_ship_pos = np.array(start_pos, dtype=np.float32)
@@ -433,7 +504,8 @@ class PySimEnv(BaseEnv):
         """
         Thrust the actuators start the episode with: initial_thrust if set, else
         the thrust that holds the start speed (DynamicsBase.steady_thrust), else
-        min_thrust. A start speed no thrust can hold is logged once.
+        min_thrust. A start speed no thrust can hold is logged once (at debug
+        level when drawn from initial_speed_range, where it is expected).
         """
 
         if self.initial_thrust is not None:
@@ -444,7 +516,10 @@ class PySimEnv(BaseEnv):
         thrust = self.dynamics.steady_thrust(state, specs.min_thrust, specs.max_thrust)
         if thrust is not None:
             return thrust
-        if self.dynamics.derives_steady_thrust and not getattr(self, "_warned_start_thrust", False):
+        if self.dynamics.derives_steady_thrust and self._start_speed_drawn:
+            logger.debug("%s: no thrust holds the drawn start speed %.3f m/s; starting at min_thrust.",
+                         type(self).__name__, state.u)
+        elif self.dynamics.derives_steady_thrust and not getattr(self, "_warned_start_thrust", False):
             logger.warning(
                 "%s: no thrust in [%.3f, %.3f] holds the initial speed %.3f m/s with %s; "
                 "starting at min_thrust. Further occurrences are not logged.",
@@ -477,13 +552,14 @@ class PySimEnv(BaseEnv):
         else:
             self.ship_heading = 0.0
 
+        start_speed = self._draw_episode_speeds()
         start_state = VesselState(
             terminated=False,
             truncated=False,
             x=self.initial_ship_pos[0],
             y=self.initial_ship_pos[1],
             heading=self.ship_heading,
-            u=self.initial_speed, v=0.0, r=0.0)
+            u=start_speed, v=0.0, r=0.0)
         # Kept in double precision for the FH state sync's second reset.
         self._episode_start_thrust = self._start_thrust(start_state)
         self.phys_sim.reset(start_state, rng=self._rng, initial_thrust=self._episode_start_thrust)
@@ -594,6 +670,174 @@ class PySimEnv(BaseEnv):
             raise ValueError(f"yaw-rate observation scale must be positive and finite, got {scale}.")
         self.yaw_rate_obs_scale = scale
 
+    def configure_speed(
+            self,
+            target_speed_range: Optional[Tuple[float, float]] = None,
+            initial_speed_range: Optional[Tuple[float, float]] = None,
+            eval_target_speed: float = DEFAULT_TARGET_SPEED_MS,
+            target_speed_stretches=None,
+            target_speed_ramp_down_m: float = DEFAULT_TARGET_SPEED_RAMP_DOWN_M,
+            target_speed_ramp_up_m: float = DEFAULT_TARGET_SPEED_RAMP_UP_M,
+    ) -> None:
+        """
+        Set the target and start speed settings (VesselProfile.scenario), applied
+        from the next reset().
+
+        Args:
+            target_speed_range: (low, high) [m/s] of the training target speed over
+                ground, drawn per episode; None: eval_target_speed.
+            initial_speed_range: (low, high) [m/s] of the training start speed,
+                drawn per episode; None: initial_speed. Not used with FH, which
+                keeps its own start state, nor with dynamics that derive no thrust
+                holding the start speed (UAntwerp surrogate) unless initial_thrust is set.
+            eval_target_speed: Target speed [m/s] in evaluation_mode outside the
+                stretches and their ramps.
+            target_speed_stretches: ((start [m], end [m], speed [m/s]), ...) along
+                the trajectory CSV, used in evaluation_mode
+                (fw.environments.speed_stretches); None: eval_target_speed.
+            target_speed_ramp_down_m: Ramp length [m] where the target drops.
+            target_speed_ramp_up_m: Ramp length [m] where the target rises.
+
+        Raises:
+            ValueError: If the target speed is not observed (observe_target_speed
+                False) and a setting differs from the fixed default, or a setting
+                is invalid: target speeds outside (0, upper surge limit], start
+                speeds outside the surge limits, a stretch without 0 <= start <
+                end, or a negative ramp length.
+        """
+
+        target_range = _speed_pair("target_speed_range", target_speed_range)
+        start_range = _speed_pair("initial_speed_range", initial_speed_range)
+        eval_speed = float(eval_target_speed)
+        ramps = {"target_speed_ramp_down_m": float(target_speed_ramp_down_m),
+                 "target_speed_ramp_up_m": float(target_speed_ramp_up_m)}
+        for name, ramp_m in ramps.items():
+            if not (math.isfinite(ramp_m) and ramp_m >= 0.0):
+                raise ValueError(f"{name} must be a finite, non-negative distance, got {ramp_m!r}.")
+        stretches = None
+        if target_speed_stretches is not None:
+            try:
+                stretches = [tuple(float(v) for v in stretch) for stretch in target_speed_stretches]
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"target_speed_stretches must be (start, end, speed) triples, "
+                                 f"got {target_speed_stretches!r}.") from exc
+            for stretch in stretches:
+                if len(stretch) != 3 or not all(math.isfinite(v) for v in stretch):
+                    raise ValueError(f"target_speed_stretches must be (start, end, speed) triples of finite "
+                                     f"numbers, got {stretch!r}.")
+                if not 0.0 <= stretch[0] < stretch[1]:
+                    raise ValueError(f"target_speed_stretches needs 0 <= start < end, got {stretch!r}.")
+
+        default_settings = (target_range is None and start_range is None and stretches is None
+                            and eval_speed == DEFAULT_TARGET_SPEED_MS)
+        if not self.observe_target_speed and not default_settings:
+            raise ValueError(f"{type(self).__name__} does not observe the target speed "
+                             f"(observe_target_speed=False), so its speed settings stay fixed.")
+
+        max_speed = float(self.ship.specifications.surge_limits[1])
+        target_speeds = [eval_speed]
+        if target_range is not None:
+            target_speeds.extend(target_range)
+        if stretches is not None:
+            target_speeds.extend(stretch[2] for stretch in stretches)
+        for speed in target_speeds:
+            if not (math.isfinite(speed) and 0.0 < speed <= max_speed):
+                raise ValueError(f"{type(self).__name__}: target speed {speed} m/s is outside (0, {max_speed}] m/s, "
+                                 f"the upper surge limit of ShipModel.{self.ship_model.name}.")
+        if start_range is not None:
+            for speed in start_range:
+                self._check_initial_speed(speed)
+            if self._fh_sim is not None:
+                logger.info("%s: initial_speed_range is not used with FH; episodes start from FH's state.",
+                            type(self).__name__)
+
+        if stretches is not None:
+            beyond = [stretch for stretch in stretches if stretch[0] > self._trajectory_line.length]
+            if beyond:
+                logger.warning("%s: target_speed_stretches %s start beyond the trajectory length %.0f m "
+                               "and never apply.", type(self).__name__, beyond, self._trajectory_line.length)
+
+        self.target_speed_range = target_range
+        self.initial_speed_range = start_range
+        self.eval_target_speed = eval_speed
+        self.target_speed_stretches = None if stretches is None else stretches
+        self.target_speed_ramp_down_m = ramps["target_speed_ramp_down_m"]
+        self.target_speed_ramp_up_m = ramps["target_speed_ramp_up_m"]
+        # In the sailing direction (mirrored when the trajectory is sailed backwards).
+        self._sailing_stretches = None if stretches is None else resolve_stretches(
+            [(start, end, speed) if self._sailing_sign > 0 else (-end, -start, speed)
+             for start, end, speed in stretches])
+
+    def seed_speed_rng(self, seed: Union[None, int, np.random.SeedSequence] = None) -> None:
+        """
+        Re-seed the start/target speed generator (see speed_rng).
+        """
+
+        self._speed_rng = speed_rng(seed)
+
+    def trajectory_distance(self, pos) -> float:
+        """
+        Distance [m] along the trajectory CSV, from its first point, of the
+        trajectory point closest to `pos`.
+        """
+
+        return float(self._trajectory_line.project(Point(float(pos[0]), float(pos[1]))))
+
+    def _draw_episode_speeds(self) -> float:
+        """
+        Set this episode's target speed and return its start speed [m/s].
+
+        Training: drawn from target_speed_range and initial_speed_range, else
+        eval_target_speed and initial_speed. The start speed is not drawn with FH
+        (its own start state) or with dynamics that derive no thrust holding it
+        (UAntwerp surrogate) unless initial_thrust is set. evaluation_mode:
+        initial_speed and the target from _evaluation_target_speed.
+        """
+
+        if self.evaluation_mode:
+            self._start_speed_drawn = False
+            self.target_speed = self._evaluation_target_speed()
+            return self.initial_speed
+
+        start_speed = self.initial_speed
+        # Only where the start thrust can match the drawn speed (or is set).
+        holds_start = self.dynamics.derives_steady_thrust or self.initial_thrust is not None
+        self._start_speed_drawn = self.initial_speed_range is not None and self._fh_sim is None and holds_start
+        if (self.initial_speed_range is not None and self._fh_sim is None and not holds_start
+                and not self._logged_unused_start_range):
+            logger.info("%s: initial_speed_range is not used with %s, which derives no thrust that holds a "
+                        "start speed; episodes start at initial_speed %.3f m/s.",
+                        type(self).__name__, type(self.dynamics).__name__, self.initial_speed)
+            self._logged_unused_start_range = True
+        if self._start_speed_drawn:
+            start_speed = float(self._speed_rng.uniform(*self.initial_speed_range))
+        if self.target_speed_range is not None:
+            self.target_speed = float(self._speed_rng.uniform(*self.target_speed_range))
+        else:
+            self.target_speed = self.eval_target_speed
+        return start_speed
+
+    def _evaluation_target_speed(self) -> float:
+        """
+        Target speed [m/s] in evaluation_mode at the ship's position: from
+        target_speed_stretches (fw.environments.speed_stretches), else
+        eval_target_speed.
+        """
+
+        if self._sailing_stretches is None:
+            return self.eval_target_speed
+        position = self._sailing_sign * self.trajectory_distance(self.ship_pos)
+        return float(stretch_target_speed(position, self._sailing_stretches, self.target_speed_ramp_down_m,
+                                          self.target_speed_ramp_up_m, self.eval_target_speed))
+
+    def _update_target_speed(self) -> None:
+        """
+        Follow target_speed_stretches in evaluation_mode (after the ship moved).
+        """
+
+        if self.evaluation_mode and self.target_speed_stretches is not None:
+            self.target_speed = self._evaluation_target_speed()
+
     def _surge_cap(self) -> float:
         """
         Scale [m/s] of the observed surge, following the observation layout only
@@ -680,6 +924,8 @@ class PySimEnv(BaseEnv):
 
         # Load trajectory
         path = load_csv_strict(self.trajectory)
+        # Whole trajectory, for distances along it (target_speed_stretches).
+        self._trajectory_line = LineString(path)
 
         # A given target_pos defines where the path ends; otherwise the trajectory's last point.
         target_pos_arr = np.array(target_pos, dtype=np.float32) if target_pos is not None else None
@@ -730,6 +976,10 @@ class PySimEnv(BaseEnv):
                 f"CHECKPOINTS_DISTANCE ({CHECKPOINTS_DISTANCE}) is not larger than "
                 f"the total path length."
             )
+
+        # +1 when the path runs forward along the trajectory CSV, -1 backwards.
+        self._sailing_sign = 1.0 if (self.trajectory_distance(self.checkpoints[-1]['pos'])
+                                     >= self.trajectory_distance(self.checkpoints[0]['pos'])) else -1.0
 
         p_last = self.checkpoints[-1]['pos'].copy()
         p_before_last = self.checkpoints[-2]['pos'].copy()
@@ -1299,9 +1549,10 @@ class PySimEnv(BaseEnv):
     def _initialize_observation_space(self) -> gym.spaces.Box:
         """
         Box in [-1, 1]: 13 base features (velocities, checkpoint distances, cross-track
-        and heading errors, actual rudder, LOS error, actual thrust), then 2 wind and 2
-        current features when observed (fw.environments.wind_current_obs). Surge is scaled by
-        _surge_cap(), yaw rate by yaw_rate_obs_scale; rudder and thrust are on the
+        and heading errors, actual rudder, LOS error, actual thrust), the target speed
+        when observed (observe_target_speed), then 2 wind and 2 current features when
+        observed (fw.environments.wind_current_obs). Surge and target speed are scaled
+        by _surge_cap(), yaw rate by yaw_rate_obs_scale; rudder and thrust are on the
         scale of the policy action.
         """
 
@@ -1342,6 +1593,10 @@ class PySimEnv(BaseEnv):
             ],
             dtype=np.float32,
         )
+
+        if self.observe_target_speed:
+            base_low = np.hstack([base_low, np.float32(-1.0)])   # Target speed
+            base_high = np.hstack([base_high, np.float32(1.0)])
 
         n_wc = self.wind_current.obs_dim
         if n_wc:
@@ -1412,6 +1667,7 @@ class PySimEnv(BaseEnv):
         # Set RNG seed if provided for reproducibility
         if seed is not None:
             self._rng = np.random.default_rng(seed)
+            self._speed_rng = speed_rng(seed)
 
         super().reset(seed=seed)
 
@@ -1439,6 +1695,7 @@ class PySimEnv(BaseEnv):
         self.ship_heading = self.phys_sim.state.heading
         self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), self.phys_sim.state.heading)
         self.velocities = self.phys_sim.state.u
+        self._update_target_speed()
 
     def _get_obs(self) -> np.ndarray:
         """
@@ -1555,6 +1812,10 @@ class PySimEnv(BaseEnv):
             norm_thrust,                            # Actual thrust
         ])
 
+        if self.observe_target_speed:
+            # Same scale as the surge feature, so the two compare directly.
+            obs = np.hstack([obs, np.clip(self.target_speed / self._surge_cap(), -1.0, 1.0)])
+
         if self.wind_current.obs_dim:
             obs = np.hstack([obs, self._wind_current_features()])
 
@@ -1613,6 +1874,7 @@ class PySimEnv(BaseEnv):
             self.ship_pos = np.array([self.phys_sim.state.x, self.phys_sim.state.y], dtype=np.float32)
             self.performed_action = self.phys_sim.actuators.current_actuator_state.copy()
             self.step_count += 1
+            self._update_target_speed()
 
             # Reward and termination check
             reward, terminated = self._calculate_reward()
@@ -1638,6 +1900,8 @@ class PySimEnv(BaseEnv):
             "terminations": terminated,
             "truncations": truncated,
         }
+        if self.observe_target_speed:
+            info["target_speed"] = self.target_speed
 
         # if ended_now:
         #     info["episode_outcome"] = self._episode_outcome if terminated else "max_steps"
@@ -1686,7 +1950,7 @@ class PySimEnv(BaseEnv):
         heading_error = self.heading_error   # same value; one LOS evaluation per step
         distance_traveled = abs(np.linalg.norm(self.ship_pos - self.previous_ship_pos))
         velocity = distance_traveled / self.time_step
-        target_velocity = TARGET_SURGE_VELOCITY_MS
+        target_velocity = self.target_speed   # over ground, like velocity
         thrust_change = abs(self.performed_action[1] - self.previous_action[1])
         max_thrust_change = self.ship.specifications.max_thrust_rate * self.time_step / self.ship.specifications.max_thrust 
 

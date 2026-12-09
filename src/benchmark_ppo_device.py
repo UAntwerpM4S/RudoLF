@@ -17,7 +17,7 @@ thread unless that is changed; this script itself starts with torch's default.
 Run from src/:
     python benchmark_ppo_device.py --obs-dim 20 --act-dim 2 --num-envs 12 \
         --rollout-steps 8192 --batch-size 64 2048 --epochs 10 --surrogate-preset tripoli_full
-    python benchmark_ppo_device.py --obs-dim 17 --num-envs 1 8 --rollout-steps 1700 13600 \
+    python benchmark_ppo_device.py --obs-dim 18 --num-envs 1 8 --rollout-steps 1700 13600 \
         --batch-size 64 --threads 1 2 4 8 16 --cpu-only
 """
 

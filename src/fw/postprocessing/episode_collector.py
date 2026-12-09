@@ -4,6 +4,7 @@ import logging
 import warnings
 import numpy as np
 
+from fw.environments.evaluation_mode import evaluation_mode
 from typing import Optional
 from collections import deque
 from contextlib import contextmanager
@@ -163,10 +164,12 @@ class EpisodeCollector:
 
         ship_data: ShipData = {sid: [] for sid in self._ship_ids}
 
-        for episode in range(num_episodes):
-            episode_data = self._run_episode(episode, live_animation)
-            for sid, data in episode_data.items():
-                ship_data[sid].append(data)
+        # Fixed start speed and evaluation target speed (PySimEnv.configure_speed).
+        with evaluation_mode([self._get_ship_env(sid) for sid in self._ship_ids]):
+            for episode in range(num_episodes):
+                episode_data = self._run_episode(episode, live_animation)
+                for sid, data in episode_data.items():
+                    ship_data[sid].append(data)
 
         return RunData(
             ships=ship_data,

@@ -27,7 +27,7 @@ from fw.surrogate.schema import (
     select_and_encode,
 )
 
-BASE_OBS_DIM = 13
+BASE_OBS_DIM = 14   # 13 base features and the target speed (wind/current follow)
 
 
 @pytest.fixture(scope="module")

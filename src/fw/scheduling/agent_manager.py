@@ -21,6 +21,7 @@ from fw.policies.base_agent import BaseAgent
 from fw.policies.ppo2_agent import PPO2Agent
 from fw.policies.multi_ppo_agent import MultiPPOAgent
 from fw.policies.single_ppo_agent import SinglePPOAgent
+from fw.policies.ppo_policy import PolicySizeError
 from fw.policies.multi_policy_single_agent import MultiPolicySingleAgent
 from fw.collision_avoidance.scenario_classifier import SCENARIO_LABELS, NUM_SCENARIOS
 from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, MULTI_PPO_POLICY_NAME, PolicyStrategy, MULTI_POLICY_SINGLE_NAME
@@ -262,7 +263,12 @@ class AgentManager:
                 except (ValueError, RuntimeError) as e:
                     if require_policy:
                         raise
-                    logger.warning("[Fallback] Incompatible model: %s", e)
+                    if isinstance(e, PolicySizeError):
+                        # Not a silent restart: earlier training is not continued.
+                        logger.error("[Fallback] %s does not fit this environment (%s). Training starts from a "
+                                     "FRESH policy; the earlier training is NOT continued.", policy_file_name, e)
+                    else:
+                        logger.warning("[Fallback] Incompatible model: %s", e)
                     logger.warning("[Fallback] Reverting to RESET_POLICY for %s.", self._agent_type)
             elif require_policy:
                 raise FileNotFoundError(f"The policy file {full_policy_file_name} does not exist.")

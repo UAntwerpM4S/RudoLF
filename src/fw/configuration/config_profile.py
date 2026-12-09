@@ -1,9 +1,9 @@
 """
 Vessel and run-time profiles for RL training and inference.
 
-A VesselProfile bundles the settings of one run: initial speed, actuator
-limits and smoothing, thrust mode (free or fixed), rudder-angle scaling for
-sim-to-sim transfer, and ship/dynamics model selection.
+A VesselProfile bundles the settings of one run: initial and target speed,
+actuator limits and smoothing, thrust mode (free or fixed), rudder-angle
+scaling for sim-to-sim transfer, and ship/dynamics model selection.
 
 Profiles and their sub-configs are frozen dataclasses; derive variants with
 `VesselProfile.with_overrides`. Profiles serialize to/from JSON and can be
@@ -44,7 +44,7 @@ import dataclasses
 
 from enum import Enum, auto
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from fw.dynamics.dynamics_model import Model
 from fw.ships.ship_factory import ShipModel
 
@@ -82,24 +82,65 @@ class RunMode(Enum):
 # Sub-configs
 # ---------------------------------------------------------------------------
 
+# Target speed over ground [m/s]: random per training episode, fixed in visualization.
+DEFAULT_TARGET_SPEED_RANGE: Tuple[float, float] = (2.0, 4.5)
+DEFAULT_EVAL_TARGET_SPEED: float = 4.0
+# Start speed [m/s] drawn per training episode when no initial_speed is set.
+DEFAULT_INITIAL_SPEED_RANGE: Tuple[float, float] = (0.0, 4.5)
+# Ramps [m] outside the target-speed stretches. Fossen Myzako/Tripoli at min thrust
+# slow from 4.0 to 2.5 m/s in about 620 m (4.5 to 2.0: about 1.4 km); at max thrust
+# they speed up from 2.0 to 4.5 m/s in about 340 m.
+DEFAULT_TARGET_SPEED_RAMP_DOWN_M: float = 600.0
+DEFAULT_TARGET_SPEED_RAMP_UP_M: float = 350.0
+
+
 @dataclass(frozen=True)
 class ScenarioConfig:
     """
     Scenario-level settings.
 
+    Training episodes draw their start speed and target speed once per episode;
+    visualization episodes use a fixed start speed and eval_target_speed or the
+    target_speed_stretches (PySimEnv, FhSimEnv, FhSimSyncEnv only).
+
     Attributes:
         initial_speed: Initial surge velocity override [m/s], applied via the
             env's `initial_speed` setter after each reset. None keeps the
-            environment default.
+            environment default. When set, it is also the training start speed
+            (initial_speed_range is then not used).
         initial_thrust: Thrust the actuators start an episode with, in thrust
             units ([min_thrust, max_thrust] of the ship, checked at reset). None:
             the fixed thrust in ThrustMode.FIXED, else the thrust that holds
             initial_speed (Fossen, Nomoto, UGent and B01 surrogates; calm water),
             else min_thrust.
+        initial_speed_range: (low, high) [m/s] the training start speed is drawn
+            from per episode, if initial_speed is None. None: the env's
+            initial_speed. Not used with FH, which keeps its own start state, nor
+            with dynamics that derive no thrust holding the start speed (UAntwerp
+            surrogate) unless initial_thrust is set.
+        target_speed_range: (low, high) [m/s] the training target speed over
+            ground is drawn from per episode. None: eval_target_speed.
+        eval_target_speed: Target speed over ground [m/s] in visualization
+            (outside the target_speed_stretches and their ramps), and in
+            training when target_speed_range is None.
+        target_speed_stretches: Visualization target speeds along the
+            trajectory: ((start [m], end [m], speed [m/s]), ...), distances
+            measured along the trajectory CSV from its first point. Ramps lie
+            outside each stretch in the sailing direction; closer stretches ramp
+            directly into each other; overlaps take the lowest speed
+            (fw.environments.speed_stretches). None: eval_target_speed everywhere.
+        target_speed_ramp_down_m: Ramp length [m] where the target drops (0: steps).
+        target_speed_ramp_up_m: Ramp length [m] where the target rises (0: steps).
     """
 
     initial_speed: Optional[float] = None
     initial_thrust: Optional[float] = None
+    initial_speed_range: Optional[Tuple[float, float]] = DEFAULT_INITIAL_SPEED_RANGE
+    target_speed_range: Optional[Tuple[float, float]] = DEFAULT_TARGET_SPEED_RANGE
+    eval_target_speed: float = DEFAULT_EVAL_TARGET_SPEED
+    target_speed_stretches: Optional[Tuple[Tuple[float, float, float], ...]] = None
+    target_speed_ramp_down_m: float = DEFAULT_TARGET_SPEED_RAMP_DOWN_M
+    target_speed_ramp_up_m: float = DEFAULT_TARGET_SPEED_RAMP_UP_M
 
 
 @dataclass(frozen=True)
@@ -300,6 +341,8 @@ class VesselProfile:
                 f"got {self.scenario.initial_thrust}."
             )
 
+        errors.extend(_speed_setting_errors(self.scenario))
+
         if (self.actuator.max_rudder_angle_deg is not None
                 and self.actuator.max_rudder_angle_deg <= 0):
             errors.append(
@@ -346,6 +389,15 @@ class VesselProfile:
             "scenario": {
                 "initial_speed": self.scenario.initial_speed,
                 "initial_thrust": self.scenario.initial_thrust,
+                "initial_speed_range": _pair_or_none(self.scenario.initial_speed_range),
+                "target_speed_range": _pair_or_none(self.scenario.target_speed_range),
+                "eval_target_speed": self.scenario.eval_target_speed,
+                "target_speed_stretches": (
+                    None if self.scenario.target_speed_stretches is None
+                    else [list(stretch) for stretch in self.scenario.target_speed_stretches]
+                ),
+                "target_speed_ramp_down_m": self.scenario.target_speed_ramp_down_m,
+                "target_speed_ramp_up_m": self.scenario.target_speed_ramp_up_m,
             },
             "actuator": {
                 "max_rudder_angle_deg": self.actuator.max_rudder_angle_deg,
@@ -393,6 +445,7 @@ class VesselProfile:
                 initial_thrust=(
                     float(initial_thrust) if initial_thrust is not None else None
                 ),
+                **_speed_settings_from_dict(scenario_d or {}),
             ),
             actuator=ActuatorConfig(
                 **_filter_fields(ActuatorConfig, d.get("actuator", {}))
@@ -468,6 +521,17 @@ class VesselProfile:
             lines.append("  initial_thrust: (fixed thrust)")
         else:
             lines.append("  initial_thrust: (holds initial_speed, else min_thrust)")
+        if self.scenario.initial_speed is None and self.scenario.initial_speed_range is not None:
+            lines.append(f"  initial_speed_range: {list(self.scenario.initial_speed_range)} m/s (training)")
+        if self.scenario.target_speed_range is not None:
+            lines.append(f"  target_speed_range: {list(self.scenario.target_speed_range)} m/s (training)")
+        else:
+            lines.append(f"  target_speed_range: (fixed {self.scenario.eval_target_speed} m/s)")
+        lines.append(f"  eval_target_speed: {self.scenario.eval_target_speed} m/s")
+        if self.scenario.target_speed_stretches is not None:
+            lines.append(f"  target_speed_stretches: {len(self.scenario.target_speed_stretches)} "
+                         f"(ramps down {self.scenario.target_speed_ramp_down_m} m, "
+                         f"up {self.scenario.target_speed_ramp_up_m} m)")
 
         lines.append(f"  smoothing    : {self.actuator.enable_smoothing}")
         if self.actuator.max_rudder_angle_deg is not None:
@@ -486,6 +550,108 @@ class VesselProfile:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+def _pair_or_none(pair: Optional[Tuple[float, float]]) -> Optional[List[float]]:
+    """
+    A (low, high) pair as a JSON list, or None.
+    """
+
+    return None if pair is None else [pair[0], pair[1]]
+
+
+def _speed_settings_from_dict(scenario_d: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    ScenarioConfig speed keyword arguments from a scenario dict. A missing key
+    keeps the default (older profile JSON); an explicit null gives None.
+    Values are converted to tuples, not validated (see validate()).
+    """
+
+    def as_tuple(value: Any) -> Any:
+        """
+        A list or tuple as a tuple; anything else unchanged.
+        """
+
+        return tuple(value) if isinstance(value, (list, tuple)) else value
+
+    kwargs: Dict[str, Any] = {}
+    for key in ("initial_speed_range", "target_speed_range"):
+        if key in scenario_d:
+            kwargs[key] = as_tuple(scenario_d[key])
+    if "eval_target_speed" in scenario_d:
+        kwargs["eval_target_speed"] = scenario_d["eval_target_speed"]
+    for key in ("target_speed_ramp_down_m", "target_speed_ramp_up_m"):
+        if key in scenario_d:
+            kwargs[key] = scenario_d[key]
+    if "target_speed_stretches" in scenario_d:
+        value = as_tuple(scenario_d["target_speed_stretches"])
+        kwargs["target_speed_stretches"] = (
+            tuple(as_tuple(point) for point in value) if isinstance(value, tuple) else value
+        )
+    return kwargs
+
+
+def _is_finite_number(value: Any) -> bool:
+    """
+    True for a finite int or float (bool excluded).
+    """
+
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _speed_setting_errors(scenario: ScenarioConfig) -> List[str]:
+    """
+    Validation errors of the ScenarioConfig speed settings (ship limits are
+    checked by the env).
+    """
+
+    errors: List[str] = []
+
+    for name, lowest in (("initial_speed_range", 0.0), ("target_speed_range", None)):
+        pair = getattr(scenario, name)
+        if pair is None:
+            continue
+        if (not isinstance(pair, tuple) or len(pair) != 2
+                or not all(_is_finite_number(v) for v in pair)):
+            errors.append(f"scenario.{name} must be a (low, high) tuple of finite speeds, got {pair!r}.")
+            continue
+        low, high = pair
+        if low > high:
+            errors.append(f"scenario.{name} needs low <= high, got {pair!r}.")
+        elif lowest is not None and low < lowest:
+            errors.append(f"scenario.{name} must be non-negative, got {pair!r}.")
+        elif lowest is None and low <= 0.0:
+            errors.append(f"scenario.{name} must be positive, got {pair!r}.")
+
+    if not _is_finite_number(scenario.eval_target_speed) or scenario.eval_target_speed <= 0.0:
+        errors.append(f"scenario.eval_target_speed must be a finite, positive speed, "
+                      f"got {scenario.eval_target_speed!r}.")
+
+    for name in ("target_speed_ramp_down_m", "target_speed_ramp_up_m"):
+        value = getattr(scenario, name)
+        if not _is_finite_number(value) or value < 0.0:
+            errors.append(f"scenario.{name} must be a finite, non-negative distance, got {value!r}.")
+
+    stretches = scenario.target_speed_stretches
+    if stretches is not None:
+        shapes_ok = (isinstance(stretches, tuple) and len(stretches) >= 1
+                     and all(isinstance(st, tuple) and len(st) == 3 and all(_is_finite_number(v) for v in st)
+                             for st in stretches))
+        if isinstance(stretches, tuple) and not stretches:
+            errors.append("scenario.target_speed_stretches is empty; use None (null) for no stretches.")
+        elif not shapes_ok:
+            errors.append(f"scenario.target_speed_stretches must be a tuple of (start, end, speed) tuples of "
+                          f"finite numbers, got {stretches!r}.")
+        else:
+            for start, end, speed in stretches:
+                if not 0.0 <= start < end:
+                    errors.append(f"scenario.target_speed_stretches needs 0 <= start < end, "
+                                  f"got ({start}, {end}, {speed}).")
+                if speed <= 0.0:
+                    errors.append(f"scenario.target_speed_stretches speeds must be positive, "
+                                  f"got ({start}, {end}, {speed}).")
+
+    return errors
+
 
 def _filter_fields(dc_type: type, d: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -613,7 +779,6 @@ ProfileRegistry.register(VesselProfile(
         ship_model=ShipModel.TRIPOLI_38,
         dynamics_model=Model.UGENT_SURROGATE,
     ),
-    scenario=ScenarioConfig(initial_speed=0.0),
     actuator=ActuatorConfig(max_rudder_angle_deg=35.0, enable_smoothing=False),
     thrust=ThrustConfig(mode=ThrustMode.FREE),
 ))
@@ -629,7 +794,10 @@ ProfileRegistry.register(VesselProfile(
     # Model-scale start speed [m/s], below the B01 surge limit of 1.0 m/s (steady
     # speed at full thrust drops from ~0.93 m/s at 379 % UKC to ~0.41 at 35 %).
     # Refused by the full-scale PySim environments (SUPPORTS_MODEL_SCALE_SHIPS).
-    scenario=ScenarioConfig(initial_speed=0.8),
+    # No target/start speed ranges: the full-scale defaults exceed the B01 surge limit.
+    # Target 0.8 m/s: the full-scale 4.0 m/s Froude-scaled (4.0 / sqrt(25)).
+    scenario=ScenarioConfig(initial_speed=0.8, initial_speed_range=None, target_speed_range=None,
+                            eval_target_speed=0.8),
     actuator=ActuatorConfig(max_rudder_angle_deg=35.0, enable_smoothing=True),
     thrust=ThrustConfig(mode=ThrustMode.FIXED, fixed_value=1.0),
 ))
@@ -642,6 +810,9 @@ ProfileRegistry.register(VesselProfile(
         ship_model=ShipModel.MYZAKO_37,
         dynamics_model=Model.UANTWERP,
     ),
+    # Start at 0 m/s: the UA surrogate derives no thrust that holds a start speed,
+    # so a random start speed would begin at min_thrust while sailing.
+    scenario=ScenarioConfig(initial_speed_range=None),
     actuator=ActuatorConfig(max_rudder_angle_deg=75.0, enable_smoothing=False),
     thrust=ThrustConfig(mode=ThrustMode.FREE),
 ))

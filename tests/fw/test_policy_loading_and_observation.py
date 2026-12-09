@@ -29,15 +29,16 @@ START = np.array([2245.0, -47.0], dtype=np.float32)
 TARGET = np.array([-1559.0, 11990.0], dtype=np.float32)
 
 
-def _fossen_env():
+def _fossen_env(**kwargs):
     """
-    Small Fossen/Myzako PySimEnv.
+    Small Fossen/Myzako PySimEnv (14 observations; 13 with
+    observe_target_speed=False, as in MultiSimEnv).
     """
 
     from fw.environments.py_sim_env import PySimEnv
 
     return PySimEnv(time_step=2.0, max_steps=5, start_pos=START, target_pos=TARGET,
-                    dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37)
+                    dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37, **kwargs)
 
 
 def test_single_agent_refuses_a_policy_of_another_observation_size(tmp_path):
@@ -51,7 +52,7 @@ def test_single_agent_refuses_a_policy_of_another_observation_size(tmp_path):
     PPOPolicy(12, 2, "cpu").save(str(tmp_path / "old_policy"))
     agent = SinglePPOAgent(environment=_fossen_env(), model_dir=str(tmp_path))
     before = agent.policy
-    with pytest.raises(ValueError, match="12/2.*13/2"):
+    with pytest.raises(ValueError, match="12/2.*14/2"):
         agent.load_policy("old_policy")
     assert agent.policy is before
 
@@ -64,10 +65,10 @@ def test_single_agent_loads_a_fitting_policy(tmp_path):
     from fw.policies.ppo_policy import PPOPolicy
     from fw.policies.single_ppo_agent import SinglePPOAgent
 
-    PPOPolicy(13, 2, "cpu").save(str(tmp_path / "policy"))
+    PPOPolicy(14, 2, "cpu").save(str(tmp_path / "policy"))
     agent = SinglePPOAgent(environment=_fossen_env(), model_dir=str(tmp_path))
     agent.load_policy("policy")
-    assert agent.policy.input_dim == 13
+    assert agent.policy.input_dim == 14
 
 
 def _manager_with_old_policy(tmp_path, manager_cls):
@@ -101,7 +102,7 @@ def test_training_falls_back_and_visualization_raises_on_an_old_policy(tmp_path,
     mgr = _manager_with_old_policy(tmp_path, cls)
 
     mgr.set_environment(_fossen_env(), PolicyStrategy.REUSE_OTHER_POLICY, "old")
-    assert mgr._agent.policy.input_dim == 13                    # fresh policy kept
+    assert mgr._agent.policy.input_dim == 14                    # fresh policy kept
 
     with pytest.raises(ValueError, match="observation/action size"):
         mgr.set_environment(_fossen_env(), PolicyStrategy.REUSE_OTHER_POLICY, "old", require_policy=True)
@@ -166,7 +167,7 @@ def test_multi_agent_size_mismatch_is_a_value_error_and_changes_nothing(tmp_path
     from fw.policies.multi_ppo_agent import MultiPPOAgent
     from fw.policies.single_ppo_agent import SinglePPOAgent
 
-    env = MultiSimEnv([_fossen_env(), _fossen_env()])
+    env = MultiSimEnv([_fossen_env(observe_target_speed=False), _fossen_env(observe_target_speed=False)])
     agents = [SinglePPOAgent(environment=sub, model_dir=str(tmp_path)) for sub in env.sub_environments.values()]
     agent = MultiPPOAgent(None, environment=env, agents=agents, model_dir=str(tmp_path))
     before = [(a.policy, a.optimizer) for a in agents]
@@ -570,7 +571,7 @@ def test_policy_file_without_a_scale_gets_0_04_in_pysimenv(tmp_path, caplog):
     from fw.policies.single_ppo_agent import SinglePPOAgent
 
     assert UNSTORED_POLICY_YAW_RATE_OBS_SCALE == 0.04
-    PPOPolicy(13, 2, "cpu").save(str(tmp_path / "unstored_policy"))
+    PPOPolicy(14, 2, "cpu").save(str(tmp_path / "unstored_policy"))
     assert _saved_scale(tmp_path / "unstored_policy.zip") is None
     env = _fossen_env()
     agent = SinglePPOAgent(environment=env, model_dir=str(tmp_path))
@@ -622,7 +623,7 @@ def test_invalid_stored_scale_is_refused_before_anything_changes(tmp_path):
             state["obs_scales"] = {"yaw_rate": scale}
             torch.save(state, tmp_path / f"policy_{i}.pth")
             archive.write(tmp_path / f"policy_{i}.pth", f"policy_{i}.pth")
-    env = MultiSimEnv([_fossen_env(), _fossen_env()])
+    env = MultiSimEnv([_fossen_env(observe_target_speed=False), _fossen_env(observe_target_speed=False)])
     agents = [SinglePPOAgent(environment=sub, model_dir=str(tmp_path)) for sub in env.sub_environments.values()]
     before = [a.policy for a in agents]
     with pytest.raises(ValueError, match="positive and finite"):
@@ -732,7 +733,8 @@ def test_multi_agent_sub_environments_take_their_policy_scale(tmp_path):
             torch.save(policy.serialize_policy(), tmp_path / f"policy_{i}.pth")
             archive.write(tmp_path / f"policy_{i}.pth", f"policy_{i}.pth")
     subs = [PySimEnv(time_step=2.0, max_steps=5, start_pos=START, target_pos=TARGET,
-                     dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37) for _ in range(2)]
+                     dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+                     observe_target_speed=False) for _ in range(2)]
     env = MultiSimEnv(subs)
     agents = [SinglePPOAgent(environment=sub, model_dir=str(tmp_path)) for sub in env.sub_environments.values()]
     MultiPPOAgent(None, environment=env, agents=agents, model_dir=str(tmp_path)).load_policy("pair")
@@ -832,7 +834,7 @@ def test_ue5_replay_checks_the_policy_and_applies_its_scale(tmp_path, monkeypatc
     from fw.policies.ppo_policy import PPOPolicy
 
     env = _fossen_env()
-    fitting = PPOPolicy(13, 2, "cpu")
+    fitting = PPOPolicy(14, 2, "cpu")
     fitting.yaw_rate_obs_scale = 0.15
     module._prepare_policy_for_env(fitting, env, "fitting")
     assert env.yaw_rate_obs_scale == 0.15

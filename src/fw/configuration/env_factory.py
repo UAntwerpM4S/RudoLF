@@ -333,7 +333,9 @@ class MultiPySimEnvironment(BaseEnvironment):
                              ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
                              ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
                              reward_name=self.configuration.get("reward_name", "default"),
-                             reward_weights=self.configuration.get("reward_weights", None))
+                             reward_weights=self.configuration.get("reward_weights", None),
+                             # MultiSimEnv keeps the 13 base features and a fixed target speed.
+                             observe_target_speed=False)
 
         single_pysim_env2 = PySimEnv(time_step=2.0, max_steps=14000, start_pos=ship_pos, target_pos=target_pos,
                              overall_contour=self.configuration["overall_contour"],
@@ -347,7 +349,9 @@ class MultiPySimEnvironment(BaseEnvironment):
                              ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
                              ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
                              reward_name=self.configuration.get("reward_name", "default"),
-                             reward_weights=self.configuration.get("reward_weights", None))
+                             reward_weights=self.configuration.get("reward_weights", None),
+                             # MultiSimEnv keeps the 13 base features and a fixed target speed.
+                             observe_target_speed=False)
 
         self.env = MultiSimEnv(sub_environments=[single_pysim_env1, single_pysim_env2])
 

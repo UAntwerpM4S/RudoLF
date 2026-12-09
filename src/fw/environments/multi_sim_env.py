@@ -30,11 +30,16 @@ class MultiSimEnv(BaseEnv):
             render_mode (Optional[str]): Rendering mode passed to `BaseEnv`.
 
         Raises:
-            ValueError: If `sub_environments` is empty.
+            ValueError: If `sub_environments` is empty, or a sub-environment
+                observes the target speed (MultiSimEnv keeps the 13 base features).
         """
 
         if not sub_environments:
             raise ValueError("MultiSimEnv requires at least one environment")
+        observing = [type(env).__name__ for env in sub_environments if getattr(env, "observe_target_speed", False)]
+        if observing:
+            raise ValueError(f"MultiSimEnv sub-environments must not observe the target speed; build them with "
+                             f"observe_target_speed=False ({observing}).")
 
         super().__init__(render_mode=render_mode)
 

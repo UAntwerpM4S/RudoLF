@@ -514,7 +514,7 @@ def test_fh_observation_is_zero_for_what_the_exercise_lacks():
     env = PySimEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37,
                    fh_bridge=_FakeEnvBridge(random_wind=False), wind_current=current_only)
     obs, _ = env.reset(seed=0)
-    assert obs.shape == (15,)
+    assert obs.shape == (16,)
     np.testing.assert_allclose(obs[-2:], normalize_wind_current([0.0, 0.0, 0.0, -0.5])[2:], atol=1e-6)
 
 

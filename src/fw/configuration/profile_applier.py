@@ -2,7 +2,8 @@
 Apply a VesselProfile (fw.configuration.config_profile) to existing framework objects:
 
 * CONFIG_PARAMETERS dict: ship_model, dynamics_model
-* BaseEnv: smoothing flag, rudder-angle scaling flag, initial speed
+* BaseEnv: smoothing flag, rudder-angle scaling flag, initial speed; PySimEnv
+  (target speed observed): target and start speed settings
 * BaseSimulator: actuator-limit overrides
 * Raw [rudder, thrust] actions: fixed-thrust substitution only. Rudder-angle
   scaling is a flag on BaseEnv passed down to the dynamics model's step()
@@ -129,6 +130,7 @@ class EnvApplier:
         EnvApplier._set_rudder_angle_scaling(env, profile.transfer.enable_rudder_angle_scaling)
         EnvApplier._set_initial_speed(env, profile.scenario.initial_speed)
         EnvApplier._set_initial_thrust(env, profile)
+        EnvApplier._set_speed_settings(env, profile)
 
         sub_envs = getattr(env, "sub_environments", None)
         if sub_envs is None or not sub_envs:
@@ -140,6 +142,7 @@ class EnvApplier:
             EnvApplier._set_rudder_angle_scaling(sub, profile.transfer.enable_rudder_angle_scaling)
             EnvApplier._set_initial_speed(sub, profile.scenario.initial_speed)
             EnvApplier._set_initial_thrust(sub, profile)
+            EnvApplier._set_speed_settings(sub, profile)
 
     @staticmethod
     def _set_smoothing(env, value: bool) -> None:
@@ -205,6 +208,34 @@ class EnvApplier:
             value = ActionMapper.map_thrust(profile.thrust.fixed_value, ship.specifications)
         env.initial_thrust = value
         logger.debug("EnvApplier: set initial_thrust=%s on %s", value, type(env).__name__)
+
+    @staticmethod
+    def _set_speed_settings(env, profile: VesselProfile) -> None:
+        """
+        Pass the scenario's target and start speed settings to an env that
+        observes the target speed (PySimEnv.configure_speed); others are skipped.
+        A set initial_speed wins over initial_speed_range. Warns in
+        ThrustMode.FIXED, where the policy cannot control the speed.
+        """
+
+        if not getattr(env, "observe_target_speed", False) or not hasattr(env, "configure_speed"):
+            logger.info("EnvApplier: %s does not observe the target speed; the profile's target and start "
+                        "speed settings are not used (fixed target speed).", type(env).__name__)
+            return
+        scenario = profile.scenario
+        env.configure_speed(
+            target_speed_range=scenario.target_speed_range,
+            initial_speed_range=None if scenario.initial_speed is not None else scenario.initial_speed_range,
+            eval_target_speed=scenario.eval_target_speed,
+            target_speed_stretches=scenario.target_speed_stretches,
+            target_speed_ramp_down_m=scenario.target_speed_ramp_down_m,
+            target_speed_ramp_up_m=scenario.target_speed_ramp_up_m,
+        )
+        logger.debug("EnvApplier: set speed settings on %s", type(env).__name__)
+        if profile.thrust.mode == ThrustMode.FIXED:
+            logger.warning(
+                "Profile '%s': thrust is fixed (ThrustMode.FIXED), so the policy cannot follow the "
+                "target speed that %s observes and rewards.", profile.name, type(env).__name__)
 
 
 # ---------------------------------------------------------------------------

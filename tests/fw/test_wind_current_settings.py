@@ -419,7 +419,8 @@ def test_run_record_has_fh_scenario_only_for_fh_blocks():
 
 def test_config_py_defaults_build_a_fossen_env_without_wind_current():
     """
-    config.py's defaults: Fossen with default_profile, nothing observed or simulated, 13 features.
+    config.py's defaults: Fossen with default_profile, nothing observed or simulated, 14 features
+    (13 base and the target speed).
     """
 
     from fw.configuration import env_factory
@@ -430,7 +431,7 @@ def test_config_py_defaults_build_a_fossen_env_without_wind_current():
     spec = resolve_wind_current(config, "PySimEnv")
     assert spec.all_off and spec.fh_scenario == "nowindnocurrent"
     env = env_factory.PySimEnvironment("PySimEnv", env_factory.build_pysim_config(config))
-    assert env.env.observation_space.shape == (13,)
+    assert env.env.observation_space.shape == (14,)
 
 
 def test_spec_or_default_takes_a_dict_and_refuses_other_types():

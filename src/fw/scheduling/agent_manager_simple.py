@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
+from fw.environments.evaluation_mode import evaluation_mode
 from pathlib import Path
 from contextlib import contextmanager
 from fw.environments.base_env import BaseEnv
@@ -15,6 +16,7 @@ from airsim.communication.airsim_bridge import AirSimBridge
 from fw.configuration.config_profile import VesselProfile
 from fw.configuration.stop_condition import StopCondition
 from fw.policies.single_ppo_agent import SinglePPOAgent
+from fw.policies.ppo_policy import PolicySizeError
 from fw.policies.multi_ppo_agent import MultiPPOAgent
 from fw.policies.base_agent import BaseAgent
 from fw.policies.ppo2_agent import PPO2Agent
@@ -278,7 +280,12 @@ class AgentManagerSimple:
                 except (ValueError, RuntimeError) as e:
                     if require_policy:
                         raise
-                    logger.warning("[Fallback] Incompatible model: %s", e)
+                    if isinstance(e, PolicySizeError):
+                        # Not a silent restart: earlier training is not continued.
+                        logger.error("[Fallback] %s does not fit this environment (%s). Training starts from a "
+                                     "FRESH policy; the earlier training is NOT continued.", policy_file_name, e)
+                    else:
+                        logger.warning("[Fallback] Incompatible model: %s", e)
                     logger.warning("[Fallback] Reverting to RESET_POLICY for %s.", self._agent_type)
             elif require_policy:
                 raise FileNotFoundError(f"The policy file {full_policy_file_name} does not exist.")
@@ -379,7 +386,8 @@ class AgentManagerSimple:
                 from airsim.communication.coord_transform import CoordTransform
                 coord_transform = CoordTransform()
 
-            with self.rendering(env):
+            # Fixed start speed and evaluation target speed (PySimEnv.configure_speed).
+            with self.rendering(env), evaluation_mode([env]):
                 if hasattr(env, "ship_pos"):
                     all_paths = []
                     total_rewards = []

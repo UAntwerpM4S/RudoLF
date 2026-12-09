@@ -33,7 +33,8 @@ def _mppo(tmp_path):
     from fw.policies.single_ppo_agent import SinglePPOAgent
 
     subs = [PySimEnv(time_step=2.0, max_steps=5, start_pos=START, target_pos=TARGET,
-                     dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37) for _ in range(2)]
+                     dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+                     observe_target_speed=False) for _ in range(2)]
     env = MultiSimEnv(sub_environments=subs)
     agents = [SinglePPOAgent(environment=e, model_dir=str(tmp_path), seed=0) for e in env.sub_environments.values()]
     return MultiPPOAgent(None, environment=env, agents=agents, model_dir=str(tmp_path), seed=0)

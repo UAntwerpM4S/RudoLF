@@ -20,15 +20,15 @@ START = np.array([2245.0, -47.0], dtype=np.float32)
 TARGET = np.array([-1559.0, 11990.0], dtype=np.float32)
 
 
-def _fossen_env():
+def _fossen_env(**kwargs):
     """
-    Small Fossen/Myzako PySimEnv.
+    Small Fossen/Myzako PySimEnv (observe_target_speed=False for MultiSimEnv).
     """
 
     from fw.environments.py_sim_env import PySimEnv
 
     return PySimEnv(time_step=2.0, max_steps=50, start_pos=START, target_pos=TARGET,
-                    dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37)
+                    dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37, **kwargs)
 
 
 def _thrust_action(thrust, spec):
@@ -327,7 +327,7 @@ def test_profile_start_thrust_reaches_env_and_sub_environments():
 
     colav = PySimColavEnv(time_step=1.0, max_steps=5, ship_pos=START, target_pos=TARGET,
                           dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37)
-    multi = MultiSimEnv([_fossen_env(), _fossen_env()])
+    multi = MultiSimEnv([_fossen_env(observe_target_speed=False), _fossen_env(observe_target_speed=False)])
     fixed = ProfileRegistry.get("tripoli_pysim_to_fhsim_transfer_profile")     # fixed thrust 1.0
     for env in (colav, multi):
         apply_profile(fixed, env=env)
@@ -618,6 +618,6 @@ def test_profile_initial_thrust_outside_the_limits_is_refused_when_applied():
     colav = PySimColavEnv(time_step=1.0, max_steps=5, ship_pos=START, target_pos=TARGET,
                           dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37)
     profile = VesselProfile(name="hot", scenario=ScenarioConfig(initial_thrust=1.5))
-    for env in (_fossen_env(), colav, MultiSimEnv([_fossen_env(), _fossen_env()])):
+    for env in (_fossen_env(), colav, MultiSimEnv([_fossen_env(observe_target_speed=False), _fossen_env(observe_target_speed=False)])):
         with pytest.raises(ValueError, match="outside"):
             apply_profile(profile, env=env)

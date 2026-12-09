@@ -307,8 +307,8 @@ def test_full_rate_rudder_move_is_not_a_violation(ship_model):
 @pytest.mark.parametrize("smoothing", [False, True])
 def test_observation_stays_in_its_space(ship_model, smoothing):
     """
-    Every observation lies in the Box (13 base features plus 4 for wind and
-    current); hard-over rudder is observed as +1 and -1 (within the jitter
+    Every observation lies in the Box (13 base features, the target speed, 4 for
+    wind and current); hard-over rudder is observed as +1 and -1 (within the jitter
     threshold), thrust as -1 after reset (min_thrust start at 0 m/s) and 0.5 once
     commanded, and the yaw rate on the Fossen scale without saturating.
     """
@@ -321,7 +321,7 @@ def test_observation_stays_in_its_space(ship_model, smoothing):
                    dynamics_model=Model.FOSSEN, ship_model=ship_model, wind_current=zeros)
     env.enable_smoothing = smoothing
     obs, _ = env.reset(seed=0)
-    assert obs.shape == env.observation_space.shape == (17,)
+    assert obs.shape == env.observation_space.shape == (18,)
     assert env.observation_space.contains(obs)
     assert float(obs[12]) == -1.0                               # min_thrust start at 0 m/s
     rudder_obs, yaw_obs = [], []
@@ -544,7 +544,8 @@ def test_multi_ppo_seeds_its_sub_environments(tmp_path):
         """
 
         subs = [PySimEnv(time_step=2.0, max_steps=5, start_pos=START, target_pos=TARGET,
-                         dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37) for _ in range(2)]
+                         dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+                         observe_target_speed=False) for _ in range(2)]
         env = MultiSimEnv(sub_environments=subs)
         agents = [SinglePPOAgent(environment=e, model_dir=str(tmp_path), seed=seed)
                   for e in env.sub_environments.values()]

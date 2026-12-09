@@ -81,7 +81,8 @@ def reseed_env_rng(env, seed: Union[None, int, np.random.SeedSequence] = None) -
     share identical RNG state (identical start poses/route segments). Agents pass
     one SeedSequence child per worker, making workers independent and reproducible
     from the 'seed' hyperparameter. seed=None gives an unseeded generator. Envs
-    without `_rng` (also when wrapped) are left untouched.
+    without `_rng` (also when wrapped) are left untouched. A PySimEnv's speed
+    generator (seed_speed_rng) is re-seeded from the same seed.
 
     Args:
         env: Environment instance (possibly wrapped) to re-seed in place.
@@ -93,5 +94,8 @@ def reseed_env_rng(env, seed: Union[None, int, np.random.SeedSequence] = None) -
         rng = getattr(target, "_rng", None)
         if isinstance(rng, np.random.Generator):
             target._rng = np.random.default_rng(seed)
+            # PySimEnv's start/target speed generator, derived from the same seed.
+            if hasattr(target, "seed_speed_rng"):
+                target.seed_speed_rng(seed)
             return
         target = getattr(target, "env", None)
