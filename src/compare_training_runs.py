@@ -28,18 +28,19 @@ Run from src/ after the pipeline:
         fw/envs_and_bs32_comparison_pipeline.json --blocks "bs64_*" "bs32_*" "envs*" --target 0.93
 """
 
-import matplotlib
-matplotlib.use("Agg")
-
 import re
 import json
 import argparse
-import pandas as pd  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib
 
 from pathlib import Path
 from fnmatch import fnmatch
 from typing import Optional, Tuple
+
+matplotlib.use("Agg")
+
+import pandas as pd  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
 
 SRC_DIR = Path(__file__).resolve().parent
 

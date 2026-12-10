@@ -68,7 +68,7 @@ def calculate_perpendicular_lines(
 
     Args:
         checkpoints: Checkpoint dicts with a 'pos' entry.
-        line_length: Length of each line, centred on the checkpoint.
+        line_length: Length of each line, centered on the checkpoint.
 
     Returns:
         (start_point, end_point) array pairs, one per checkpoint.

@@ -21,7 +21,7 @@ Per distance bin and target it reports:
 
 Bank suction acts in a direction that depends on the bank side, so bias
 mostly cancels; gain and p99 show under-prediction regardless of side.
-A second table covers rows with a near-centred rudder
+A second table covers rows with a near-centered rudder
 (|rudder_action| <= --straight-rudder), where the bank dominates sway and yaw.
 
 Usage (from src):

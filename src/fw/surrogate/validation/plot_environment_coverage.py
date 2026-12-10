@@ -248,20 +248,20 @@ class Direction:
 
         return int(self.counts.sum())
 
-    def sector_shares(self, sector_deg: float, centred: bool = True) -> Tuple[np.ndarray, np.ndarray]:
+    def sector_shares(self, sector_deg: float, centered: bool = True) -> Tuple[np.ndarray, np.ndarray]:
         """
-        (sector centres [deg], share [%] per sector and speed class).
+        (sector centers [deg], share [%] per sector and speed class).
 
-        With `centred`, sector 0 is centred on 0 deg (e.g. N for 30 deg:
+        With `centered`, sector 0 is centered on 0 deg (e.g. N for 30 deg:
         345..15 deg), as on a compass rose.
         """
 
         k = int(round(sector_deg))
-        shift = k // 2 if centred else 0
+        shift = k // 2 if centered else 0
         rolled = np.roll(self.counts, shift, axis=0)          # bin 345..359 moves to the front
         grouped = rolled.reshape(-1, k, rolled.shape[1]).sum(axis=1)
-        centres = np.arange(grouped.shape[0]) * sector_deg + (0.0 if centred else sector_deg / 2)
-        return centres, 100.0 * grouped / max(self.n, 1)
+        centers = np.arange(grouped.shape[0]) * sector_deg + (0.0 if centered else sector_deg / 2)
+        return centers, 100.0 * grouped / max(self.n, 1)
 
 
 # ------------------------------------------------------------------ conversions
@@ -473,10 +473,10 @@ def direction_rows(cov: Coverage) -> List[Dict[str, object]]:
     if not cov.has_env:
         return rows
     for dirq in (cov.dir_wind_true, cov.dir_wind_app, cov.dir_current, cov.dir_current_rel):
-        centres, shares = dirq.sector_shares(TABLE_SECTOR_DEG)
+        centers, shares = dirq.sector_shares(TABLE_SECTOR_DEG)
         total = shares.sum(axis=1)
         row: Dict[str, object] = {"quantity": dirq.name, "convention": dirq.convention}
-        row.update({f"{c:03.0f}": float(t) for c, t in zip(centres, total)})
+        row.update({f"{c:03.0f}": float(t) for c, t in zip(centers, total)})
         row["min_sector_share"] = float(total.min())
         row["max_sector_share"] = float(total.max())
         rows.append(row)
@@ -569,10 +569,10 @@ def plot_rose(ax, dirq: Direction, labels: Sequence[str], title: str, tick_label
     _style(ax, polar=True)
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)                                   # clockwise, as a compass / off the bow
-    centres, shares = dirq.sector_shares(ROSE_SECTOR_DEG)
-    theta = np.radians(centres)
+    centers, shares = dirq.sector_shares(ROSE_SECTOR_DEG)
+    theta = np.radians(centers)
     width = np.radians(ROSE_SECTOR_DEG) * 0.9
-    bottom = np.zeros(len(centres))
+    bottom = np.zeros(len(centers))
     colors = SEQ_BLUE[:len(labels)]                              # light = low speed
     for k, label in enumerate(labels):
         ax.bar(theta, shares[:, k], width=width, bottom=bottom, color=colors[k],

@@ -148,7 +148,7 @@ def calculate_perpendicular_lines(
         line_length: float = PERPENDICULAR_LINE_LENGTH,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """
-    Perpendicular line, centred on each checkpoint, to the smoothed path tangent.
+    Perpendicular line, centered on each checkpoint, to the smoothed path tangent.
 
     Args:
         checkpoints: Checkpoint dicts with a 'pos' entry.
