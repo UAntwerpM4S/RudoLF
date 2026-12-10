@@ -349,9 +349,10 @@ class ScenarioClassifier:
                 rel_bearing = _relative_bearing(os_pos, os_heading, ts.get_position())
                 if abs(rel_bearing) <= scan_half_fov + angle_tolerance:
                     return self._tracked_ts
+                #print(f"TS {self._tracked_ts} left the 135-degree tracking sector, (distance={ts.distance_to_point(os_pos):.1f}, bearing={math.degrees(rel_bearing):.1f} degrees)")
 
         # New targets must enter through the narrower forward sector.
-        best_idx, best_dist = None, self.classify_range
+        best_idx, best_dist, best_bearing = None, self.classify_range, None
         for i, e in enumerate(collision_entities):
             if not e.is_dynamic:
                 continue
@@ -362,7 +363,11 @@ class ScenarioClassifier:
             if abs(rel_bearing) <= forward_sector + angle_tolerance:
                 best_dist = d
                 best_idx = i
+                best_bearing = rel_bearing
 
+        #if best_idx is not None:
+            #print(f"TS {best_idx} entered classify_range within 90 degrees ahead, (distance={best_dist:.1f}, bearing={math.degrees(best_bearing):.1f} degrees)")
+        
         return best_idx
 
     @staticmethod

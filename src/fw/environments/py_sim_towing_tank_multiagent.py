@@ -141,9 +141,9 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         self.polar_fov = np.radians(270)
         self.polar_max_range = 100.0
         self.polar_obs_max = 0.1 * self.polar_max_range / 2
-        self.distance_penalty_start = 2.0
-        self.distance_penalty_peak = 1.0
-        self.distance_penalty_max = 0.5
+        self.distance_penalty_start = 50.0
+        self.distance_penalty_peak = 5.0
+        self.distance_penalty_max = 5.0
 
         # Overtaking TS speed range (m/s)
         self.overtaking_ts_v_min = 1.0
@@ -179,7 +179,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
         # encounter_range = polar_max_range
         super().__init__(
-            render_mode=None,
+            render_mode="human",
             time_step=time_step,
             max_steps=max_steps,
             verbose=verbose,
@@ -234,11 +234,11 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
         self.eval = True
 
-        self.overtaking_ts_v_min = 1.0
-        self.overtaking_ts_v_max = 1.0
+        self.overtaking_ts_v_min = 0.4
+        self.overtaking_ts_v_max = 0.6
 
-        self.headon_ts_v_min = self.os_nominal_speed
-        self.headon_ts_v_max = self.os_nominal_speed
+        self.headon_ts_v_min = 0.6
+        self.headon_ts_v_max = 1.0
 
         # OS always starts from the route start
         self.random_segment_start = False
@@ -592,6 +592,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
                 )
 
                 _step_polar = polar_weight * ramp_penalty
+                #print(f"Polar penalty: {ramp_penalty:.5f}, weighted: {_step_polar:.5f}, total_penalty:  {_step_polar:.5f} min_dist: {min_dist:.3f} m, max_close: {max_close:.5f}")
                 reward -= _step_polar
 
         _headon_term = 0.0
