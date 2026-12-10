@@ -7,7 +7,7 @@ model/loss problem (enough samples, but shrunk predictions).
 
 The bank distance per row comes from its ray features,
 d = RAY_MAX_DISTANCE * (1 - feature) (RAY_MAX_DISTANCE if no bank in range).
-By default only beam rays count (60-120 and 240-300 deg from the bow, a bank
+By default, only beam rays count (60-120 and 240-300 deg from the bow, a bank
 alongside as in the model_comparison ship-bank test); --rays all uses all 24.
 Per distance bin and target it reports:
 

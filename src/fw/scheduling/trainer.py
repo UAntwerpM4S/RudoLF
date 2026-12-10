@@ -444,22 +444,22 @@ class Trainer:
         # Indices of successful configs.
         evaluation_order = []
 
-        def _evaluate_single_config(config_idx: int, config: Dict[str, Any]) -> tuple[int, Dict[str, Any], bool]:
+        def _evaluate_single_config(_config_idx: int, _config: Dict[str, Any]) -> tuple[int, Dict[str, Any], bool]:
             """
             Train one reward configuration in an isolated trainer instance.
             """
 
             try:
-                if "type" not in config:
+                if "type" not in _config:
                     raise ValueError("Configuration missing required 'type' key")
 
-                env_type = config["type"]
+                env_type = _config["type"]
                 canonical_name = resolve_environment_name(env_type)
-                reward_name = config.get("reward_name", "default")
-                reward_weights = config.get("reward_weights", None)
+                reward_name = _config.get("reward_name", "default")
+                reward_weights = _config.get("reward_weights", None)
 
                 if verbose:
-                    print(f"\n[{config_idx + 1}] Environment: {canonical_name}")
+                    print(f"\n[{_config_idx + 1}] Environment: {canonical_name}")
                     print(f"    Reward Profile: {reward_name}")
                     if reward_weights:
                         for key, value in reward_weights.items():
@@ -488,8 +488,8 @@ class Trainer:
                         print(f"    Saved trajectory: {trajectory_file}")
                     print("    Training completed")
 
-                return config_idx, {
-                    "config": config,
+                return _config_idx, {
+                    "config": _config,
                     "env_type": canonical_name,
                     "reward_name": reward_name,
                     "reward_weights": reward_weights,
@@ -500,14 +500,14 @@ class Trainer:
             except Exception as e:
                 if verbose:
                     print(f"    Training failed: {e}")
-                logger.error("Reward evaluation config %d failed: %s", config_idx, e)
+                logger.error("Reward evaluation config %d failed: %s", _config_idx, e)
 
                 # Same shape on failure, so downstream code can continue.
-                return config_idx, {
-                    "config": config,
-                    "env_type": config.get("type", "Unknown"),
-                    "reward_name": config.get("reward_name", "unknown"),
-                    "reward_weights": config.get("reward_weights", None),
+                return _config_idx, {
+                    "config": _config,
+                    "env_type": _config.get("type", "Unknown"),
+                    "reward_name": _config.get("reward_name", "unknown"),
+                    "reward_weights": _config.get("reward_weights", None),
                     "metrics": None,
                     "trajectory_file": None,
                     "status": f"failed: {str(e)}"

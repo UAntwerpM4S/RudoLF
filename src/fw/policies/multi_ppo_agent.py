@@ -2,8 +2,8 @@ import os
 import copy
 import torch
 import zipfile
-import tempfile
 import logging
+import tempfile
 import numpy as np
 
 from fw.policies.ppo_policy import PPOPolicy

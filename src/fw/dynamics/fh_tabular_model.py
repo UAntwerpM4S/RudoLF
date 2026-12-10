@@ -5,8 +5,8 @@ from fw.ships.vessel_state import VesselState
 from fw.ships.ship_specs import ShipSpecifications
 from fw.surrogate.schema import env_body_components
 from fw.dynamics.dynamics_model import DynamicsBase
-from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, ShipModel, require_fh_supported
 from fw.simulators.fh_interface_utils import fh_heading_to_env_rad, fh_wind_current_state
+from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, ShipModel, require_fh_supported
 
 
 def fh_rudder_sign(ship_model: ShipModel) -> float:

@@ -13,9 +13,9 @@ from fw.scheduling.base_scheduler import BaseScheduler
 from fw.configuration.profile_applier import apply_profile
 from fw.configuration.stop_condition import Criterion, StopCondition
 from fw.configuration.config import PolicyStrategy, get_hyperparameters
-from fw.scheduling.run_spec import block_output_subdir, validate_block_names
-from fw.scheduling.run_spec import PipelineBlock, StopConditionSpec, TransferSpec
 from fw.configuration.wind_current import WindCurrentSpec, check_transfer_layout
+from fw.scheduling.run_spec import PipelineBlock, StopConditionSpec, TransferSpec
+from fw.scheduling.run_spec import block_output_subdir, validate_block_names
 from fw.scheduling.pipeline_env import (
     block_framework_config,
     describe_block_config,

@@ -38,9 +38,8 @@ are logged as warnings, conflicting ones raise a ValueError.
 import logging
 
 from dataclasses import dataclass, fields
-from typing import Any, Dict, Mapping, Optional, Tuple, Union
-
 from fw.dynamics.dynamics_model import Model
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
 from fw.simulators.fh_exercise import FH_SCENARIOS, scenario_wind_current
 
 logger = logging.getLogger(__name__)
@@ -285,16 +284,30 @@ def check_sources(spec: WindCurrentSpec, where: str, model_name: str, wind_sourc
                   current_sources: Tuple[str, ...], *, same_source: bool = False, wind_hint: str = ".",
                   current_hint: str = ".") -> None:
     """
-    The source and observation rules of one dynamics model (shared by
-    resolve_wind_current and check_against_dynamics): each source must be
-    supported, "actual" needs a model that can simulate the quantity, and
-    same_source requires wind = current.
+    Check the wind and current sources of `spec` against one dynamics model
+    (shared by resolve_wind_current and check_against_dynamics).
+
+    Rules, per quantity (wind, then current):
+        - A model that does not simulate the quantity (sources (NONE,))
+          needs source "none", and observe "actual" is refused ("zeros" or
+          "off" instead).
+        - Otherwise the source must be one of the supported sources.
+    Then, if `same_source`, wind and current must be the same source.
 
     Args:
-        where: Prefix of the error messages.
-        model_name: Name of the model in the messages.
-        wind_sources, current_sources: Supported sources; (NONE,) = the model
-            does not simulate that quantity.
+        spec: The wind/current settings to check.
+        where: Prefix of the error messages (e.g. the environment or preset).
+        model_name: Name of the model in the unsupported-source message.
+        wind_sources: Supported wind sources; (NONE,) = the model does not
+            simulate wind.
+        current_sources: Supported current sources; (NONE,) = the model does
+            not simulate current.
+        same_source: Require wind == current (one shared source, e.g. the
+            UAntwerp full_env surrogate).
+        wind_hint: Appended to the unsupported wind source message, with
+            its final punctuation (default ".").
+        current_hint: Appended to the unsupported current source message,
+            with its final punctuation (default ".").
 
     Raises:
         ValueError: For the first violated rule.

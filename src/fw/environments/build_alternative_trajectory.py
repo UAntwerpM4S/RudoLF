@@ -1,10 +1,10 @@
 """
 Rebuild trajectory_points_no_scale_alternative.csv: a smooth, starboard-keeping path
-from the harbour along the Western Scheldt 250cm contour to the east map end.
+from the harbor along the Western Scheldt 250cm contour to the east map end.
 
 The first N_FIXED points are copied from trajectory_points_no_scale.csv (shared
-harbour exit). The rest is an elastic band: pulled
-to starboard of the channel centre, smoothed, kept CLEARANCE from the banks where the
+harbor exit). The rest is an elastic band: pulled
+to starboard of the channel center, smoothed, kept CLEARANCE from the banks where the
 channel allows it and smoothed further where its bend radius drops below R_MIN.
 Clearance has priority over the radius.
 
@@ -15,19 +15,19 @@ Usage:
 
 import os
 import sys
-
-import numpy as np
 import shapely
+import numpy as np
+
 from scipy import ndimage
 
 CLEARANCE = 110.0        # m, minimum bank clearance where possible (one ship length)
 KEEP_STARBOARD = 0.4     # starboard offset as a fraction of the local half-width
-R_MIN = 700.0            # m, radius target (original trajectory beyond the harbour: >= 741 m)
+R_MIN = 700.0            # m, radius target (original trajectory beyond the harbor: >= 741 m)
 R_PASSES = 32            # radius-smoothing passes per iteration (vs. starboard attraction)
 N_FIXED = 10             # leading points shared with trajectory_points_no_scale.csv
 BAND_DS = 20.0           # m, working resolution of the band
 ITERATIONS = 1500
-SEARCH = 350.0           # m, half-window of the centre search along the normal
+SEARCH = 350.0           # m, half-window of the center search along the normal
 END_MARGIN = 250.0       # m, stop this far before the east map cut-off
 SEG_TURN_DEG = 3.5       # output spacing: about this heading change per segment
 SEG_MIN, SEG_MAX = 50.0, 350.0   # m, output segment length bounds (350 = CHECKPOINTS_DISTANCE)
@@ -132,7 +132,7 @@ def bend_radius(p, k=3):
 
 def starboard_targets(field, p):
     """
-    Channel centre along each point's normal, shifted to starboard by
+    Channel center along each point's normal, shifted to starboard by
     min(KEEP_STARBOARD * half-width, half-width - CLEARANCE), never to port.
     """
 

@@ -10,7 +10,7 @@ import numpy as np
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely.geometry import Point, Polygon
-from typing import Dict, List, Optional, Tuple, cast
+from typing import Dict, List, Optional, Tuple
 from fw.environments.tools import create_checkpoints_from_simple_path
 from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
                                    require_hull_coefficients, ShipModel)

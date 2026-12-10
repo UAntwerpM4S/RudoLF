@@ -23,9 +23,9 @@ from fw.scheduling.run_spec import block_name_error, validate_block_names
 from fw.dynamics.ugent_b01_surrogate import CONFIG_KEYS as UGENT_B01_CONFIG_KEYS
 from fw.scheduling.run_spec import BLOCK_CONFIG_KEYS, COMMENT_KEY_PREFIX, REWARD_CONFIG_KEYS
 from fw.scheduling.run_spec import PipelineBlock, PipelineSpec, StopConditionSpec, TransferSpec
-from fw.configuration.env_factory import resolve_environment_name, EnvironmentRegistryError
 from fw.configuration.wind_current import EXAMPLE as WIND_CURRENT_EXAMPLE, LEGACY_KEYS as WIND_CURRENT_LEGACY_KEYS
 from fw.configuration.wind_current import check_partial_config as check_wind_current_config
+from fw.configuration.env_factory import resolve_environment_name, EnvironmentRegistryError
 
 logger = logging.getLogger(__name__)
 

@@ -35,19 +35,18 @@ import sys
 import json
 import time
 import shutil
+import signal
 import hashlib
 import tempfile
 import logging
 import traceback
 import numpy as np
 import multiprocessing
-import signal
-
-import matplotlib
 
 # Non-interactive backend: Tk objects collected from a worker thread make Tcl
 # abort the process. Only plot_xy_points_and_trajectories(show=True) switches to
 # Tk, from the main thread with no workers running.
+import matplotlib
 matplotlib.use("Agg")
 
 from pathlib import Path

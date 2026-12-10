@@ -5,7 +5,6 @@ rolling statistics, and a marker where an agent was frozen.
 """
 
 import matplotlib
-
 matplotlib.use("Agg")
 
 import numpy as np
