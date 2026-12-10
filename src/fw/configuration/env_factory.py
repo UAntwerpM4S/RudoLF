@@ -14,9 +14,9 @@ from fw.environments.multi_sim_env import MultiSimEnv
 from fw.environments.py_sim_colav_env import PySimColavEnv
 from fw.environments.action_repeat_wrapper import ActionRepeatWrapper
 from fw.common.tools.config_utils import normalize_configuration, get_validated_bool
+from fw.configuration.wind_current import RANDOM, reject_legacy_keys, resolve_wind_current
 from fw.simulators.sync_sim_bridge import SimSyncBridge
 from fw.simulators.fh_sim_bridge import FhSimBridge
-from fw.configuration.wind_current import RANDOM, reject_legacy_keys, resolve_wind_current
 
 from airsim.config.airsim_config import (
     DEFAULT_AIRSIM_SAVE_SLOT,

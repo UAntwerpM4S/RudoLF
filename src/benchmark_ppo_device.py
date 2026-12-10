@@ -21,11 +21,10 @@ Run from src/:
         --batch-size 64 --threads 1 2 4 8 16 --cpu-only
 """
 
-import argparse
 import time
-
-import numpy as np
 import torch
+import argparse
+import numpy as np
 
 from fw.policies.ppo_policy import PPOPolicy
 from fw.policies.single_ppo_agent import SinglePPOAgent
@@ -142,12 +141,12 @@ def main() -> None:
         runs.append(("cuda", "cuda", None))
     width = max(len(r[0]) for r in runs)
 
-    def select(threads):
+    def select(_threads):
         """
         Apply a run's CPU thread count (CUDA runs: torch's default).
         """
 
-        torch.set_num_threads(threads or default_threads)
+        torch.set_num_threads(_threads or default_threads)
 
     for num_envs in args.num_envs:
         for label, device, threads in runs:

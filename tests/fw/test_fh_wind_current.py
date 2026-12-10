@@ -6,8 +6,8 @@ observation per WindCurrentSpec.
 """
 
 import os
-import logging
 import pytest
+import logging
 import numpy as np
 
 from pathlib import Path
@@ -16,8 +16,8 @@ from fw.simulators import fh_sim_bridge
 from fw.ships.ship_factory import ShipModel
 from fw.simulators.fh_sim_bridge import FhSimBridge
 from fw.configuration.wind_current import WindCurrentSpec
-from fw.simulators.fh_exercise import EXERCISE_SUBDIR, FH_SCENARIOS, exercise_wind_current
 from fw.simulators.fh_interface_utils import WIND_SCALE_MAX, draw_wind_field_transform
+from fw.simulators.fh_exercise import EXERCISE_SUBDIR, FH_SCENARIOS, exercise_wind_current
 
 # Ship model -> (file name part, shi, oev), as given for the DDShip exercises.
 SHIP_FILES = {

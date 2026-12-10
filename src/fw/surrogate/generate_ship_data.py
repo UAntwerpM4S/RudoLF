@@ -224,7 +224,7 @@ def main():
                         nargs=2,
                         metavar=("MIN_M", "MAX_M"),
                         default=list(BANK_START_BAND),
-                        help="Distance band (m, from ship centre to nearest real bank) "
+                        help="Distance band (m, from ship center to nearest real bank) "
                              "for near-bank starts")
 
     parser.add_argument("--straight-fraction",
@@ -247,7 +247,7 @@ def main():
                         nargs=2,
                         metavar=("MIN_M", "MAX_M"),
                         default=list(BANK_STRAIGHT_BAND),
-                        help="Distance band (m, from ship centre to nearest real bank) for "
+                        help="Distance band (m, from ship center to nearest real bank) for "
                              "bank-straight starts (min must exceed the 10 m bank stop limit)")
 
     parser.add_argument("--thrust-range",

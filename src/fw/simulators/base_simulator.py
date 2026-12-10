@@ -1,7 +1,7 @@
 import numpy as np
 
-from abc import ABC, abstractmethod
 from typing import Optional
+from abc import ABC, abstractmethod
 from fw.ships.vessel_state import VesselState
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.ship_specs import ShipSpecifications

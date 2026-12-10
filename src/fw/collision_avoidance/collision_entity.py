@@ -171,7 +171,7 @@ class CollisionEntity:
 
     def clearance_to_point(self, point: np.ndarray, own_radius: float) -> float:
         """
-        Signed clearance: centre distance minus both radii (own_radius is the other object's).
+        Signed clearance: center distance minus both radii (own_radius is the other object's).
         """
 
         return self.distance_to_point(point) - (self.radius + float(own_radius))

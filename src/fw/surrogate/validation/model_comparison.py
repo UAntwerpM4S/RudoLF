@@ -55,9 +55,9 @@ from fw.ships.vessel_state import VesselState
 from fw.dynamics.wcu_lookup import EnvironmentData
 from fw.simulators.fh_sim_bridge import FhSimBridge
 from fw.dynamics.ugent_surrogate import UGentSurrogate
-from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, create_ship, ShipModel
 from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
 from fw.dynamics.fh_tabular_model import FhTabularModel, fh_rudder_sign
+from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, create_ship, ShipModel
 from fw.simulators.fh_interface_utils import fh_heading_to_env_rad, get_current_velocity
 from fw.surrogate.sim_fh_dataset_generator import (
     _PROPELLER_RPS_SCALE,

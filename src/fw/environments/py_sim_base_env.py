@@ -10,7 +10,7 @@ import numpy as np
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely.geometry import Point, Polygon
-from typing import Dict, List, Optional, Tuple, cast
+from typing import Dict, List, Optional, Tuple
 from fw.environments.tools import create_checkpoints_from_simple_path
 from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
                                    require_hull_coefficients, ShipModel)
@@ -68,7 +68,7 @@ def calculate_perpendicular_lines(
 
     Args:
         checkpoints: Checkpoint dicts with a 'pos' entry.
-        line_length: Length of each line, centred on the checkpoint.
+        line_length: Length of each line, centered on the checkpoint.
 
     Returns:
         (start_point, end_point) array pairs, one per checkpoint.

@@ -160,7 +160,7 @@ class PySimColavPolarEnv(PySimColavBaseEnv):
         self.random_segment_start = bool(random_segment_start)
 
 
-        # Polar ray directions relative to the heading (sector centres)
+        # Polar ray directions relative to the heading (sector centers)
         bin_width = float(self.polar_fov) / float(self.polar_n_sectors)
         self._polar_rel_angles = (
                 -(self.polar_fov / 2.0) + (np.arange(self.polar_n_sectors, dtype=np.float32) + 0.5) * bin_width
@@ -686,7 +686,7 @@ class PySimColavPolarEnv(PySimColavBaseEnv):
         self.ax.yaxis.set_major_formatter(km_formatter)
         self.ax.tick_params(axis="both", which="major", labelsize=16)
 
-        # Single-encounter eval: fixed camera centred on the TS spawn point, so
+        # Single-encounter eval: fixed camera centered on the TS spawn point, so
         # runs of different agents can be overlaid. Half-width (m) from
         # single_encounter_zoom_halfwidth.
         if (

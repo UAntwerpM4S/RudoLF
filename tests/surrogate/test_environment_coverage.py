@@ -66,15 +66,15 @@ def test_scalar_statistics():
     assert s.share_below(5.0) == pytest.approx(100.0 * (values < 5.0).mean())
 
 
-def test_direction_sectors_are_centred():
+def test_direction_sectors_are_centered():
     """
-    Rose sectors are centred on the compass points: 355 deg and 5 deg both count as N.
+    Rose sectors are centered on the compass points: 355 deg and 5 deg both count as N.
     """
 
     d = M.Direction("d", "test")
     d.add(np.array([355.0, 5.0, 89.0, -90.0]))              # -90 wraps to 270 (W)
-    centres, shares = d.sector_shares(30.0)
-    total = dict(zip(centres.tolist(), shares.sum(axis=1).tolist()))
+    centers, shares = d.sector_shares(30.0)
+    total = dict(zip(centers.tolist(), shares.sum(axis=1).tolist()))
     assert total[0.0] == pytest.approx(50.0)
     assert total[90.0] == pytest.approx(25.0) and total[270.0] == pytest.approx(25.0)
 

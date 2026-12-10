@@ -6,7 +6,6 @@ from typing import Optional
 from fw.ships.ship_factory import ShipModel
 from fw.simulators.fh_exercise import scenario_wind_current
 
-
 try:
     _simexe_path = os.environ["SIMEXE_REPO_FOLDER"]
 except KeyError:

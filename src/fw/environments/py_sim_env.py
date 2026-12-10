@@ -15,11 +15,11 @@ from shapely import LineString
 from typing import Dict, List, Mapping, Optional, Tuple, Union, cast
 from fw.environments.tools import create_checkpoints_from_simple_path
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
-from fw.environments.wind_current_obs import normalize_wind_current
 from fw.configuration.wind_current import ACTUAL, OFF, WindCurrentSpec, check_against_dynamics, spec_or_default
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
                                    require_hull_coefficients, ShipModel)
+from fw.environments.wind_current_obs import normalize_wind_current
 from fw.simulators.ship_simulator import ShipSimulator
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.vessel_state import VesselState
@@ -148,7 +148,7 @@ def calculate_perpendicular_lines(
         line_length: float = PERPENDICULAR_LINE_LENGTH,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
     """
-    Perpendicular line, centred on each checkpoint, to the smoothed path tangent.
+    Perpendicular line, centered on each checkpoint, to the smoothed path tangent.
 
     Args:
         checkpoints: Checkpoint dicts with a 'pos' entry.

@@ -7,7 +7,7 @@ model/loss problem (enough samples, but shrunk predictions).
 
 The bank distance per row comes from its ray features,
 d = RAY_MAX_DISTANCE * (1 - feature) (RAY_MAX_DISTANCE if no bank in range).
-By default only beam rays count (60-120 and 240-300 deg from the bow, a bank
+By default, only beam rays count (60-120 and 240-300 deg from the bow, a bank
 alongside as in the model_comparison ship-bank test); --rays all uses all 24.
 Per distance bin and target it reports:
 
@@ -21,7 +21,7 @@ Per distance bin and target it reports:
 
 Bank suction acts in a direction that depends on the bank side, so bias
 mostly cancels; gain and p99 show under-prediction regardless of side.
-A second table covers rows with a near-centred rudder
+A second table covers rows with a near-centered rudder
 (|rudder_action| <= --straight-rudder), where the bank dominates sway and yaw.
 
 Usage (from src):

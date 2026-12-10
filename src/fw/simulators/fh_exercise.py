@@ -21,7 +21,6 @@ import uuid
 
 from pathlib import Path
 from typing import Dict, Tuple, Union
-
 from fw.ships.ship_factory import ShipModel
 
 # FH exercise folder, relative to SIMEXE_REPO_FOLDER.

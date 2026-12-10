@@ -6,13 +6,13 @@ there too; nothing is sent to FH.
 """
 
 import copy
+import pytest
 import logging
 import dataclasses
 import numpy as np
-import pytest
 
-from collections import defaultdict
 from types import SimpleNamespace
+from collections import defaultdict
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 

@@ -43,8 +43,8 @@ rows without a bank in range:
 clean model).
 """
 
-import random
 import torch
+import random
 import logging
 import argparse
 import numpy as np

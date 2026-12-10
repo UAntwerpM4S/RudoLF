@@ -8,8 +8,8 @@ from typing import Any, Dict, Optional
 from fw.surrogate.presets import get_preset
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
-from fw.configuration.config import load_config_parameters
 from fw.configuration.profile_applier import apply_profile
+from fw.configuration.config import load_config_parameters
 from fw.scheduling.run_spec import BLOCK_CONFIG_KEYS, PipelineBlock
 from fw.configuration.config_profile import ModelConfig, ProfileRegistry, VesselProfile
 from fw.configuration.wind_current import SUPPORTED_ENVS, UNSUPPORTED_ENVS, WindCurrentSpec, resolve_wind_current

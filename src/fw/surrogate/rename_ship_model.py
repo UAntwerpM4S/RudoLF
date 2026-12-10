@@ -20,7 +20,6 @@ import sys
 import glob
 import shutil
 import argparse
-
 import numpy as np
 
 from pathlib import Path
