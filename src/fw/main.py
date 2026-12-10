@@ -49,7 +49,7 @@ if __name__ == "__main__" or __name__ == "fw.main":
     from fw.configuration.profile_applier import apply_profile
     from fw.configuration.config_profile import ProfileRegistry
     from fw.configuration.stop_condition import StopCondition, Criterion
-    from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, MULTI_PPO_POLICY_NAME, MULTI_POLICY_SINGLE_NAME
+    from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, SAC_POLICY_NAME, MULTI_PPO_POLICY_NAME, MULTI_POLICY_SINGLE_NAME
     from fw.configuration.env_factory import (
         build_default_environment,
         resolve_environment_name,

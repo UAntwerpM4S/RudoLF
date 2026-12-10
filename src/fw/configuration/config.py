@@ -41,6 +41,7 @@ class PolicyStrategy(Enum):
 
 PPO_POLICY_NAME = "PPO"
 PPO2_POLICY_NAME = "PPO2"
+SAC_POLICY_NAME = "SAC"     # Stable-Baselines3 SAC (SACAgent)
 MULTI_PPO_POLICY_NAME = "MPPO"
 MULTI_POLICY_SINGLE_NAME = "MPSA"  # Multi-Policy Single Agent
 
@@ -91,6 +92,31 @@ DEFAULT_HYPERPARAMETERS = {
         'n_steps': 2048,
         'batch_size': 64,
         'num_epochs': 10,
+        'reward_threshold': 100000.8,
+        'device': "cpu",
+        'model_dir': "models",
+        'log_dir': "logs",
+        'tensorboard_log': "logs/tensorboard",
+        'verbose': True,
+        'seed': None,       # base seed of the worker env RNGs; None = random, logged
+    },
+    SAC_POLICY_NAME: {
+        'learning_rate': 3e-4,
+        'gamma': 0.99,
+        'entropy_coef': "auto",         # SB3 ent_coef: "auto", "auto_<init>" or a fixed float
+        'target_entropy': "auto",       # -dim(action_space)
+        'eval_frequency': 10000,
+        'num_envs': 1,
+        'total_time_steps': 200000,
+        'log_interval': 4,              # episodes between SB3 logs
+        'buffer_size': 1_000_000,
+        'learning_starts': 100,         # random-action steps before learning starts
+        'batch_size': 256,
+        'tau': 0.005,
+        'train_freq': 1,
+        'gradient_steps': 1,
+        'target_update_interval': 1,
+        'use_sde': False,
         'reward_threshold': 100000.8,
         'device': "cpu",
         'model_dir': "models",

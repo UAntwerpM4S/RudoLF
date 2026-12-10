@@ -19,12 +19,13 @@ from airsim.communication.airsim_bridge import AirSimBridge
 
 from fw.policies.base_agent import BaseAgent
 from fw.policies.ppo2_agent import PPO2Agent
+from fw.policies.sac_agent import SACAgent
 from fw.policies.multi_ppo_agent import MultiPPOAgent
 from fw.policies.single_ppo_agent import SinglePPOAgent
 from fw.policies.ppo_policy import PolicySizeError
 from fw.policies.multi_policy_single_agent import MultiPolicySingleAgent
 from fw.collision_avoidance.scenario_classifier import SCENARIO_LABELS, NUM_SCENARIOS
-from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, MULTI_PPO_POLICY_NAME, PolicyStrategy, MULTI_POLICY_SINGLE_NAME
+from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, SAC_POLICY_NAME, MULTI_PPO_POLICY_NAME, PolicyStrategy, MULTI_POLICY_SINGLE_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ class AgentManager:
         elif policy_strategy == PolicyStrategy.REUSE_OTHER_POLICY and other_env_name:
             policy_file_name = f"{other_env_name}_{self._agent_type}_policy"
 
-        # Release resources of the replaced agent (e.g. PPO2Agent's SB3 VecEnv).
+        # Release resources of the replaced agent (e.g. the SB3 VecEnv of PPO2Agent/SACAgent).
         if self._agent is not None and callable(getattr(self._agent, "close", None)):
             try:
                 self._agent.close()
@@ -241,6 +242,8 @@ class AgentManager:
             self._agent = self._build_single_agent(env)
         elif PPO2_POLICY_NAME == self._agent_type:
             self._agent = PPO2Agent(environment=env, **self._hyperparameters)
+        elif SAC_POLICY_NAME == self._agent_type:
+            self._agent = SACAgent(environment=env, **self._hyperparameters)
         elif MULTI_PPO_POLICY_NAME == self._agent_type:
             self._agent = self._build_multi_agent(env)
         elif MULTI_POLICY_SINGLE_NAME == self._agent_type:
