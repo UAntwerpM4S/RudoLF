@@ -246,9 +246,9 @@ class PySimEnv(BaseEnv):
     e.g. SimSyncBridge). With FH only normalized rudder and thrust are set, and
     each episode starts from FH's actual state after its reset.
 
-    Target speed over ground: observed (feature 13, observe_target_speed) and
-    used by the velocity reward. Training episodes draw it, and the start speed,
-    once per episode; in evaluation_mode (visualization) it is eval_target_speed
+    Target speed over ground: observed as target minus speed over ground
+    (feature 13, observe_target_speed) and used by the velocity reward. Training
+    episodes draw it, and the start speed, once per episode; in evaluation_mode (visualization) it is eval_target_speed
     or follows target_speed_stretches along the trajectory (configure_speed).
 
     Wind and current follow a WindCurrentSpec (fw.configuration.wind_current,
@@ -571,6 +571,17 @@ class PySimEnv(BaseEnv):
         # Must follow phys_sim.reset(), else these describe the previous episode.
         self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), self.phys_sim.state.heading)
         self.velocities = self.phys_sim.state.u
+        self._reset_speed_over_ground()
+
+    def _reset_speed_over_ground(self) -> None:
+        """
+        Episode start: speed over ground from the body velocities (over ground for
+        FH and the UA surrogates, which are trained on FH's velocities), and no
+        previous speed for the velocity reward.
+        """
+
+        self.speed_over_ground = float(np.hypot(self.phys_sim.state.u, self.phys_sim.state.v))
+        self.previous_velocity = None
 
     def create_simulator(self, ua_surrogate_config: Optional[Dict]=None,
                          ugent_surrogate_config: Optional[Dict]=None,
@@ -1550,10 +1561,10 @@ class PySimEnv(BaseEnv):
         """
         Box in [-1, 1]: 13 base features (velocities, checkpoint distances, cross-track
         and heading errors, actual rudder, LOS error, actual thrust), the target speed
-        when observed (observe_target_speed), then 2 wind and 2 current features when
-        observed (fw.environments.wind_current_obs). Surge and target speed are scaled
-        by _surge_cap(), yaw rate by yaw_rate_obs_scale; rudder and thrust are on the
-        scale of the policy action.
+        minus the speed over ground when observed (observe_target_speed), then 2 wind
+        and 2 current features when observed (fw.environments.wind_current_obs). Surge
+        and the target speed difference are scaled by _surge_cap(), yaw rate by
+        yaw_rate_obs_scale; rudder and thrust are on the scale of the policy action.
         """
 
         base_low = np.array(
@@ -1595,7 +1606,7 @@ class PySimEnv(BaseEnv):
         )
 
         if self.observe_target_speed:
-            base_low = np.hstack([base_low, np.float32(-1.0)])   # Target speed
+            base_low = np.hstack([base_low, np.float32(-1.0)])   # Target speed minus speed over ground
             base_high = np.hstack([base_high, np.float32(1.0)])
 
         n_wc = self.wind_current.obs_dim
@@ -1695,6 +1706,7 @@ class PySimEnv(BaseEnv):
         self.ship_heading = self.phys_sim.state.heading
         self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), self.phys_sim.state.heading)
         self.velocities = self.phys_sim.state.u
+        self._reset_speed_over_ground()
         self._update_target_speed()
 
     def _get_obs(self) -> np.ndarray:
@@ -1842,8 +1854,8 @@ class PySimEnv(BaseEnv):
         ])
 
         if self.observe_target_speed:
-            # Same scale as the surge feature, so the two compare directly.
-            obs = np.hstack([obs, np.clip((self.target_speed - self.phys_sim.state.u) / self._surge_cap(), -1.0, 1.0)])
+            # Over ground, like the velocity reward; same scale as the surge feature.
+            obs = np.hstack([obs, np.clip((self.target_speed - self.speed_over_ground) / self._surge_cap(), -1.0, 1.0)])
 
         #print(1, norm_velocities, np.clip(self.target_speed / self._surge_cap()))
         #print(2, self.phys_sim.state.u, self.target_speed)
@@ -1900,7 +1912,6 @@ class PySimEnv(BaseEnv):
             self.previous_action = self.performed_action.copy()
             self.previous_ship_pos = self.ship_pos.copy()
             self.previous_heading = self.phys_sim.state.heading
-            self.previous_u = self.phys_sim.state.u
 
             self.phys_sim.step(action, self.enable_smoothing, self.enable_rudder_angle_scaling)
             self._agent_state = self.phys_sim.state
@@ -1982,14 +1993,13 @@ class PySimEnv(BaseEnv):
         max_rudder_change = self.ship.specifications.max_rudder_rate * self.time_step + 1e-6  # rad
         heading_error = self.heading_error   # same value; one LOS evaluation per step
         distance_traveled = abs(np.linalg.norm(self.ship_pos - self.previous_ship_pos))
-        # velocity = distance_traveled / self.time_step
-        velocity = self.phys_sim.state.u
+        velocity = distance_traveled / self.time_step
         target_velocity = self.target_speed   # over ground, like velocity
         thrust_change = abs(self.performed_action[1] - self.previous_action[1])
         max_thrust_change = self.ship.specifications.max_thrust_rate * self.time_step / self.ship.specifications.max_thrust 
 
         reward = self.reward_calculator.calculate_reward(
-            previous_velocity=self.previous_u,
+            previous_velocity=self.previous_velocity,
             velocity=velocity,
             target_velocity=target_velocity,
             heading_error=heading_error,
@@ -2000,7 +2010,9 @@ class PySimEnv(BaseEnv):
             thrust_change=thrust_change,
             max_thrust_change=max_thrust_change,
         )
-        
+        self.speed_over_ground = velocity
+        self.previous_velocity = velocity
+
         num_non_zero = sum(1 for w in self.reward_calculator.reward_weights.values() if w != 0)
         reward = 1.0 + (reward / num_non_zero if num_non_zero > 0 else 0.0)
         

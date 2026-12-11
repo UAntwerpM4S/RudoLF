@@ -54,20 +54,71 @@ def test_unconfigured_env_keeps_the_fixed_default_target_speed():
 
 def test_target_speed_is_feature_13_on_the_surge_scale_before_wind_current():
     """
-    Feature 13 is target / _surge_cap() (the surge scale); wind/current follow it.
+    Feature 13 is (target - speed over ground) / _surge_cap() (the surge scale);
+    wind/current follow it. At reset the speed over ground is |(u, v)|, after a
+    step the distance travelled over the time step.
     """
 
     from fw.configuration.wind_current import WindCurrentSpec
 
     env = _env(wind_current=WindCurrentSpec(observe_wind="zeros", observe_current="zeros"))
-    env.configure_speed(target_speed_range=(2.0, 4.5))
+    env.configure_speed(target_speed_range=(2.0, 4.5), initial_speed_range=(1.0, 3.0))
     obs, _ = env.reset(seed=1)
     assert obs.shape == env.observation_space.shape == (18,)
-    assert obs[13] == pytest.approx(env.target_speed / env._surge_cap(), abs=1e-6)
+    sog = np.hypot(env.phys_sim.state.u, env.phys_sim.state.v)
+    assert sog > 0.0
+    assert obs[13] == pytest.approx((env.target_speed - sog) / env._surge_cap(), abs=1e-6)
     np.testing.assert_array_equal(obs[14:], np.zeros(4))
     obs, *_ = env.step(np.zeros(2, dtype=np.float32))
     assert obs[0] * env._surge_cap() == pytest.approx(env.phys_sim.state.u, abs=1e-4)   # same scale as surge
-    assert obs[13] == pytest.approx(env.target_speed / env._surge_cap(), abs=1e-6)
+    sog = np.linalg.norm(env.ship_pos - env.previous_ship_pos) / env.time_step
+    assert obs[13] == pytest.approx((env.target_speed - sog) / env._surge_cap(), abs=1e-5)
+
+
+def test_velocity_reward_uses_speed_over_ground_on_both_sides():
+    """
+    The first step has no previous speed (no improvement term); later steps compare
+    with the previous step's speed over ground, weighted 15 (better) / 25 (worse).
+    """
+
+    from fw.reward.reward import Reward
+
+    env = _env()
+    env.configure_speed(target_speed_range=(3.0, 3.0), initial_speed_range=(1.0, 1.0))
+    env.reset(seed=0)
+    seen = []
+    original = env.reward_calculator.calculate_reward
+
+    def spy(**kwargs):
+        """
+        Record the speeds passed to the reward and delegate.
+        """
+
+        seen.append((kwargs["previous_velocity"], kwargs["velocity"]))
+        return original(**kwargs)
+
+    env.reward_calculator.calculate_reward = spy
+    sog = []
+    for _ in range(2):
+        env.step(np.array([0.0, 1.0], dtype=np.float32))
+        sog.append(float(np.linalg.norm(env.ship_pos - env.previous_ship_pos)) / env.time_step)
+
+    first, second = sog
+    assert seen[0][0] is None
+    assert seen[0][1] == pytest.approx(first)
+    assert seen[1][0] == pytest.approx(first)
+    assert seen[1][1] == pytest.approx(second)
+    assert second != pytest.approx(first)
+
+    improvement = abs(3.0 - first) - abs(3.0 - second)
+    expected = abs(3.0 - second) / 3.0 - (15 if improvement >= 0 else 25) * improvement
+    assert Reward.r_forward(previous_velocity=first, velocity=second, target_velocity=3.0) == pytest.approx(expected)
+    assert Reward.r_forward(previous_velocity=None, velocity=second, target_velocity=3.0) == \
+        pytest.approx(abs(3.0 - second) / 3.0)
+    assert Reward.r_forward(previous_velocity=2.0, velocity=2.5, target_velocity=3.0) == \
+        pytest.approx(0.5 / 3.0 - 15 * 0.5)
+    assert Reward.r_forward(previous_velocity=2.5, velocity=2.0, target_velocity=3.0) == \
+        pytest.approx(1.0 / 3.0 + 25 * 0.5)
 
 
 def test_unobserved_target_speed_keeps_13_features_and_refuses_settings():

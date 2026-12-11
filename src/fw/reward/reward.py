@@ -59,9 +59,13 @@ class Reward:
         }
 
     @staticmethod
-    def r_forward(previous_velocity, velocity: float, target_velocity: float, **_: float) -> float:
+    def r_forward(previous_velocity: Optional[float], velocity: float, target_velocity: float,
+                  **_: float) -> float:
         """
-        Normalized speed deviation |target - velocity| / target (0 if target is 0).
+        Normalized speed deviation |target - velocity| / target, minus the step's
+        improvement towards the target, weighted 15 when it improves and 25 when it
+        worsens. Velocities are over ground. previous_velocity None (first step of an
+        episode) counts as no improvement. Returns 0 if target is 0.
 
         Extra keyword arguments (**_) are ignored by all components; they share one input dict.
         """
@@ -69,12 +73,13 @@ class Reward:
         if target_velocity == 0:
             return 0.0
 
-        #print(target_velocity, velocity - previous_velocity)
+        deviation = abs(target_velocity - velocity) / target_velocity
+        if previous_velocity is None:
+            return deviation
 
-        u_improvement = abs(target_velocity - previous_velocity) - abs(target_velocity - velocity)
+        improvement = abs(target_velocity - previous_velocity) - abs(target_velocity - velocity)
 
-        reward = (30 if u_improvement >= 0 else 50) * u_improvement
-        return -reward + abs(target_velocity - velocity) / target_velocity
+        return deviation - (15 if improvement >= 0 else 25) * improvement
 
     @staticmethod
     def r_heading_alignment(heading_error: float, **_: float) -> float:
@@ -109,7 +114,7 @@ class Reward:
     @staticmethod
     def r_rudder_angle(rudder_angle: float, **_: float) -> float:
         """
-        Rudder angle penalty (|angle| / 0.2 rad) ** p, with p = 2 below 0.2 rad
+        Rudder angle penalty (|angle| / 0.33 rad) ** p, with p = 2 below 0.33 rad
         and p = 4 above.
         """
 
@@ -150,7 +155,7 @@ class Reward:
 
     def calculate_reward(
         self,
-        previous_velocity: float,
+        previous_velocity: Optional[float],
         velocity: float,
         target_velocity: float,
         heading_error: float,
