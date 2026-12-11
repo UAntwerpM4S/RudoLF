@@ -1982,7 +1982,8 @@ class PySimEnv(BaseEnv):
         max_rudder_change = self.ship.specifications.max_rudder_rate * self.time_step + 1e-6  # rad
         heading_error = self.heading_error   # same value; one LOS evaluation per step
         distance_traveled = abs(np.linalg.norm(self.ship_pos - self.previous_ship_pos))
-        velocity = distance_traveled / self.time_step
+        # velocity = distance_traveled / self.time_step
+        velocity = self.phys_sim.state.u
         target_velocity = self.target_speed   # over ground, like velocity
         thrust_change = abs(self.performed_action[1] - self.previous_action[1])
         max_thrust_change = self.ship.specifications.max_thrust_rate * self.time_step / self.ship.specifications.max_thrust 
