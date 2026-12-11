@@ -381,6 +381,19 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         """
 
         clf = self.scenario_classifier
+
+        # A new encounter gets a fresh pass flag.  The encounter id is managed
+        # by ScenarioClassifier and is independent of whether the target is
+        # currently inside the 270-degree sensor field of view.
+        encounter_id = getattr(clf, "encounter_id", None)
+        if encounter_id is not None and encounter_id != getattr(self, "_passing_encounter_id", None):
+            self._passing_encounter_id = encounter_id
+            self._current_encounter_passed = False
+            self._current_encounter_passed_correctly = False
+            self._prev_passing_signal = None
+            self._prev_passing_ts_idx = None
+            self.ts_passed = None
+
         ts_idx = clf.tracked_ts
 
         if (
@@ -418,8 +431,11 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
             os_at = self._prev_os_pos + t * (os_pos_now - self._prev_os_pos)
             ts_at = self._prev_ts_pos + t * (ts_pos_now - self._prev_ts_pos)
             self.ts_passed = ts_idx
-            self._current_encounter_passed = True
             side = ts.ts_side_from_os_perspective(os_pos_now, self.phys_sim.state.heading)
+            self._current_encounter_passed = True
+            # Only a port-side pass is treated as a successful pass for the
+            # handover gate.  A pass on the wrong side must not release COLAV.
+            self._current_encounter_passed_correctly = (side == "port")
             if side == "port":
                 self._colreg_correct += 1
             elif side == "starboard":
@@ -446,6 +462,12 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
         self._overtaking_pass_reported = False
         self._os_speed_samples = []
+        classifier = getattr(self, "scenario_classifier", None)
+        self._passing_encounter_id = getattr(classifier, "encounter_id", None)
+        self._current_encounter_passed = False
+        self._current_encounter_passed_correctly = False
+        self._prev_passing_signal = None
+        self._prev_passing_ts_idx = None
 
     # -----------------------
     # Observation
@@ -484,11 +506,49 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         clf = self.scenario_classifier
 
         if not self.phys_sim.state.terminated and not self.phys_sim.state.truncated:
+            state = self.phys_sim.state
+            was_encounter_active = bool(getattr(clf, "encounter_active", False))
+            previous_encounter_id = getattr(clf, "encounter_id", None)
+            tcpa_for_handover = None
+            tracked_before_update = clf.tracked_ts
+            if (
+                was_encounter_active
+                and tracked_before_update is not None
+                and tracked_before_update < len(self.collision_entities)
+            ):
+                tracked_target = self.collision_entities[tracked_before_update]
+                _, tcpa_for_handover, _ = self._compute_cri(
+                    self.ship_pos,
+                    state.heading,
+                    float(state.u),
+                    float(state.v),
+                    tracked_target,
+                )
             clf.classify_path_projected(
                 self.ship_pos,
-                self.phys_sim.state.heading,
+                state.heading,
                 self.collision_entities,
+                os_speed=float(getattr(state, "u", 0.0)),
+                # A pass flag is only valid for an encounter which was already
+                # active before this observation.  This prevents a stale pass
+                # from a previous target being applied to a newly spawned one.
+                target_passed=(
+                    was_encounter_active
+                    and bool(getattr(self, "_current_encounter_passed_correctly", False))
+                ),
+                own_ship_radius=float(getattr(self, "own_ship_radius", 0.0)),
+                tcpa=tcpa_for_handover,
             )
+            # The classifier may have activated a new target during this call.
+            # Clear any pass state left over from the previous encounter.
+            if (
+                not was_encounter_active
+                and getattr(clf, "encounter_active", False)
+                and getattr(clf, "encounter_id", None) != previous_encounter_id
+            ):
+                self._passing_encounter_id = clf.encounter_id
+                self._current_encounter_passed = False
+                self._current_encounter_passed_correctly = False
 
         scan = self.polar_scan_cached
         if scan is None:
@@ -626,6 +686,8 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
                     * (1 + (1 - cri))
                     * g_tcpa
                 )
+
+                print(f"Head-on reward: {headon_weight:.5f} * tanh({k:.5f} * {beta:.5f}) * (1 + (1 - {cri:.5f})) * {g_tcpa:.5f} = {_headon_term:.5f}, ts_pos: {ts_pos}, os_pos: {os_pos}, dx: {dx:.3f}, dy: {dy:.3f}, beta_deg: {beta_deg:.3f} deg, tcpa: {tcpa:.3f} s, g_tcpa: {g_tcpa:.5f}")
 
                 reward += _headon_term
 

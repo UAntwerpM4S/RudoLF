@@ -188,7 +188,7 @@ if __name__ == "__main__" or __name__ == "fw.main":
             stop_criterion=Criterion.TARGET_REWARD,
             target_reward=0.99,
             patience=4,
-            max_time_steps=200,
+            max_time_steps=3000,
         ),
 
         py_sim_env_towingtank_name: StopCondition(

@@ -151,7 +151,7 @@ class MatplotlibRenderer:
                     signal_attr="cross_errors",
                     title=f"Cross-track error – {ship_id}",
                     ylabel="Cross-track error",
-                    ylim=(0, 45),
+                    ylim=(0, 2),
                 )
 
                 # Rudder
@@ -385,8 +385,8 @@ class MatplotlibRenderer:
             t_common = cls.COMMON_TIME * 100.0
             ax.plot(t_common, avg, color="black", alpha=0.7, lw=1.5, label="Average")
 
-        ax.set_title(title)
-        ax.set_xlabel("Episode progress [%]")
+        #ax.set_title(title)
+        #ax.set_xlabel("Episode progress [%]")
         ax.set_ylabel(ylabel)
         if ylim is not None:
             ax.set_ylim(*ylim)
