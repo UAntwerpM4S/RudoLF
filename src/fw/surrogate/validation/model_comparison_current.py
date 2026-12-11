@@ -374,7 +374,7 @@ def calibrate_current(start_x, start_y, start_heading_deg, v_init, thrust, ship_
     if vmax < CAL_MIN_CURRENT:
         raise CurrentTestSetupError(
             f"calibrate_current: the strongest current at the start pose is {vmax:.3f} m/s "
-            f"(< {CAL_MIN_CURRENT}). A wrong exercise (no current) or timeStart has no effect.")
+            f"(< {CAL_MIN_CURRENT}). Either the exercise has no current or timeStart has no effect.")
     targets = (list(CURRENT_SPEED_TARGETS) if CURRENT_SPEED_TARGETS
                else [f * vmax for f in CURRENT_LEVEL_FRACTIONS])
     if len(targets) > len(scan):

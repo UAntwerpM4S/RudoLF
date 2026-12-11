@@ -69,7 +69,7 @@ def test_order_is_rebuilt_exactly(name, kwargs):
 
 def test_full_turning_circle_is_ordered_or_skipped_never_misordered():
     """
-    A steady circle that closes on itself: exact order, or skipped (-1) -- never a wrong order.
+    A steady circle that closes on itself: exact order, or skipped (-1), never a wrong order.
     """
 
     r0 = 0.1

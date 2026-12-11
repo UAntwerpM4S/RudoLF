@@ -745,7 +745,7 @@ def main(argv=None):
                                                    x_mean, x_std, y_mean, y_std),
                                 batch_size=args.batch_size, shuffle=False)
             if _num_samples(loader) == 0:
-                print(f"\nTest file {test_file}: 0 rows (after the row filters) not evaluated.")
+                print(f"\nTest file {test_file}: 0 rows after the row filters, not evaluated.")
                 continue
             file_loss, file_mae = evaluate(model, loader, device, y_mean, y_std, loss_fn)
             print(f"\nTest file {test_file} ({_num_samples(loader)} rows)")

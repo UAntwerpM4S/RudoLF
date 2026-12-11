@@ -563,7 +563,7 @@ class UkcSource:
             scenario = getattr(model, "scenario", None)
             if not self.uses_ukc(label):
                 if scenario is not None and scenario.includes_ukc:
-                    print(f"UkcSource: {label} has no lookup CSV, it gets FH's UKC.", flush=True)
+                    print(f"UkcSource: {label} has no lookup CSV, so it gets FH's UKC.", flush=True)
                 continue
             try:
                 value = self.ukc(label, x, y)
@@ -649,7 +649,7 @@ def run_case(
                 logger.warning("%s: actual true wind speed %.3f m/s vs target %.3f m/s", run_id, ws, target_speed)
         if UA_FULL_MAX_TRAINED_WIND_SPEED is not None and app_ws > UA_FULL_MAX_TRAINED_WIND_SPEED:
             print(f"{run_id}: apparent wind {app_ws:.2f} m/s is above UA_FULL_MAX_TRAINED_WIND_SPEED="
-                  f"{UA_FULL_MAX_TRAINED_WIND_SPEED}, UA_full is extrapolating.", flush=True)
+                  f"{UA_FULL_MAX_TRAINED_WIND_SPEED}. UA_full is extrapolating.", flush=True)
 
         start = _fh_point(fh, 0.0)
         if _rays_hit(ray_env, start.x, start.y, start.heading):

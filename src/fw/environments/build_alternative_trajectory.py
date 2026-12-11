@@ -38,8 +38,8 @@ X0, X1, Y0, Y1 = 1700.0, 8300.0, -5700.0, 1900.0
 CUTOFF_X = 7985.0        # east map cut-off (MAP_CUTOFF_LINES in py_sim_env.py), not a real bank
 CUTOFF_Y = (-5330.0, -4630.0)
 
-# Rough route after the shared start (trajectory_points_no_scale_alternative_old.csv,
-# thinned, plus the extension to the east end). The band moves it into place.
+# Rough route after the shared start (a manually drawn alternative route, thinned,
+# plus the extension to the east end). The band moves it into place.
 GUIDE = np.array([
     (3228, 1244), (3729, 1304), (4357, 1023), (5030, 681), (5765, 338), (6312, 100),
     (6589, -302), (6652, -593), (6594, -841), (6434, -1267), (6094, -1713), (5633, -2319),
