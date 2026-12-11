@@ -83,7 +83,7 @@ def test_closed_circles_at_large_coordinates_are_never_misordered():
     """
     Steady turning circles that close on themselves, far from the origin
     (float32 position rounding ~0.01 m): each episode is ordered exactly or
-    skipped -- never accepted in a wrong order. Some are expected to be skipped
+    skipped, but never accepted in a wrong order. Some are expected to be skipped
     (the ambiguity guard), the others ordered.
     """
 
@@ -109,7 +109,7 @@ def test_slow_ship_far_from_origin_is_ordered():
     """
     A very slow, slowly turning, decelerating ship far from the origin: a row's
     predicted next state lies close to the row itself, so a row must never be
-    taken as its own successor (the k=2 query) -- with that guard the order is exact.
+    taken as its own successor (the k=2 query). With that guard the order is exact.
     """
 
     for seed in range(4):

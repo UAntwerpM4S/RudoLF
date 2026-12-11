@@ -303,7 +303,7 @@ def test_run_inference_uses_native_airsim_episode_loop(monkeypatch):
 
 def test_build_parser_removes_legacy_mode_flags():
     """
-    Verify the AirSim-only CLI no longer exposes legacy mode switches.
+    The AirSim-only CLI exposes no legacy mode switches.
     """
 
     import airsim.inference.run_inference as run_inference_module

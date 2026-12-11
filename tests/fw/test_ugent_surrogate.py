@@ -71,7 +71,7 @@ def test_far_bank_acts_without_cut_off(spec):
 
 def test_no_jump_when_far_bank_crosses_four(spec):
     """
-    Without cut-off the force is continuous at y' = 4; with the old cut-off 4.0 it jumps.
+    Without cut-off the force is continuous at y' = 4 (a cut-off at 4.0 would make it jump).
     """
 
     default = UGentSurrogate(spec, {"ukc_percent": 125})

@@ -6,7 +6,7 @@ FhSimBridge's rewind probe failed with "true wind 3.60 m/s at Scale 0 and
 earlier, not the current one. This script tells apart the candidate causes on
 one FH session, by logging FH's wind every LOG_STEP seconds after:
 
-  A  rewind, then set the transform  (what FhSimBridge does now)
+  A  rewind, then set the transform  (what FhSimBridge does)
   B  set the transform, then rewind
   C  rewind, set the transform, rewind again
 

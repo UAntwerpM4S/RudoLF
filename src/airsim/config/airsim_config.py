@@ -103,7 +103,7 @@ class AirSimConfig:
         # ── Port ──
         if not isinstance(self.port, int) or not (1 <= self.port <= 65_535):
             raise ValueError(
-                f"Port must be an integer in range 1–65535, got {self.port!r}."
+                f"Port must be an integer in range 1-65535, got {self.port!r}."
             )
 
         # ── Timeout ──

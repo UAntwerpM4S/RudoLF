@@ -56,7 +56,7 @@ class FhTabularModel(DynamicsBase):
 
     Coordinate convention:
         u  =  velocity_over_ground.x          (surge, forward positive)
-        v  =  velocity_over_ground.y          (sway, port positive -- FH's body
+        v  =  velocity_over_ground.y          (sway, port positive; FH's body
                                                frame is the framework's, see
                                                fw.ships.vessel_state)
         r  =  radians(getShipYawRate())       (yaw rate, counter-clockwise =

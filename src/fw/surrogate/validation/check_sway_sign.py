@@ -153,7 +153,7 @@ def main(argv=None):
     print(f"\nWeighted over {len(rows)} runs: sway slope {sway:+.3f}, surge slope {surge:+.3f} (must be ~ +1), "
           f"yaw-rate slope {yaw_txt} (+1 = counter-clockwise positive, as ShipSimulator assumes)")
     if abs(surge - 1.0) > 0.1:
-        print("Surge check failed: the track/heading convention itself is off -- the sway result is not reliable.")
+        print("Surge check failed: the track/heading convention itself is off. The sway result is not reliable.")
     elif sway < -0.5:
         print("=> fh_sway is PORT positive: consistent with ShipSimulator.integrate and fw.ships.vessel_state. OK.")
     elif sway > 0.5:

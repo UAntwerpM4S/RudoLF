@@ -136,7 +136,7 @@ def safe_std(values: np.ndarray, names: Optional[Sequence[str]] = None,
             "%d %s(s) are (near-)constant in the normalization source "
             "(std < %g): %s. Using std=1.0 for them. If these vary in "
             "val/test or at inference time, the model has never seen that "
-            "variation -- consider dropping them or regenerating data that "
+            "variation. Consider dropping them or regenerating data that "
             "covers it.", len(idx), what, STD_FLOOR, labels,
         )
     std = std + 1e-8

@@ -120,7 +120,7 @@
     "_remarks": {
       "enabled": "true => initialise the AirSimEnv policy from a pretrained 2D checkpoint instead of random weights.",
       "source_policy_path": "Path to the 2D .zip policy file (relative to repo root or absolute).",
-      "freeze_shared_layers": "true => freeze only the backbone hidden layer (shared_network[2]: 256→128) so the pretrained feature representation is preserved. The mapping layer (shared_network[0]) and actor/critic heads remain trainable to adapt to AirSim's 3D physics and reward structure."
+      "freeze_shared_layers": "true => freeze only the backbone hidden layer (shared_network[2]: 256 -> 128) so the pretrained feature representation is preserved. The mapping layer (shared_network[0]) and actor/critic heads remain trainable to adapt to AirSim's 3D physics and reward structure."
     },
     "enabled": false,
     "source_policy_path": "models/PySimEnv_PPO_policy.zip",
@@ -130,7 +130,7 @@
     "_remarks": {
       "use_airsim": "Master on/off switch for AirSim bridge usage.",
       "ip": "AirSim RPC host IP address. Empty string resolves to 127.0.0.1 (localhost).",
-      "port": "AirSim RPC port (1–65535).",
+      "port": "AirSim RPC port (1-65535).",
       "timeout": "Connection timeout in seconds. Must be positive; validated by AirSimConfig.",
       "max_retries": "Maximum connection retry attempts before the bridge gives up. 0 means try once with no retries.",
       "health_check_interval": "Seconds between periodic health-check pings to the AirSim RPC server. Must be positive.",

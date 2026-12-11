@@ -145,7 +145,7 @@ def split_and_save(x_vals, y_vals, episode_ids, save_prefix, identity: DatasetId
     for name, episodes in (("train", train_episodes), ("val", val_episodes), ("test", test_episodes)):
         if len(episodes) == 0:
             print(f"WARNING: the {name} split has 0 episodes ({num_episodes} episodes in total). "
-                  f"Training will fail on it -- generate more episodes or change the fractions.")
+                  f"Training will fail on it. Generate more episodes or change the fractions.")
 
     # Write all splits to temporary files first, then rename, so a crash never
     # leaves a truncated split or a mix of old and new splits.

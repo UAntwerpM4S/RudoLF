@@ -179,7 +179,7 @@ def main():
         raise SystemExit(f"Dataset not found: {args.csv}")
     print(f"Checkpoint: {ckpt.resolve()}")
     predictor = SurrogatePredictor(str(ckpt))
-    print(f"Checkpoint ship: {predictor.ship_model} -- the dataset must be of the same ship.")
+    print(f"Checkpoint ship: {predictor.ship_model}. The dataset must be of the same ship.")
     if predictor.scenario != FULL_ENV:
         raise SystemExit(f"{ckpt} is a '{predictor.scenario.name}' checkpoint; this check needs a "
                          f"'{FULL_ENV.name}' (UA_full) checkpoint.")

@@ -1,10 +1,10 @@
 """
-check_rudder_sign.py -- which way does FH turn for a positive rudder command?
+check_rudder_sign.py: which way does FH turn for a positive rudder command?
 
 Reads a dataset CSV written by a sim_fh_dataset_generator variant (raw X row,
 3 targets, episode_id) and relates the stored rudder_action to the CHANGE of
 the yaw rate FH produced (delta_yaw_rate, the rudder's response). Yaw rate is
-counter-clockwise (to port) positive -- verified with check_sway_sign.py.
+counter-clockwise (to port) positive. This is verified with check_sway_sign.py.
 
     corr(rudder_action, delta_yaw_rate) > 0  -> a positive rudder_action turns the ship to PORT
     corr(rudder_action, delta_yaw_rate) < 0  -> a positive rudder_action turns the ship to STARBOARD
@@ -84,7 +84,7 @@ def main(argv=None):
         sent = "STARBOARD" if stored == "PORT" else "PORT"
         print(f"=> a positive command SENT TO FH turns the ship to {sent} (the generator negated the action).")
     if abs(corr_dr) < 0.2:
-        print("   (weak correlation -- treat with care)")
+        print("   (weak correlation, treat with care)")
 
 
 if __name__ == "__main__":

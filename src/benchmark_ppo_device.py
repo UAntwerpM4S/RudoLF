@@ -5,7 +5,7 @@ Time the torch-heavy parts of RudoLF training on CPU and CUDA:
    run_parallel_episodes does every env step ('rollout_device' decides where).
 2. One PPO update (SinglePPOAgent.train) on rollout_steps transitions ('device').
 3. Optional (--surrogate-preset): one UAntwerp surrogate prediction for a single
-   row, as UAntwerpSurrogate.step() does every SURROGATE_DT (now always CPU).
+   row, as UAntwerpSurrogate.step() does every SURROGATE_DT (always on CPU).
 
 Environment stepping is NOT included: compare these numbers with the time per
 iteration in your iteration log to see what share the policy takes at all.

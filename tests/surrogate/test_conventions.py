@@ -1,5 +1,5 @@
 """
-Regression tests for RudoLF's sign conventions -- no FH installation needed.
+Regression tests for RudoLF's sign conventions, no FH installation needed.
 
 Framework conventions (fw.ships.vessel_state, fw.dynamics.dynamics_model):
   * heading: 0 = East, counter-clockwise positive (ray_0 = bow, rays clockwise)

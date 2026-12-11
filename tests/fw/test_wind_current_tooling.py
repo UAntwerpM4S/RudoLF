@@ -16,7 +16,7 @@ import numpy as np
 ])
 def test_fh_validation_scripts_import(module):
     """
-    The FH validation scripts import without FH (they broke when a re-export was removed).
+    The FH validation scripts import without FH.
     """
 
     importlib.import_module(module)

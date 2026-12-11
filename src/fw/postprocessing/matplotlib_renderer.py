@@ -146,7 +146,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_error, episodes, colors,
                     signal_attr="cross_errors",
-                    title=f"Cross-track error – {ship_id}",
+                    title=f"Cross-track error - {ship_id}",
                     ylabel="Cross-track error",
                     ylim=(0, 45),
                 )
@@ -158,7 +158,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_ukc, episodes, colors,
                     signal_attr="ukc_measurements",
-                    title=f"UKC – {ship_id}",
+                    title=f"UKC - {ship_id}",
                     ylabel="UKC",
                     ylim=(0, 45),
                 )
@@ -167,7 +167,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_vel, episodes, colors,
                     signal_attr="velocities",
-                    title=f"Surge velocity – {ship_id}",
+                    title=f"Surge velocity - {ship_id}",
                     ylabel="Velocity",
                     ylim=None,
                 )
@@ -176,7 +176,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_thrust, episodes, colors,
                     signal_attr="thrust_actions",
-                    title=f"Thrust – {ship_id}",
+                    title=f"Thrust - {ship_id}",
                     ylabel="Thrust",
                     ylim=None,
                 )
@@ -312,7 +312,7 @@ class MatplotlibRenderer:
             )
 
         ax.set_title(
-            f"Trajectory – {ship_id}\n"
+            f"Trajectory - {ship_id}\n"
             f"mTEI={metrics.mTEI:.1f}  MTE={metrics.MTE:.1f}  avg R={metrics.avg_reward:.1f}"
         )
         ax.set_xlabel("X position")
@@ -399,7 +399,7 @@ class MatplotlibRenderer:
             t = normalized_time_axis(len(ep.rudder_actions))
             ax.plot(t, ep.rudder_actions, color=colors[i], alpha=0.2)
 
-        ax.set_title(f"Rudder actions – {ship_id}")
+        ax.set_title(f"Rudder actions - {ship_id}")
         ax.set_xlabel("Episode progress [%]")
         ax.set_ylabel("Rudder action")
         ax.set_xlim(0.0, 100.0)

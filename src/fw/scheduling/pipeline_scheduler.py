@@ -139,7 +139,7 @@ class PipelineScheduler(BaseScheduler):
                 profile = resolve_block_profile(block)
                 framework_config = block_framework_config(block, profile)
             except Exception:
-                continue        # reported by the block when it runs, as before
+                continue        # reported by the block when it runs
             specs[block.name] = check_block_wind_current(block, framework_config)
             check_block_dynamics_config(block, framework_config, profile.model)
 

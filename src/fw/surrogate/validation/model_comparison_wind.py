@@ -247,7 +247,7 @@ def _check_current(fh: FhSession, where: str) -> Tuple[float, float]:
     if speed > MAX_CURRENT_SPEED:
         raise WindTestSetupError(
             f"{where}: FH reports a current of {speed:.3f} m/s (> MAX_CURRENT_SPEED="
-            f"{MAX_CURRENT_SPEED}) -- the wind-only exercise should have current "
+            f"{MAX_CURRENT_SPEED}). The wind-only exercise should have current "
             f"disabled; check the .tab file."
         )
     return speed, direction
@@ -368,7 +368,7 @@ def derive_calibration(t_0: Tuple[float, float], t_90: Tuple[float, float],
         return abs(a[0] - b[0]) <= CAL_STEADY_TOL_SPEED * max(a[0], 1e-6) and abs(_wrap180(a[1] - b[1])) <= CAL_STEADY_TOL_DEG
     if same(t_0, t_90) and same(t_0, t_scale2) and same(t_0, t_zero):
         raise WindTestSetupError(
-            f"calibrate_wind_field: the wind-field transform has NO effect -- Rotation/Scale 0/1, 90/1, "
+            f"calibrate_wind_field: the wind-field transform has NO effect. Rotation/Scale 0/1, 90/1, "
             f"0/2 and 0/0 all give the same true wind ({t_0[0]:.3f} m/s @ {t_0[1]:.1f} deg)."
         )
     if s0 < CAL_MIN_BASE_SPEED:
@@ -390,7 +390,7 @@ def derive_calibration(t_0: Tuple[float, float], t_90: Tuple[float, float],
         )
     if t_zero[0] > CAL_ZERO_WIND_TOL:
         logger.warning(
-            "calibrate_wind_field: Scale=0 still leaves %.3f m/s of true wind -- FH_nowind is not "
+            "calibrate_wind_field: Scale=0 still leaves %.3f m/s of true wind. FH_nowind is not "
             "a clean no-wind reference.", t_zero[0],
         )
     # Heading is CCW and WindState angles CW, so a steady earth-fixed wind
@@ -400,7 +400,7 @@ def derive_calibration(t_0: Tuple[float, float], t_90: Tuple[float, float],
     if dir_dev > CAL_STEADY_TOL_DEG or abs(t_repeat[0] - s0) > CAL_STEADY_TOL_SPEED * s0:
         logger.warning(
             "calibrate_wind_field: true wind at Scale=1 changed from (%.3f m/s, %.2f deg) to "
-            "(%.3f m/s, %.2f deg) after %g s (ship heading changed %.2f deg meanwhile) -- the field is "
+            "(%.3f m/s, %.2f deg) after %g s (ship heading changed %.2f deg meanwhile). The field is "
             "not steady (or not uniform); see the logged min/max per run.",
             s0, d0, t_repeat[0], t_repeat[1], CAL_STEADY_CHECK_TIME, heading_change_deg,
         )
@@ -426,7 +426,7 @@ def _wind_session(start_x, start_y, start_heading_deg, v_init, thrust, ship_spec
         if initial == after:
             raise WindTestSetupError(
                 f"{where}: WindState is unchanged after WIND_WARMUP_TIME={WIND_WARMUP_TIME} s "
-                f"({after}) -- it still shows the wind from right after reset(). Increase "
+                f"({after}). It still shows the wind from right after reset(). Increase "
                 f"WIND_WARMUP_TIME."
             )
         _check_current(fh, where)
@@ -563,7 +563,7 @@ class UkcSource:
             scenario = getattr(model, "scenario", None)
             if not self.uses_ukc(label):
                 if scenario is not None and scenario.includes_ukc:
-                    print(f"UkcSource: {label} has no lookup CSV -- it gets FH's UKC.", flush=True)
+                    print(f"UkcSource: {label} has no lookup CSV, it gets FH's UKC.", flush=True)
                 continue
             try:
                 value = self.ukc(label, x, y)
@@ -639,7 +639,7 @@ def run_case(
                     or abs(ws - target_speed) > RUN_ABORT_SPEED_REL * target_speed):
                 raise WindTestSetupError(
                     f"{run_id}: true wind {ws:.2f} m/s @ {rel_actual:.1f} deg is far from the target "
-                    f"{target_speed:g} m/s @ {target_rel_deg:g} deg -- the wind-field transform did not "
+                    f"{target_speed:g} m/s @ {target_rel_deg:g} deg. The wind-field transform did not "
                     f"take effect for this run (Rotation={rotation:.1f}, Scale={scale:.3f})."
                 )
             if abs(_wrap180(rel_actual - target_rel_deg)) > RUN_DIR_TOL_DEG:
@@ -649,12 +649,12 @@ def run_case(
                 logger.warning("%s: actual true wind speed %.3f m/s vs target %.3f m/s", run_id, ws, target_speed)
         if UA_FULL_MAX_TRAINED_WIND_SPEED is not None and app_ws > UA_FULL_MAX_TRAINED_WIND_SPEED:
             print(f"{run_id}: apparent wind {app_ws:.2f} m/s is above UA_FULL_MAX_TRAINED_WIND_SPEED="
-                  f"{UA_FULL_MAX_TRAINED_WIND_SPEED} -- UA_full is extrapolating.", flush=True)
+                  f"{UA_FULL_MAX_TRAINED_WIND_SPEED}, UA_full is extrapolating.", flush=True)
 
         start = _fh_point(fh, 0.0)
         if _rays_hit(ray_env, start.x, start.y, start.heading):
-            msg = (f"{run_id}: start pose ({start.x:.2f}, {start.y:.2f}) is not in open water -- "
-                   f"at least one ray hits a bank within RAY_MAX_DISTANCE.")
+            msg = (f"{run_id}: start pose ({start.x:.2f}, {start.y:.2f}) is not in open water. "
+                   f"At least one ray hits a bank within RAY_MAX_DISTANCE.")
             if REQUIRE_OPEN_WATER_START:
                 raise WindTestSetupError(msg)
             print(msg, flush=True)
@@ -693,7 +693,7 @@ def run_case(
             if fh_cs > MAX_CURRENT_SPEED:
                 raise WindTestSetupError(
                     f"{run_id}: FH current {fh_cs:.3f} m/s at step {step_i} (> MAX_CURRENT_SPEED="
-                    f"{MAX_CURRENT_SPEED}) -- the wind-only exercise should have current disabled."
+                    f"{MAX_CURRENT_SPEED}). The wind-only exercise should have current disabled."
                 )
             # WindState updates at 1 Hz: on a change, recompute the true wind and each UA
             # model's apparent wind and hold them (as in UA_full's training data).
@@ -1018,7 +1018,7 @@ def plot_trajectories_for_speed(results: List[RunResult], base: Optional[RunResu
     """
 
     if plt is None:
-        print("plot: matplotlib not importable -- PNG skipped, CSVs written.", flush=True)
+        print("plot: matplotlib not importable, so PNG skipped and CSVs written.", flush=True)
         return
     fig, axes = _grid(len(results))
     boundary_xy = np.array(ray_env.polygon_shape.boundary.coords) if ray_env is not None else None
@@ -1649,11 +1649,11 @@ def _report(res: RunResult) -> None:
         print(f"{res.run_id}: hit MAX_STEPS before {TARGET_PATH_LENGTH} m.", flush=True)
     if res.domain_exit:
         print(f"{res.run_id}: FH left the training domain at step {res.domain_exit[0]} "
-              f"('{res.domain_exit[1]}') -- UA_* after that is extrapolation.", flush=True)
+              f"('{res.domain_exit[1]}'), UA_* after that is extrapolation.", flush=True)
     hits = {k: v for k, v in res.first_bank_hit.items() if v is not None}
     if hits:
-        print(f"{res.run_id}: banks within ray range (first step per model): {hits} -- "
-              f"no longer pure open water after that.", flush=True)
+        print(f"{res.run_id}: banks within ray range (first step per model): {hits}. "
+              f"No longer pure open water after that.", flush=True)
     misses = {k: v for k, v in res.ukc_misses.items() if v}
     if misses:
         print(f"{res.run_id}: own-position UKC lookup found nothing (FH's UKC used instead) for "
@@ -1799,9 +1799,9 @@ def _generate(start_x, start_y, start_heading_deg, exercise_path, wind_speeds, r
             summary_writer.writerow(row)
         summary_file.flush()
         plot_trajectories_for_speed([base], None, ray_env, WIND_OUTPUT_DIR / "wind_trajectories_0ms.png",
-                                    f"Trajectories vs. FH -- no wind, v0={speed:g} m/s, rudder 0")
+                                    f"Trajectories vs. FH: no wind, v0={speed:g} m/s, rudder 0")
         plot_lateral_for_speed([base], None, WIND_OUTPUT_DIR / "wind_lateral_0ms.png",
-                               "Lateral deviation from initial track -- no wind")
+                               "Lateral deviation from initial track: no wind")
 
         for ws in wind_speeds:
             results = []
@@ -1830,10 +1830,10 @@ def _generate(start_x, start_y, start_heading_deg, exercise_path, wind_speeds, r
             if results:
                 plot_trajectories_for_speed(
                     results, base, ray_env, WIND_OUTPUT_DIR / f"wind_trajectories_{ws:g}ms.png",
-                    f"Trajectories vs. FH -- open water, target wind {ws:g} m/s, v0={speed:g} m/s, rudder 0")
+                    f"Trajectories vs. FH: open water, target wind {ws:g} m/s, v0={speed:g} m/s, rudder 0")
                 plot_lateral_for_speed(
                     results, base, WIND_OUTPUT_DIR / f"wind_lateral_{ws:g}ms.png",
-                    f"Lateral deviation from initial track -- target wind {ws:g} m/s")
+                    f"Lateral deviation from initial track: target wind {ws:g} m/s")
     print(f"Wrote {summary_path}", flush=True)
 
     meta = {

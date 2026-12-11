@@ -1,5 +1,5 @@
 """
-check_model_conventions.py -- do all dynamics models follow the same conventions?
+check_model_conventions.py: do all dynamics models follow the same conventions?
 
 Every model (Fossen, Nomoto, UGent, the UA_* surrogates and FH) gets the SAME
 framework commands from the SAME start state, in open water and calm
@@ -123,10 +123,10 @@ def build_models(ship: ShipModel, spec, keep_lookup_env: bool) -> Dict[str, Call
         # Model scale, open water (no bank provider). Fossen/Nomoto's heuristic
         # full-scale coefficients are meaningless here (Nomoto hits the 1.0 m/s
         # surge limit within 2 s at any thrust), so only the B01 model runs.
-        print("B01: Fossen/Nomoto (heuristic full-scale coefficients), UA_* and UGent (Tripoli) -- skipped.")
+        print("B01: Fossen/Nomoto (heuristic full-scale coefficients), UA_* and UGent (Tripoli) -> skipped.")
         return {"UGentB01": lambda: UGentB01Surrogate(spec, {"ukc_percent": 379})}
     if ship != ShipModel.TRIPOLI_38:
-        print(f"{ship.name}: UGent and UA_* are Tripoli models -- skipped.")
+        print(f"{ship.name}: UGent and UA_* are Tripoli models -> skipped.")
         return factories
 
     from fw.dynamics.ugent_surrogate import UGentSurrogate
@@ -368,7 +368,7 @@ def main(argv=None) -> int:
     if args.u0 is None:
         args.u0 = U0 / B01_MODEL_SCALE ** 0.5 if model_scale else U0
     if model_scale and not args.no_fh:
-        print(f"{ship.name}: model-scale preset without an FH ship model -- FH skipped.")
+        print(f"{ship.name}: model-scale preset without an FH ship model -> FH skipped.")
         args.no_fh = True
     rudder = float(np.radians(args.rudder))
     start = VesselState(terminated=False, truncated=False, x=args.x, y=args.y,
