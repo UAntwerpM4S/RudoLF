@@ -199,7 +199,7 @@ class SurgeClipCounter:
 
         clipped = {label: n for label, n in self.counts.items() if n}
         if clipped:
-            logger.warning("%s: surge at the simulator's upper limit (%g m/s) in %s step(s) -- these models "
+            logger.warning("%s: surge at the simulator's upper limit (%g m/s) in %s step(s). These models "
                            "were clipped, FH is not (set model_comparison.SIM_SURGE_LIMITS to widen).",
                            run_id, self.limits[1], clipped)
 
@@ -224,7 +224,7 @@ def _note_models_skipped(labels) -> None:
 
     new = [label for label in labels if label not in _skip_warned]
     if new:
-        logger.warning("SHIP_MODEL=%s: no %s for this ship -- left out.", SHIP_MODEL.name, ", ".join(new))
+        logger.warning("SHIP_MODEL=%s: no %s for this ship, so it's left out.", SHIP_MODEL.name, ", ".join(new))
         _skip_warned.update(new)
 
 
@@ -470,12 +470,12 @@ def locate_point_at_distance(
                 print(
                     f"locate_point_at_distance: monotonicity spot-check "
                     f"failed near offset={mid:.3f} (target_distance="
-                    f"{target_distance}) -- measured_distance is not "
+                    f"{target_distance}). The measured_distance is not "
                     f"increasing with offset here (d_below={d_below:.3f}, "
                     f"d_mid={d_mid:.3f}, d_above={d_above:.3f}). The "
                     f"returned point still satisfies the distance "
                     f"tolerance, but may not be the point closest to the "
-                    f"bank at this distance -- treat this grid point's "
+                    f"bank at this distance. Treat this grid point's "
                     f"results with extra care.",
                     flush=True,
                 )
@@ -657,7 +657,7 @@ class FhSession:
         for hook in ("initial_propeller_rps", "initial_rudder_angle", "initial_wind_field_transform"):
             if not hasattr(self._bridge, hook):
                 raise RuntimeError(
-                    f"FhSession: FhSimBridge has no '{hook}' hook -- the installed "
+                    f"FhSession: FhSimBridge has no '{hook}' hook. The installed "
                     f"fw/simulators/fh_sim_bridge.py is an older version that would ignore it."
                 )
         self._bridge.initial_propeller_rps = float(_PROPELLER_RPS_SCALE * thrust)
@@ -695,7 +695,7 @@ class FhSession:
         if missing:
             raise RuntimeError(
                 f"FhSession: ship model {ship_model.name} needs {' and '.join(needed)} controls, but the "
-                f"exercise's ship has no {' / '.join(missing)} controls -- rudder and thrust would not "
+                f"exercise's ship has no {' / '.join(missing)} controls. The rudder and thrust would not "
                 f"be applied. Does the exercise ({getattr(self._bridge, 'exercise_path', '?')}) match SHIP_MODEL?"
             )
 
@@ -862,7 +862,7 @@ def _setup_geometry(seed_point: Tuple[float, float], log_prefix: str = "run_comp
     if cutoff_geom is None:
         print(
             f"{log_prefix}: no map cut-off segments available "
-            f"(PySimEnv.bank_segments) -- the bank_point cut-off check and the "
+            f"(PySimEnv.bank_segments). The bank_point cut-off check and the "
             f"near_cutoff training-domain check are disabled.",
             flush=True,
         )
@@ -872,7 +872,7 @@ def _setup_geometry(seed_point: Tuple[float, float], log_prefix: str = "run_comp
             raise RuntimeError(
                 f"seed_point={seed_point} projects onto a map cut-off edge "
                 f"(bank_point=({bank_point[0]:.3f}, {bank_point[1]:.3f}) is "
-                f"{cutoff_dist:.3f} m from it), not onto a real bank -- choose "
+                f"{cutoff_dist:.3f} m from it), not onto a real bank. Choose "
                 f"a seed_point closer to a real bank (see the start-point plot "
                 f"of the dataset generator: real banks blue, cut-offs red)."
             )
@@ -976,9 +976,9 @@ def _run_grid(ray_env, bank_point, perp_into_water, heading_deg, ship_spec, ref_
                 print(
                     f"SKIPPED {run_id}: FhSession construction failed at "
                     f"pos=({pos[0]:.3f}, {pos[1]:.3f}), heading_deg="
-                    f"{heading_deg:.3f} -- most likely too close to the bank "
-                    f"or otherwise outside the exercise's navigable area at "
-                    f"this speed/thrust. No CSV written for this point. "
+                    f"{heading_deg:.3f}, most likely because it's too close "
+                    f"to the bank or otherwise outside the exercise's navigable "
+                    f"area at this speed/thrust. No CSV written for this point. "
                     f"Original error: {exc}",
                     flush=True,
                 )
@@ -996,7 +996,7 @@ def _run_grid(ray_env, bank_point, perp_into_water, heading_deg, ship_spec, ref_
                 if issue is not None:
                     print(
                         f"run_comparison: {run_id} is OUTSIDE the dataset's "
-                        f"training domain (generator stop reason '{issue}') -- "
+                        f"training domain (generator stop reason '{issue}'). "
                         f"UA_* results at this point are extrapolation.",
                         flush=True,
                     )
@@ -1135,9 +1135,9 @@ def generate_trajectories(
             print(
                 f"SKIPPED trajectory at distance={distance}: FhSession "
                 f"construction failed at pos=({pos[0]:.3f}, {pos[1]:.3f}), "
-                f"heading_deg={heading_deg:.3f} -- most likely too close to "
-                f"the bank or otherwise outside the exercise's navigable "
-                f"area at this speed/thrust. No CSV written for this "
+                f"heading_deg={heading_deg:.3f}, most likely because it's "
+                f"too close to the bank or otherwise outside the exercise's "
+                f"navigable area at this speed/thrust. No CSV written for this "
                 f"distance. Original error: {exc}",
                 flush=True,
             )
@@ -1221,7 +1221,7 @@ def generate_trajectories(
                     f"generate_trajectories: distance={distance} hit "
                     f"max_steps={max_steps} before FH's own path reached "
                     f"target_distance={target_distance} (covered "
-                    f"{fh_path_length:.1f} m instead) -- FH may have "
+                    f"{fh_path_length:.1f} m instead). FH may have "
                     f"stalled (e.g. thrust too low to make headway). "
                     f"Trajectory written as-is, just shorter than requested.",
                     flush=True,
@@ -1233,7 +1233,7 @@ def generate_trajectories(
         if domain_exit is not None:
             exit_step, exit_reason = domain_exit
             print(
-                f"generate_trajectories: distance={distance} -- FH left the "
+                f"generate_trajectories: distance={distance}. FH left the "
                 f"dataset's training domain at step {exit_step} "
                 f"(t={exit_step * SURROGATE_DT:.1f} s, generator stop reason "
                 f"'{exit_reason}'); UA_* behaviour after that point is "
@@ -1277,7 +1277,7 @@ def _plot_trajectories(trajectories_by_distance, ray_env: PySimEnv, seed_point: 
     if plt is None:
         print(
             "_plot_trajectories: matplotlib is not importable in this "
-            "environment -- skipping the PNG. The per-distance trajectory "
+            "environment, so skipping the PNG. The per-distance trajectory "
             "CSVs in TRAJECTORY_OUTPUT_DIR were still written and can be "
             "plotted separately.",
             flush=True,
@@ -1287,7 +1287,7 @@ def _plot_trajectories(trajectories_by_distance, ray_env: PySimEnv, seed_point: 
     if not trajectories_by_distance:
         print(
             "_plot_trajectories: no distances produced a trajectory "
-            "(every FhSession construction failed) -- nothing to plot.",
+            "(every FhSession construction failed), so nothing to plot.",
             flush=True,
         )
         return
@@ -1337,7 +1337,7 @@ def _plot_trajectories(trajectories_by_distance, ray_env: PySimEnv, seed_point: 
         handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.0),
         ncol=len(labels), frameon=False,
     )
-    fig.suptitle(f"Model trajectories vs. FH -- seed_point={seed_point}, v={speed} m/s")
+    fig.suptitle(f"Model trajectories vs. FH: seed_point={seed_point}, v={speed} m/s")
     # Bottom margin for x labels plus the figure legend; wider hspace so row
     # titles do not collide with the x labels of the row above.
     fig.tight_layout(rect=(0, 0.09, 1, 0.95))
@@ -1351,8 +1351,8 @@ def _plot_trajectories(trajectories_by_distance, ray_env: PySimEnv, seed_point: 
         print(f"Wrote {png_path}", flush=True)
     except OSError as exc:
         print(
-            f"_plot_trajectories: failed to save {png_path} ({exc}) -- "
-            f"the trajectory CSVs above were already written successfully "
+            f"_plot_trajectories: failed to save {png_path} ({exc}). "
+            f"The trajectory CSVs above were already written successfully "
             f"and are unaffected; only this PNG is missing. If this "
             f"recurs, try a different OUTPUT_DIR (e.g. one that isn't "
             f"inside a OneDrive-synced or antivirus-scanned folder) or "
@@ -1402,8 +1402,7 @@ def diagnose_fh_initialization() -> None:
         "diagnose_fh_initialization: PySimEnv.reset() SUCCEEDED in this "
         "process. If run_comparison()'s FhSession still fails with the "
         "os2_body error after this succeeds, something in FhSession's "
-        "own construction is the difference after all, despite round 3's "
-        "argument-for-argument trace -- worth a closer side-by-side look. "
+        "own construction is the difference. Compare both side by side. "
         "If THIS call itself failed instead, the cause is outside this "
         "script's code entirely.",
         flush=True,

@@ -1295,7 +1295,7 @@ def run_simulation(sim_config: SimConfig, sim_setup: SimSetup) -> SimSetup:
             warmed_wind = (ship_interface.getWindState().Speed, ship_interface.getWindState().Direction)
             if warmed_wind == settled_wind:
                 error_msg = (f"WindState unchanged after WIND_WARMUP_TIME={WIND_WARMUP_TIME} s "
-                             f"({warmed_wind}): still the exercise default -- increase WIND_WARMUP_TIME.")
+                             f"({warmed_wind}): still the exercise default. Increase WIND_WARMUP_TIME.")
                 print(error_msg)
                 sim_setup.output.status = "FAILED"
                 sim_setup.output.info["error"] = error_msg
@@ -1915,10 +1915,10 @@ def collect_supervised_dataset(
                            "segments to sail along.")
     if bank_fraction > 0 and band_min <= MIN_BANK_DISTANCE:
         print(f"Warning: bank_band starts at {band_min} m, at or below MIN_BANK_DISTANCE "
-              f"({MIN_BANK_DISTANCE} m) -- such starts end immediately as start_bank.")
+              f"({MIN_BANK_DISTANCE} m). Such starts end immediately as start_bank.")
     if bank_fraction > 0 and band_max > RAY_MAX_DISTANCE:
         print(f"Warning: bank_band ends at {band_max} m, beyond the ray range "
-              f"({RAY_MAX_DISTANCE} m) -- the model cannot see a bank that far away.")
+              f"({RAY_MAX_DISTANCE} m). The model cannot see a bank that far away.")
 
     # Independent seed streams; spawn(5)[:4] equals spawn(4), keeping older runs reproducible.
     if seed is not None:

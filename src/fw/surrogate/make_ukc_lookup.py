@@ -319,7 +319,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                  representative)
         if representative:
             logger.info("  (full_env: the UKC of every lookup varies with the tide of the recorded episode; "
-                        "wind and current are not evaluated -- the grid keeps real rows, like the full CSV.)")
+                        "wind and current are not evaluated. The grid keeps real rows, like the full CSV.)")
 
     if representative:
         t0 = time.perf_counter()

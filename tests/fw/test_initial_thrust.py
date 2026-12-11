@@ -514,7 +514,7 @@ def test_explicit_and_fixed_thrust_win_over_the_derived_thrust():
 def _b01_surrogate(ukc_percent):
     """
     UGent B01 surrogate at a tested UKC [%], and the B01 specifications. Tested
-    at the dynamics level: the rudi_work envs refuse ShipModel.B01.
+    at the dynamics level: the full-scale envs refuse ShipModel.B01.
     """
 
     from fw.dynamics.ugent_b01_surrogate import UGentB01Surrogate

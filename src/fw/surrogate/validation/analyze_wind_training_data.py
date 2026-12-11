@@ -138,7 +138,7 @@ def main():
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
-        print("\nmatplotlib not available -- no PNG.")
+        print("\nmatplotlib not available, no PNG.")
         return
     fig, axes = plt.subplots(2, 2, figsize=(13, 8))
     centers = 0.5 * (DIR_BINS[:-1] + DIR_BINS[1:])

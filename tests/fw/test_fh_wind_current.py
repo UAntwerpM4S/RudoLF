@@ -307,8 +307,8 @@ def test_every_episode_gets_its_own_wind(tmp_path, monkeypatch):
 
 def test_rewind_warm_up_reaches_the_environment_update(tmp_path, monkeypatch):
     """
-    With the 1.0 s warm-up after a rewind the probe saw the previous transform
-    (FH run of 2026-11-05); REWIND_WIND_WARMUP_TIME must pass the first update.
+    A 1.0 s warm-up after a rewind ends before FH's first environment update, so
+    the probe sees the previous transform; REWIND_WIND_WARMUP_TIME must pass it.
     """
 
     monkeypatch.setattr(FhSimBridge, "REWIND_WIND_WARMUP_TIME", 1.0)

@@ -126,7 +126,7 @@ def _warn_if_model_name_looks_non_airsim(model_path: Path) -> None:
         return
     logger.warning(
         "Model '%s' does not look like an AirSimEnv-trained policy. "
-        "run_inference.py now targets UE5/AirSimEnv inference only; "
+        "run_inference.py handles UE5/AirSimEnv inference only; "
         "use run_visualise_models.py for framework-model replay.",
         model_path.name,
     )

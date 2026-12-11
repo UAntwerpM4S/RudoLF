@@ -398,7 +398,7 @@ def test_mark_weights_changed_covers_writes_torch_does_not_track():
 
 def test_learn_runs_for_an_agent_without_rollout_device(tmp_path):
     """
-    An agent built without rollout_device (e.g. via __new__ in older code) still gets
+    An agent built without rollout_device (e.g. via __new__) still gets
     through learn()'s logging; it falls back to device.
     """
 

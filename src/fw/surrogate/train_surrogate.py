@@ -145,7 +145,7 @@ def evaluate(
             "evaluate() was given an empty loader (0 samples). This usually "
             "means your episode-level train/val/test split produced a split "
             "with too few episodes for its fraction to round up to >=1 "
-            "(int(fraction * num_episodes) == 0) -- common when smoke-testing "
+            "(int(fraction * num_episodes) == 0). Common when smoke-testing "
             "with a small --samples count and a low simulation success rate. "
             "Generate more episodes, or adjust the split fractions, rather "
             "than silently dividing by zero below."
@@ -394,7 +394,7 @@ def make_dataloaders(train_file: PathOrPaths, val_file: PathOrPaths, test_file: 
                                                     ("min_episode_time", min_episode_time)) if v is not None)
         raise ValueError(
             f"The {' and '.join(empty)} split{'s have' if len(empty) > 1 else ' has'} 0 samples"
-            + (f" after the row filters ({filters}) -- or the file itself has no rows. Relax the "
+            + (f" after the row filters ({filters}) or the file itself has no rows. Relax the "
                f"filters, or check the files."
                if filters else
                ". The episode-level split probably gave it no episodes (too few episodes for its "
@@ -745,7 +745,7 @@ def main(argv=None):
                                                    x_mean, x_std, y_mean, y_std),
                                 batch_size=args.batch_size, shuffle=False)
             if _num_samples(loader) == 0:
-                print(f"\nTest file {test_file}: 0 rows (after the row filters) -- not evaluated.")
+                print(f"\nTest file {test_file}: 0 rows after the row filters, not evaluated.")
                 continue
             file_loss, file_mae = evaluate(model, loader, device, y_mean, y_std, loss_fn)
             print(f"\nTest file {test_file} ({_num_samples(loader)} rows)")

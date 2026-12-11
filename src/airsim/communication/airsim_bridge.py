@@ -142,7 +142,7 @@ def is_ue5_reachable(ip: str = "", port: int = 41451, timeout: float = 2.0) -> b
         return False
 
 
-# -- AirSimBridge --
+# AirSimBridge
 
 
 class AirSimBridge:
@@ -183,7 +183,7 @@ class AirSimBridge:
             logger.info("AirSim bridge disabled via config (use_airsim=False).")
             return
 
-        # -- Step 1: lightweight port probe --
+        # Step 1: lightweight port probe
         if not is_ue5_reachable(
             self.config.ip, self.config.port, timeout=self.config.timeout
         ):
@@ -194,7 +194,7 @@ class AirSimBridge:
             )
             return
 
-        # -- Step 2: import cosysairsim --
+        # Step 2: import cosysairsim
         try:
             import cosysairsim as airsim
 
@@ -203,7 +203,7 @@ class AirSimBridge:
             logger.warning("cosysairsim package not installed - bridge disabled.")
             return
 
-        # -- Step 3: connect with retry + exponential backoff --
+        # Step 3: connect with retry + exponential backoff
         self._connect_with_retry(airsim)
 
     def _connect_with_retry(self, airsim) -> None:
@@ -255,7 +255,7 @@ class AirSimBridge:
             self.config.resolved_ip, self.config.port, attempts, last_error,
         )
 
-    # -- Properties --
+    # Properties
 
     @property
     def is_connected(self) -> bool:
@@ -315,7 +315,7 @@ class AirSimBridge:
 
         return self._controls
 
-    # -- Health check --
+    # Health check
 
     def health_check(self) -> bool:
         """
@@ -370,7 +370,7 @@ class AirSimBridge:
             return self.health_check()
         return True
 
-    # -- Control methods --
+    # Control methods
 
     def set_controls(self, controls: Any) -> None:
         """

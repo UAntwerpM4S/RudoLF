@@ -1,5 +1,5 @@
 """
-diagnose_splits.py -- check train/val/test .npz splits for problems that
+diagnose_splits.py: check train/val/test .npz splits for problems that
 make val loss diverge from train loss.
 
 Reports, per encoded input feature and per target:
@@ -108,10 +108,10 @@ def main(argv=None):
           f"(data: {identity.scenario}, {identity.ship_model}; model scenario={scenario.name}, "
           f"env_encoding={a.env_encoding})")
     if len(xtr) == 0:
-        raise SystemExit("The train split is empty -- nothing to compare against.")
+        raise SystemExit("The train split is empty, nothing to compare against.")
     for name, arr in (("val", xva), ("test", xte)):
         if len(arr) == 0:
-            print(f"!! the {name} split is EMPTY -- training will fail on it; it is skipped below.")
+            print(f"!! the {name} split is EMPTY, so training will fail on it. It is skipped below.")
 
     for name, arr in (("train X", xtr), ("val X", xva), ("test X", xte),
                       ("train Y", ytr), ("val Y", yva), ("test Y", yte)):
@@ -123,10 +123,10 @@ def main(argv=None):
     report("TARGETS", list(TARGET_NAMES), ytr, {"val": yva, "test": yte})
 
     print("\nHow to read this:")
-    print(" * CONSTANT IN TRAIN: the old code divided this by ~1e-8. Any value")
-    print("   different from the train constant in val/test exploded the loss.")
+    print(" * CONSTANT IN TRAIN: normalized with std 1.0 (dataset.STD_FLOOR). Any")
+    print("   val/test value different from the train constant is unseen in train.")
     print(" * max|z| >> 5 or out% > a few %: val/test cover conditions train never")
-    print("   saw (distribution shift). No regularisation fixes that -- the data")
+    print("   saw (distribution shift). No regularisation fixes that. The data")
     print("   generation / episode split needs to cover those conditions.")
 
 

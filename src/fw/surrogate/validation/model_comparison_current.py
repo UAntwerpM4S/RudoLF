@@ -233,7 +233,7 @@ def restore_xmls(original: Dict[Path, bytes]) -> List[str]:
             errors.append(f"{path}: {exc!r}")
     if errors:
         print("!! Could not restore <timeStart> in: " + "; ".join(errors)
-              + f" -- the original files are in {_backup_dir()}", file=sys.stderr, flush=True)
+              + f". The original files are in {_backup_dir()}", file=sys.stderr, flush=True)
     else:
         print("Restored the original current/tide XMLs (<timeStart> "
               + ", ".join(f"{p.name}={_time_start_text(r)}" for p, r in original.items()) + ")", flush=True)
@@ -253,7 +253,7 @@ def recover_stale_backup() -> None:
         return
     index = json.loads(index_path.read_text())
     original = {Path(target): (bdir / name).read_bytes() for name, target in index.items()}
-    print(f"Found {bdir} from a previous run that did not finish cleanly -- restoring the XMLs from it.",
+    print(f"Found {bdir} from a previous run that did not finish cleanly. Restoring the XMLs from it.",
           flush=True)
     if restore_xmls(original):
         raise CurrentTestSetupError(f"Could not restore the XMLs from {bdir}; restore them by hand first.")
@@ -369,12 +369,12 @@ def calibrate_current(start_x, start_y, start_heading_deg, v_init, thrust, ship_
     if vmax - vmin < CAL_MIN_SPREAD:
         raise CurrentTestSetupError(
             f"calibrate_current: the current at the start pose hardly changes with timeStart "
-            f"({vmin:.3f}-{vmax:.3f} m/s over {len(scan)} values) -- simexe may not re-read the XMLs per "
+            f"({vmin:.3f}-{vmax:.3f} m/s over {len(scan)} values). Simexe may not re-read the XMLs per "
             f"session, or the exercise does not use them.")
     if vmax < CAL_MIN_CURRENT:
         raise CurrentTestSetupError(
             f"calibrate_current: the strongest current at the start pose is {vmax:.3f} m/s "
-            f"(< {CAL_MIN_CURRENT}) -- wrong exercise (no current) or timeStart has no effect.")
+            f"(< {CAL_MIN_CURRENT}). Either the exercise has no current or timeStart has no effect.")
     targets = (list(CURRENT_SPEED_TARGETS) if CURRENT_SPEED_TARGETS
                else [f * vmax for f in CURRENT_LEVEL_FRACTIONS])
     if len(targets) > len(scan):
@@ -1282,7 +1282,7 @@ def _generate(start_x, start_y, start_heading_deg, exercise_path, exercise_path_
             if lv_results:
                 _check_fh_directions(lv_results, bases)
                 plot_paths_for_level(lv_results, bases, CURRENT_OUTPUT_DIR / f"current_paths_{lv.name}.png",
-                                     f"Paths vs. FH -- current {lv.speed:.2f} m/s (timeStart {lv.time_start} s), "
+                                     f"Paths vs. FH: current {lv.speed:.2f} m/s (timeStart {lv.time_start} s), "
                                      f"v0={speed:g} m/s, rudder 0, no wind")
     print(f"Wrote {CURRENT_OUTPUT_DIR / SUMMARY_NAME}", flush=True)
 

@@ -85,7 +85,7 @@ def test_every_shipped_spec_loads(spec_file, caplog):
 
 def test_ua_full_spec_resolves_myzako_full():
     """
-    The reported bug: ua_full_fh_pipeline.json's first block uses myzako_full.
+    ua_full_fh_pipeline.json's first block uses myzako_full.
     """
 
     cfg = _resolved(str(SPEC_DIR / "ua_full_fh_pipeline.json"))

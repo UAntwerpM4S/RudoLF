@@ -1,5 +1,5 @@
 """
-resolve_wind_current: the agreed OK / warning / error matrix per dynamics model
+resolve_wind_current: the OK / warning / error matrix per dynamics model
 and environment, legacy keys, and that the settings are never changed.
 """
 

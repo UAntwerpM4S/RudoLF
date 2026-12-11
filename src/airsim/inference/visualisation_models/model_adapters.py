@@ -440,7 +440,7 @@ def _animate_framework_state(
         return target_motion_state, target_actuator_state
 
     if not vehicle_object_name and not use_kinematics_in_ue5 and bridge.is_connected:
-        # Optional prefetch; on failure set_pose() gets _current_pose=None, as before.
+        # Optional prefetch; on failure set_pose() gets _current_pose=None.
         # noinspection PyBroadException
         try:
             _prefetched_pose = bridge.get_vehicle_pose()

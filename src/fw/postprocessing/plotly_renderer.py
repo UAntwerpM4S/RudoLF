@@ -57,7 +57,7 @@ class PlotlyRenderer:
         fig = make_subplots(
             rows=4, cols=n_ships,
             subplot_titles=[
-                f"{metric} – {sid}"
+                f"{metric} - {sid}"
                 for metric in ["Trajectory", "Cross-track error", "Rudder", "UKC"]
                 for sid in ship_ids
             ],
