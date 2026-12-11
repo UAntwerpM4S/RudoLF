@@ -246,7 +246,7 @@ class SACAgent(BaseAgent):
                 total_timesteps=self.total_time_steps,
                 callback=eval_callback,
                 log_interval=self.log_interval,
-                progress_bar=True,
+                progress_bar=False,
             )
         finally:
             eval_env.close()

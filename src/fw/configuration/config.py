@@ -107,10 +107,10 @@ DEFAULT_HYPERPARAMETERS = {
         'target_entropy': "auto",       # -dim(action_space)
         'eval_frequency': 10000,
         'num_envs': 1,
-        'total_time_steps': 200000,
+        'total_time_steps': 1000000,
         'log_interval': 4,              # episodes between SB3 logs
         'buffer_size': 1_000_000,
-        'learning_starts': 100,         # random-action steps before learning starts
+        'learning_starts': 1000,         # random-action steps before learning starts
         'batch_size': 256,
         'tau': 0.005,
         'train_freq': 1,
@@ -208,7 +208,7 @@ CONFIG_PARAMETERS = {
     'target_pos': DEFAULT_FRAMEWORK_TARGET_POS, # (-1559.0, 11990.0)
     'overall_contour': "env_Sche_no_scale.csv",
     'depth_contour': "env_Sche_250cm_no_scale.csv",
-    'trajectory': "trajectory_points_no_scale.csv",
+    'trajectory': "trajectory_points_no_scale_bends.csv",
     # UAntwerp surrogate (Model.UANTWERP). "preset" (fw/surrogate/presets.py) is
     # {tripoli,myzako}_{clean,confined,full}: clean = open water, confined = UKC
     # lookup, full = UKC + wind + current lookup (.csv.gz). Optional overrides:
@@ -239,7 +239,7 @@ CONFIG_PARAMETERS = {
                 "heading_alignment": -0.5,
                 "cross_track": -0.05,
                 "rudder_change": -0.4,
-                "rudder_angle": -0.05,
+                "rudder_angle": -0.075,
                 "thrust_change": 0.0,
             },
         },
@@ -251,7 +251,7 @@ CONFIG_PARAMETERS = {
                 "heading_alignment": -0.5,
                 "cross_track": -0.05,
                 "rudder_change": -0.4,
-                "rudder_angle": -0.05,
+                "rudder_angle": -0.075,
                 "thrust_change": 0.0,
             },
         },

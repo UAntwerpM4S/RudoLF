@@ -1715,6 +1715,7 @@ class PySimEnv(BaseEnv):
         current_chkp_idx = self.checkpoint_index
         prev_chkp_idx = max(0, current_chkp_idx - 1)
         next_chkp_idx = current_chkp_idx + 1
+        next2_chkp_idx = current_chkp_idx + 2
 
         # Checkpoint positions
         prev_chkp_pos = self.checkpoints[prev_chkp_idx]['pos']
@@ -1730,6 +1731,13 @@ class PySimEnv(BaseEnv):
             multiplier = next_chkp_idx - (len(self.checkpoints) - 1)
             next_chkp_pos = self.checkpoints[len(self.checkpoints) - 1]['pos'] + 2 * multiplier * self.direction_last_path
 
+        if next2_chkp_idx <= len(self.checkpoints) - 1:
+            next2_chkp_pos = self.checkpoints[next2_chkp_idx]['pos']
+        else:
+            multiplier = next2_chkp_idx - (len(self.checkpoints) - 1)
+            next2_chkp_pos = self.checkpoints[len(self.checkpoints) - 1]['pos'] + 2 * multiplier * self.direction_last_path
+
+
         # Distances to checkpoints
         norm_distance = self._logarithmic_scaling(
             value=float(np.linalg.norm(self.ship_pos - current_chkp_pos)),
@@ -1740,6 +1748,11 @@ class PySimEnv(BaseEnv):
             value=float(np.linalg.norm(self.ship_pos - next_chkp_pos)),
             value_range=(0, 2 * MAX_CHECKPOINTS_DISTANCE),
             half_value=1.5 * CHECKPOINTS_DISTANCE)
+
+        norm_next2_distance = self._logarithmic_scaling(
+            value=float(np.linalg.norm(self.ship_pos - next2_chkp_pos)),
+            value_range=(0, 3 * MAX_CHECKPOINTS_DISTANCE),
+            half_value=2.5 * CHECKPOINTS_DISTANCE)
 
         # Cross-track error (normalized, signed)
         norm_cross_error = self._logarithmic_scaling(
@@ -1783,6 +1796,20 @@ class PySimEnv(BaseEnv):
             0.0
         )
 
+        # To next checkpoint
+        heading_error3 = self._calculate_heading_error(
+            self._safe_heading_from_vector(next2_chkp_pos - self.ship_pos),
+            self.phys_sim.state.heading,
+            0.0
+        )
+
+        # Parallel to the line from the previous to the next checkpoint
+        heading_error_parallel3 = self._calculate_heading_error(
+            self._safe_heading_from_vector(next2_chkp_pos - prev_chkp_pos),
+            self.phys_sim.state.heading,
+            0.0
+        )
+
         # LOS guidance error
         los_heading_error = self._calculate_heading_error(
             self.los_guidance_heading(),
@@ -1805,8 +1832,10 @@ class PySimEnv(BaseEnv):
             [norm_cross_error],                     # Normalized cross-track error
             [heading_error / np.pi],                # Heading error to current checkpoint
             [heading_error2 / np.pi],               # Heading error to next checkpoint
+            #[heading_error3 / np.pi],               # Heading error to next checkpoint
             [heading_error_parallel / np.pi],       # Heading error, parallel to current segment
             [heading_error_parallel2 / np.pi],      # Heading error, parallel to previous-to-next line
+            #[heading_error_parallel3 / np.pi],      # Heading error, parallel to previous-to-next line
             norm_rudder,                            # Actual rudder angle
             los_heading_error / np.pi,              # Optimal LOS guidance
             norm_thrust,                            # Actual thrust
@@ -1814,7 +1843,10 @@ class PySimEnv(BaseEnv):
 
         if self.observe_target_speed:
             # Same scale as the surge feature, so the two compare directly.
-            obs = np.hstack([obs, np.clip(self.target_speed / self._surge_cap(), -1.0, 1.0)])
+            obs = np.hstack([obs, np.clip((self.target_speed - self.phys_sim.state.u) / self._surge_cap(), -1.0, 1.0)])
+
+        #print(1, norm_velocities, np.clip(self.target_speed / self._surge_cap()))
+        #print(2, self.phys_sim.state.u, self.target_speed)
 
         if self.wind_current.obs_dim:
             obs = np.hstack([obs, self._wind_current_features()])
@@ -1868,6 +1900,7 @@ class PySimEnv(BaseEnv):
             self.previous_action = self.performed_action.copy()
             self.previous_ship_pos = self.ship_pos.copy()
             self.previous_heading = self.phys_sim.state.heading
+            self.previous_u = self.phys_sim.state.u
 
             self.phys_sim.step(action, self.enable_smoothing, self.enable_rudder_angle_scaling)
             self._agent_state = self.phys_sim.state
@@ -1955,6 +1988,7 @@ class PySimEnv(BaseEnv):
         max_thrust_change = self.ship.specifications.max_thrust_rate * self.time_step / self.ship.specifications.max_thrust 
 
         reward = self.reward_calculator.calculate_reward(
+            previous_velocity=self.previous_u,
             velocity=velocity,
             target_velocity=target_velocity,
             heading_error=heading_error,

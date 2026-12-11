@@ -13,7 +13,7 @@ class Reward:
         "heading_alignment": -0.5,
         "cross_track": -0.05,
         "rudder_change": -0.4,
-        "rudder_angle": -0.05,
+        "rudder_angle": -0.075,
         "thrust_change": 0.0,
     }
 
@@ -59,7 +59,7 @@ class Reward:
         }
 
     @staticmethod
-    def r_forward(velocity: float, target_velocity: float, **_: float) -> float:
+    def r_forward(previous_velocity, velocity: float, target_velocity: float, **_: float) -> float:
         """
         Normalized speed deviation |target - velocity| / target (0 if target is 0).
 
@@ -69,7 +69,12 @@ class Reward:
         if target_velocity == 0:
             return 0.0
 
-        return abs(target_velocity - velocity) / target_velocity
+        #print(target_velocity, velocity - previous_velocity)
+
+        u_improvement = abs(target_velocity - previous_velocity) - abs(target_velocity - velocity)
+
+        reward = (30 if u_improvement >= 0 else 50) * u_improvement
+        return -reward + abs(target_velocity - velocity) / target_velocity
 
     @staticmethod
     def r_heading_alignment(heading_error: float, **_: float) -> float:
@@ -108,7 +113,7 @@ class Reward:
         and p = 4 above.
         """
 
-        return (abs(rudder_angle) / 0.2) ** (2 if abs(rudder_angle) < 0.2 else 4)
+        return (abs(rudder_angle) / 0.33) ** (2 if abs(rudder_angle) < 0.33 else 4)
 
     def r_thrust_change(self, thrust_change: float, max_thrust_change: float, **_: float) -> float:
         """
@@ -145,6 +150,7 @@ class Reward:
 
     def calculate_reward(
         self,
+        previous_velocity: float,
         velocity: float,
         target_velocity: float,
         heading_error: float,
@@ -162,6 +168,7 @@ class Reward:
 
         reward = 0.0
         component_inputs = {
+            "previous_velocity": previous_velocity,
             "velocity": velocity,
             "target_velocity": target_velocity,
             "heading_error": heading_error,
