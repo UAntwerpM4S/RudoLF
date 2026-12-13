@@ -162,11 +162,13 @@ if __name__ == "__main__" or __name__ == "fw.main":
             patience=4,
             max_time_steps=1350,
         ),
+        # LunarLander: mean episode return over the last 20 episodes (not the
+        # mean reward per step); 200 is the usual "solved" level. One iteration
+        # is one PPO update of >= 2048 steps, so 300 iterations ~ 600k steps.
         lunar_env_name: StopCondition(
-            stop_criterion=Criterion.TARGET_REWARD_AND_LOSS,
-            target_reward=0.20,
-            target_loss=0.8,
-            patience=1,
+            stop_criterion=Criterion.TARGET_REWARD,
+            target_reward=200.0,
+            patience=4,
             max_time_steps=300,
         ),
         py_sim_colav_env_name: StopCondition(

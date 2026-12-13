@@ -149,13 +149,31 @@ AIRSIM_HYPERPARAMETER_OVERRIDES = {
     },
 }
 
+# LunarLander only (env type_name "LunarLander", when all envs of a run are LunarLander); shipping envs are not affected.
+# Settings of the SB3 run that trained LunarLander stably (gamma 0.99, lr 3e-4,
+# 2048 steps per update), plus return-based reward scaling for LunarLander's
+# +-100 rewards, and best/stop judged on the mean episode return.
+LUNAR_LANDER_ENV_NAME = "LunarLander"
+LUNAR_LANDER_HYPERPARAMETER_OVERRIDES = {
+    PPO_POLICY_NAME: {
+        'learning_rate': 3e-4,
+        'gamma': 0.99,
+        'clip_range': 0.2,
+        'num_envs': 1,
+        'steps_per_update': 2048,       # collect whole episodes until >= 2048 steps
+        'scale_rewards': True,          # divide by running std of the discounted return
+        'episode_return_metric': True,  # best save / stop on the mean episode return
+        'episode_return_window': 20,    # ... over the last 20 episodes
+    },
+}
+
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander".
-    'env_type': ["PySimEnv"],
+    'env_type': ["LunarLander"],
     'profile': "default_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"
-    'action': "train",  # Valid action values: "train", "visualize", "evaluate_reward"
+    'action': "visualize",  # Valid action values: "train", "visualize", "evaluate_reward"
     'log_level': "INFO",  # Valid: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
     # Wind and current (fw.configuration.wind_current), three independent settings:
     #   observe_wind/observe_current: "off" (no slots), "zeros" (2 slots, always 0),
@@ -176,7 +194,7 @@ CONFIG_PARAMETERS = {
     },
     'enable_ukc_check': True,
     'enable_bank_collision_check': True,
-    'visualize_best_trained': False,
+    'visualize_best_trained': True,
     'viz_mode': VisualizationMode.COMPLEX,
     'start_pos': DEFAULT_FRAMEWORK_SHIP_POS,    # (2245.0, -47.0)
     'target_pos': DEFAULT_FRAMEWORK_TARGET_POS, # (-1559.0, 11990.0)
@@ -236,7 +254,8 @@ CONFIG_PARAMETERS = {
 def get_hyperparameters(agent_name, env_name=None):
     """
     Return a copy of DEFAULT_HYPERPARAMETERS[agent_name]; for "AirSimEnv" the
-    AIRSIM_HYPERPARAMETER_OVERRIDES are applied on top.
+    AIRSIM_HYPERPARAMETER_OVERRIDES and for "LunarLander" the
+    LUNAR_LANDER_HYPERPARAMETER_OVERRIDES are applied on top.
 
     Raises:
         ValueError: For an unknown agent name.
@@ -246,6 +265,8 @@ def get_hyperparameters(agent_name, env_name=None):
         params = DEFAULT_HYPERPARAMETERS[agent_name].copy()
         if env_name == "AirSimEnv":
             params.update(AIRSIM_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
+        elif env_name == LUNAR_LANDER_ENV_NAME:
+            params.update(LUNAR_LANDER_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
         return params
     except KeyError:
         raise ValueError(f"Unknown agent type: {agent_name}")
