@@ -149,6 +149,25 @@ AIRSIM_HYPERPARAMETER_OVERRIDES = {
     },
 }
 
+# LunarLander only (env type_name "LunarLander", when all envs of a run are LunarLander); shipping envs are not affected.
+# Settings of the SB3 run that trained LunarLander stably (gamma 0.99, lr 3e-4,
+# 2048 steps per update), plus return-based reward scaling for LunarLander's
+# +-100 rewards, and best/stop judged on the mean episode return.
+LUNAR_LANDER_ENV_NAME = "LunarLander"
+LUNAR_LANDER_HYPERPARAMETER_OVERRIDES = {
+    PPO_POLICY_NAME: {
+        'learning_rate': 3e-4,
+        'gamma': 0.99,
+        'clip_range': 0.2,
+        'num_envs': 1,
+        'steps_per_update': 2048,       # collect whole episodes until >= 2048 steps
+        'scale_rewards': True,          # divide by running std of the discounted return
+        'episode_return_metric': True,  # judge on episode returns: best save on the current
+                                        # iteration (before its update), stop/log on ...
+        'episode_return_window': 20,    # ... the mean over the last 20 episodes
+    },
+}
+
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander".
@@ -236,7 +255,8 @@ CONFIG_PARAMETERS = {
 def get_hyperparameters(agent_name, env_name=None):
     """
     Return a copy of DEFAULT_HYPERPARAMETERS[agent_name]; for "AirSimEnv" the
-    AIRSIM_HYPERPARAMETER_OVERRIDES are applied on top.
+    AIRSIM_HYPERPARAMETER_OVERRIDES and for "LunarLander" the
+    LUNAR_LANDER_HYPERPARAMETER_OVERRIDES are applied on top.
 
     Raises:
         ValueError: For an unknown agent name.
@@ -246,6 +266,8 @@ def get_hyperparameters(agent_name, env_name=None):
         params = DEFAULT_HYPERPARAMETERS[agent_name].copy()
         if env_name == "AirSimEnv":
             params.update(AIRSIM_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
+        elif env_name == LUNAR_LANDER_ENV_NAME:
+            params.update(LUNAR_LANDER_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
         return params
     except KeyError:
         raise ValueError(f"Unknown agent type: {agent_name}")

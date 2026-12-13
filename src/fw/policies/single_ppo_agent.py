@@ -10,6 +10,7 @@ import numpy as np
 import logging
 
 from pathlib import Path
+from collections import deque
 from typing import Optional, Tuple, Union
 from fw.policies.ppo_policy import PPOPolicy
 from fw.policies.base_ppo_agent import BasePPOAgent
@@ -42,7 +43,19 @@ class SinglePPOAgent(BasePPOAgent):
     MINIMUM_TRAINABLE_TRAJECTORY_LENGTH = 2
     MAX_CONSECUTIVE_UNTRAINABLE_AIRSIM_BATCHES = 25
 
-    def __init__(self, profile: Optional[VesselProfile] = None, *args, **kwargs):
+    # Clip of the scaled reward (as SB3 VecNormalize's clip_reward).
+    SCALED_REWARD_CLIP = 10.0
+
+    def __init__(
+        self,
+        profile: Optional[VesselProfile] = None,
+        *args,
+        steps_per_update: Optional[int] = None,
+        scale_rewards: bool = False,
+        episode_return_metric: bool = False,
+        episode_return_window: int = 20,
+        **kwargs,
+    ):
         """
         Initialize the PPO agent.
 
@@ -50,15 +63,57 @@ class SinglePPOAgent(BasePPOAgent):
             profile: Profile used for training or visualization. When None,
                 profile-dependent initialization and action adaptation are skipped.
             *args: Positional arguments forwarded to `BasePPOAgent`.
+            steps_per_update: Collect whole episodes until at least this many
+                steps before each PPO update. None: one rollout (one episode
+                per env) per update, as before.
+            scale_rewards: Divide each reward by the running standard deviation
+                of the discounted return (as SB3 VecNormalize, no mean shift),
+                clipped to +-SCALED_REWARD_CLIP. For envs with large rewards
+                (LunarLander +-100). Cannot be combined with `normalize`.
+            episode_return_metric: Judge on raw (unscaled) episode returns
+                instead of the mean reward per step of the iteration:
+                - best save: mean return of the current iteration's episodes,
+                  saved before the update, so the file holds the policy that
+                  played them;
+                - stop condition and logged reward: mean return over the last
+                  `episode_return_window` episodes.
+            episode_return_window: Number of recent episodes in the mean used by
+                the stop condition and the logged reward.
             **kwargs: Keyword arguments forwarded to `BasePPOAgent`.
 
+        The four options default to off, which keeps the original behaviour.
         Input and output dimensions are inferred from the environment.
 
         Raises:
             NotImplementedError: If the action space is not a Box.
+            ValueError: If steps_per_update or episode_return_window is not
+                positive, or scale_rewards is combined with normalize.
         """
 
         super().__init__(profile, *args, **kwargs)
+
+        if steps_per_update is not None and int(steps_per_update) <= 0:
+            raise ValueError(f"steps_per_update must be positive or None, got {steps_per_update}.")
+        if int(episode_return_window) <= 0:
+            raise ValueError(f"episode_return_window must be positive, got {episode_return_window}.")
+        if scale_rewards and self.normalize:
+            raise ValueError("scale_rewards and normalize both rescale the rewards; enable only one.")
+
+        self.steps_per_update = None if steps_per_update is None else int(steps_per_update)
+        self.scale_rewards = bool(scale_rewards)
+        self.episode_return_metric = bool(episode_return_metric)
+        self.episode_return_window = int(episode_return_window)
+
+        # Running statistics of the discounted return (reward scaling).
+        self._ret_mean = 0.0
+        self._ret_var = 1.0
+        self._ret_count = 1e-4
+        # Per-env state of the current rollout (set in _reset_envs).
+        self._disc_returns = np.zeros(0)
+        self._raw_returns = np.zeros(0)
+        self._episode_closed = np.zeros(0, dtype=bool)
+        # Raw returns of the episodes finished in the current collection.
+        self._completed_raw_returns: list[float] = []
 
         self.observation_space = self.env.observation_space
         self.action_space = self.env.action_space
@@ -76,6 +131,14 @@ class SinglePPOAgent(BasePPOAgent):
         start_fresh_policy(self.policy, self.env)
         self.optimizer = optim.Adam(self.policy.network.parameters(), lr=self.learning_rate)
         self._vec_env = None
+
+        if self.steps_per_update is not None or self.scale_rewards or self.episode_return_metric:
+            logger.info(
+                "PPO settings: gamma=%g, clip_range=%g, lr=%g, steps_per_update=%s, "
+                "scale_rewards=%s, episode_return_metric=%s (window %d).",
+                self.gamma, self.clip_range, self.learning_rate, self.steps_per_update,
+                self.scale_rewards, self.episode_return_metric, self.episode_return_window,
+            )
 
     def _is_airsim_env(self) -> bool:
         """
@@ -323,6 +386,11 @@ class SinglePPOAgent(BasePPOAgent):
             if self._is_airsim_env():
                 self._vec_env.env_method("mark_explicit_reset_context", True)
 
+        # Per-env reward tracking for this rollout (scale_rewards / episode_return_metric).
+        self._disc_returns = np.zeros(num_envs, dtype=np.float64)
+        self._raw_returns = np.zeros(num_envs, dtype=np.float64)
+        self._episode_closed = np.zeros(num_envs, dtype=bool)
+
         return self._vec_env.reset()
 
 
@@ -379,7 +447,91 @@ class SinglePPOAgent(BasePPOAgent):
                 if dones[env_id] and "terminal_observation" in env_info:
                     final_states[env_id] = env_info["terminal_observation"]
 
+        if self.scale_rewards or self.episode_return_metric:
+            rewards = self._track_rewards(rewards, terminations, truncations)
+
         return next_states, rewards, terminations, truncations, final_states
+
+
+    def _update_return_stats(self, returns: np.ndarray) -> None:
+        """
+        Update the running mean/variance of the discounted return (parallel Welford).
+        """
+
+        batch_mean = float(np.mean(returns))
+        batch_var = float(np.var(returns))
+        batch_count = returns.size
+
+        delta = batch_mean - self._ret_mean
+        tot_count = self._ret_count + batch_count
+        m2 = (self._ret_var * self._ret_count + batch_var * batch_count
+              + delta ** 2 * self._ret_count * batch_count / tot_count)
+
+        self._ret_mean += delta * batch_count / tot_count
+        self._ret_var = m2 / tot_count
+        self._ret_count = tot_count
+
+
+    def _track_rewards(self, rewards, terminations, truncations) -> np.ndarray:
+        """
+        Record raw episode returns and, with scale_rewards, scale the rewards.
+
+        Only envs still in their first episode of the rollout count: after
+        that, run_parallel_episodes ignores them (they get the neutral action),
+        so their steps neither update the statistics nor yield a return.
+
+        Returns:
+            Rewards (num_envs,), scaled for the active envs if scale_rewards.
+        """
+
+        raw = np.asarray(rewards, dtype=np.float64)
+        out = np.array(rewards, dtype=np.float32, copy=True)
+        active = ~self._episode_closed
+        done = np.asarray(terminations, dtype=bool) | np.asarray(truncations, dtype=bool)
+
+        self._raw_returns[active] += raw[active]
+
+        if self.scale_rewards and active.any():
+            self._disc_returns[active] = self._disc_returns[active] * self.gamma + raw[active]
+            self._update_return_stats(self._disc_returns[active])
+            scaled = raw[active] / np.sqrt(self._ret_var + 1e-8)
+            out[active] = np.clip(scaled, -self.SCALED_REWARD_CLIP, self.SCALED_REWARD_CLIP)
+
+        finished = active & done
+        for env_id in np.flatnonzero(finished):
+            self._completed_raw_returns.append(float(self._raw_returns[env_id]))
+        self._episode_closed |= finished
+
+        return out
+
+
+    def _collect_batch(self) -> Tuple[list, list]:
+        """
+        Collect the trajectories for one PPO update.
+
+        Returns:
+            (episodes, raw returns of the episodes that finished). Without
+            steps_per_update: one run_parallel_episodes call, as before; with it:
+            calls until the episodes hold at least steps_per_update steps (the
+            policy does not change in between, so all data stays on-policy).
+        """
+
+        self._completed_raw_returns = []
+
+        if self.steps_per_update is None:
+            batch_data = self.run_parallel_episodes(self.num_envs)
+        else:
+            batch_data, collected_steps = [], 0
+            while collected_steps < self.steps_per_update:
+                episodes = self.run_parallel_episodes(self.num_envs)
+                if not episodes:
+                    break   # nothing collected: avoid an endless loop
+                batch_data.extend(episodes)
+                collected_steps += sum(len(ep["rewards"]) for ep in episodes)
+
+        completed_returns = self._completed_raw_returns
+        self._completed_raw_returns = []
+        return batch_data, completed_returns
 
 
     def _predict(self, states, deterministic=False):
@@ -523,6 +675,8 @@ class SinglePPOAgent(BasePPOAgent):
         cached_route_snapshot = None
         keyboard_interrupt = None
         completed_successfully = False
+        # Raw returns of the most recent episodes (episode_return_metric).
+        recent_returns = deque(maxlen=self.episode_return_window)
 
         try:
             while iteration < stopping_condition.max_time_steps:
@@ -532,7 +686,7 @@ class SinglePPOAgent(BasePPOAgent):
                 total_reward = 0
                 total_advantage = 0
 
-                batch_data = self.run_parallel_episodes(self.num_envs)
+                batch_data, batch_returns = self._collect_batch()
 
                 if training_session is not None:
                     training_session.log_run_events(self._drain_env_run_events())
@@ -582,10 +736,33 @@ class SinglePPOAgent(BasePPOAgent):
                     total_reward += np.mean(episode_result['rewards'])
                     total_advantage += np.mean(episode_result['advantages'])
 
+                if (self.episode_return_metric and batch_returns
+                        and iteration >= self.MINIMUM_ITERATIONS_FOR_BEST_SAVE):
+                    # Judge "best" on this iteration's episodes only and save the
+                    # policy that played them, i.e. before the update below.
+                    batch_mean_return = float(np.mean(batch_returns))
+                    if batch_mean_return > best_mean_reward:
+                        best_mean_reward = batch_mean_return
+                        self.save_policy(best_policy_file)
+                        logger.info("Iteration %d: new best policy (mean return %.1f over %d episode(s)).",
+                                    iteration, batch_mean_return, len(batch_returns))
+
                 loss = self.train(episode_data)
 
                 mean_reward = total_reward / len(batch_data) if batch_data else 0
                 mean_advantage = total_advantage / len(batch_data) if batch_data else 0
+
+                if self.episode_return_metric:
+                    # Mean raw episode return over the recent episodes: the
+                    # per-step mean favours long non-crashing episodes (e.g.
+                    # flying away until truncation) over short landings.
+                    recent_returns.extend(batch_returns)
+                    mean_reward = float(np.mean(recent_returns)) if recent_returns else float("nan")
+                    logger.info(
+                        "Iteration %d: %d episode(s), %d steps, mean return (last %d) %.1f, loss %.3f",
+                        iteration, len(batch_data), sum(len(ep["rewards"]) for ep in batch_data),
+                        len(recent_returns), mean_reward, loss,
+                    )
 
                 training_metrics.append({
                     'loss': loss,
@@ -601,7 +778,9 @@ class SinglePPOAgent(BasePPOAgent):
                     elapsed_seconds=time.perf_counter() - learn_started,
                 )
 
-                if iteration >= self.MINIMUM_ITERATIONS_FOR_BEST_SAVE and mean_reward > best_mean_reward:
+                # (With episode_return_metric the best policy is saved before the update, above.)
+                if (not self.episode_return_metric
+                        and iteration >= self.MINIMUM_ITERATIONS_FOR_BEST_SAVE and mean_reward > best_mean_reward):
                     best_mean_reward = mean_reward
                     self.save_policy(best_policy_file)
 
