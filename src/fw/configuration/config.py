@@ -162,8 +162,9 @@ LUNAR_LANDER_HYPERPARAMETER_OVERRIDES = {
         'num_envs': 1,
         'steps_per_update': 2048,       # collect whole episodes until >= 2048 steps
         'scale_rewards': True,          # divide by running std of the discounted return
-        'episode_return_metric': True,  # best save / stop on the mean episode return
-        'episode_return_window': 20,    # ... over the last 20 episodes
+        'episode_return_metric': True,  # judge on episode returns: best save on the current
+                                        # iteration (before its update), stop/log on ...
+        'episode_return_window': 20,    # ... the mean over the last 20 episodes
     },
 }
 

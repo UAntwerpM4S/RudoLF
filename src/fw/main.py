@@ -168,7 +168,7 @@ if __name__ == "__main__" or __name__ == "fw.main":
         lunar_env_name: StopCondition(
             stop_criterion=Criterion.TARGET_REWARD,
             target_reward=200.0,
-            patience=4,
+            patience=10,
             max_time_steps=300,
         ),
         py_sim_colav_env_name: StopCondition(

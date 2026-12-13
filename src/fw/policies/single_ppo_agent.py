@@ -70,14 +70,18 @@ class SinglePPOAgent(BasePPOAgent):
                 of the discounted return (as SB3 VecNormalize, no mean shift),
                 clipped to +-SCALED_REWARD_CLIP. For envs with large rewards
                 (LunarLander +-100). Cannot be combined with `normalize`.
-            episode_return_metric: Judge best save, stop condition and logged
-                reward on the mean raw (unscaled) episode return over the last
-                `episode_return_window` episodes, instead of the mean reward
-                per step of the iteration.
-            episode_return_window: Number of recent episodes in that mean.
+            episode_return_metric: Judge on raw (unscaled) episode returns
+                instead of the mean reward per step of the iteration:
+                - best save: mean return of the current iteration's episodes,
+                  saved before the update, so the file holds the policy that
+                  played them;
+                - stop condition and logged reward: mean return over the last
+                  `episode_return_window` episodes.
+            episode_return_window: Number of recent episodes in the mean used by
+                the stop condition and the logged reward.
             **kwargs: Keyword arguments forwarded to `BasePPOAgent`.
 
-        The three options default to off, which keeps the original behaviour.
+        The four options default to off, which keeps the original behaviour.
         Input and output dimensions are inferred from the environment.
 
         Raises:
