@@ -246,7 +246,7 @@ _MODEL_SCALE_HULLS = {
             min_thrust=B01_MIN_THRUST,
             max_rudder_rate=np.radians(28.8),
             max_thrust_rate=0.07 * _SQRT_LAMBDA,
-            surge_limits=(0.0, 5.0 / _SQRT_LAMBDA),
+            surge_limits=(0.0, 0.8),
             sway_limits=(-2.0 / _SQRT_LAMBDA, 2.0 / _SQRT_LAMBDA),
             yaw_rate_limits=(-0.5 * _SQRT_LAMBDA, 0.5 * _SQRT_LAMBDA),
         ),
