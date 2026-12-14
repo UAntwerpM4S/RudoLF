@@ -12,7 +12,7 @@ import numpy as np
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely import LineString
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
 from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
@@ -51,6 +51,20 @@ CHECKPOINTS_DISTANCE = 14
 # Cross-track error [m] that maps to 0.5 in the observation: 50 m in the Western
 # Scheldt (0.45 L), scaled the same way.
 CROSS_TRACK_HALF_VALUE = 2.0
+
+# Observation circles [m]: concentric circles centred on the ship. Each gives the first
+# intersection with the forward reference path, and the heading features point at those
+# intersections. Radii must be positive and strictly increasing; the observation size
+# follows their number (N circles -> OBS_BASE_FEATURE_COUNT + N + (N - 1) features).
+OBSERVATION_CIRCLE_RADII_M = (3.0, 5.0, 10.0)
+# surge, sway, yaw, cross-track error, previous rudder, LOS guidance
+OBS_BASE_FEATURE_COUNT = 6
+# The last segment is extended beyond the final checkpoint by this multiple of the largest
+# observation radius (2 x 10 m = 20 m in the default configuration).
+END_EXTENSION_RADIUS_MULTIPLE = 2.0
+# Spacing [m] between the targets of circles that resolve to the final checkpoint, so that
+# their parallel heading errors are defined.
+END_TARGET_SPACING_M = 1.0
 
 # Grid limits
 MIN_GRID_POS = -10
@@ -169,6 +183,46 @@ def calculate_perpendicular_lines(
 
 
 
+def circle_crossings(polyline: np.ndarray, arc: np.ndarray, centre: np.ndarray,
+                     radius: float) -> List[Tuple[np.ndarray, float]]:
+    """
+    All points of a polyline at distance `radius` from `centre`, in forward order.
+
+    Args:
+        polyline: (M, 2) vertices in forward order.
+        arc: (M,) cumulative arc length of each vertex [m].
+        centre: Circle centre (the ship position).
+        radius: Circle radius [m].
+
+    Returns:
+        (point, arc_length) per crossing, sorted by arc length. A crossing at a shared vertex
+        is listed once.
+    """
+
+    found: List[Tuple[np.ndarray, float]] = []
+    for i in range(len(polyline) - 1):
+        seg_len = arc[i + 1] - arc[i]
+        if seg_len <= EPSILON:
+            continue
+        start = polyline[i]
+        direction = polyline[i + 1] - start
+        offset = start - centre
+        qa = float(direction @ direction)
+        qb = 2.0 * float(offset @ direction)
+        qc = float(offset @ offset) - radius * radius
+        disc = qb * qb - 4.0 * qa * qc
+        if disc < 0.0:
+            continue
+        root = math.sqrt(disc)
+        for t in sorted(((-qb - root) / (2.0 * qa), (-qb + root) / (2.0 * qa))):
+            if 0.0 <= t <= 1.0:
+                s = float(arc[i] + t * seg_len)
+                if found and abs(s - found[-1][1]) <= EPSILON:
+                    continue
+                found.append((start + t * direction, s))
+    return found
+
+
 class PySimTowingTankEnv(BaseEnv):
     """
     Ship navigation environment in the towing tank (model scale, FH database
@@ -230,6 +284,7 @@ class PySimTowingTankEnv(BaseEnv):
             fh_bridge: Optional[object] = None,
             # Towing tank configuration (only used when dynamics_model == Model.ROS_SYNC)
             ros_sync_config: Optional[Dict] = None,
+            observation_circle_radii: Optional[Sequence[float]] = None,
     ) -> None:
         """
         Args:
@@ -262,6 +317,8 @@ class PySimTowingTankEnv(BaseEnv):
             ros_sync_config: Model.ROS_SYNC configuration: "rudder_sign" and
                 "tank_max_rpm" (see RosSyncModel); the connection keys are used by
                 the RosSyncBridge's creator and ignored here.
+            observation_circle_radii: Radii [m] of the observation circles, positive and strictly
+                increasing. Sets the observation size. Default: OBSERVATION_CIRCLE_RADII_M.
 
         Raises:
             RuntimeError: Model.FH_TABULAR or Model.ROS_SYNC without fh_bridge.
@@ -306,6 +363,7 @@ class PySimTowingTankEnv(BaseEnv):
         self.overall_contour = overall_contour if overall_contour is not None else "env_Sche_no_scale.csv"
         self.depth_contour = depth_contour if depth_contour is not None else "env_Sche_250cm_no_scale.csv"
         self.trajectory = trajectory if trajectory is not None else "trajectory_points_no_scale.csv"
+        self.observation_circle_radii = self._validated_circle_radii(observation_circle_radii)
         self.ship_model: ShipModel = ship_model if ship_model is not None else ShipModel.MYZAKO_DEFAULT
         if not self.SUPPORTS_MODEL_SCALE_SHIPS:
             require_full_scale_ship(self.ship_model, type(self).__name__)
@@ -1245,47 +1303,153 @@ class PySimTowingTankEnv(BaseEnv):
     # -----------------------
     # Observation & reset
     # -----------------------
+    @staticmethod
+    def _validated_circle_radii(radii: Optional[Sequence[float]]) -> Tuple[float, ...]:
+        """
+        Observation circle radii [m] as a tuple: at least one, all positive, strictly increasing.
+
+        Raises:
+            ValueError: No radius, a non-positive radius, or radii not strictly increasing.
+        """
+
+        values = tuple(float(r) for r in (OBSERVATION_CIRCLE_RADII_M if radii is None else radii))
+        if not values:
+            raise ValueError("observation_circle_radii needs at least one radius.")
+        if any(r <= 0.0 for r in values):
+            raise ValueError(f"Observation circle radii must be positive, got {values}.")
+        if any(b <= a for a, b in zip(values, values[1:])):
+            raise ValueError(f"Observation circle radii must be strictly increasing, got {values}.")
+        return values
+
+    def _remaining_reference_path(self) -> Tuple[np.ndarray, np.ndarray, float, np.ndarray]:
+        """
+        The remaining reference path. It starts at the ship's position projected onto its current
+        segment (the traversed part is ignored), runs through the checkpoints ahead, and ends with
+        the last segment extended beyond the final checkpoint.
+
+        Returns:
+            (vertices (M, 2), cumulative arc length (M,) [m], arc length of the final checkpoint [m],
+            unit direction of the last path segment).
+        """
+
+        last = len(self.checkpoints) - 1
+        seg = min(max(0, self.checkpoint_index - 1), last - 1)
+        a = np.asarray(self.checkpoints[seg]['pos'], dtype=np.float64)
+        b = np.asarray(self.checkpoints[seg + 1]['pos'], dtype=np.float64)
+        ship = np.asarray(self.ship_pos, dtype=np.float64)
+        d = b - a
+        denom = float(d @ d)
+        t = 0.0 if denom <= EPSILON else float(np.clip(float((ship - a) @ d) / denom, 0.0, 1.0))
+        projection = a + t * d
+
+        final = np.asarray(self.checkpoints[last]['pos'], dtype=np.float64)
+        last_vec = final - np.asarray(self.checkpoints[last - 1]['pos'], dtype=np.float64)
+        last_len = float(np.linalg.norm(last_vec))
+        unit_end = last_vec / last_len if last_len > EPSILON else np.array([1.0, 0.0])
+        extension = END_EXTENSION_RADIUS_MULTIPLE * max(self.observation_circle_radii)
+
+        vertices = [projection]
+        vertices += [np.asarray(cp['pos'], dtype=np.float64) for cp in self.checkpoints[seg + 1:]]
+        vertices.append(final + extension * unit_end)
+        polyline = np.array(vertices, dtype=np.float64)
+        arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(polyline, axis=0), axis=1))])
+        arc_end = float(arc[last - seg])   # vertex 0 is the projection; the final checkpoint is at last - seg
+        return polyline, arc, arc_end, unit_end
+
+    @staticmethod
+    def _point_at_arc(polyline: np.ndarray, arc: np.ndarray, s: float) -> np.ndarray:
+        """
+        Point on the polyline at arc length s [m], clamped to the polyline's ends.
+        """
+
+        s = float(np.clip(s, arc[0], arc[-1]))
+        return np.array([np.interp(s, arc, polyline[:, 0]), np.interp(s, arc, polyline[:, 1])],
+                        dtype=np.float64)
+
+    def _circle_intersections(self) -> Tuple[np.ndarray, np.ndarray, List[np.ndarray], List[float]]:
+        """
+        One target point per observation circle, centred on the ship.
+
+        For each circle, all its crossings with the remaining path are found, and the one whose
+        bearing from the ship is closest to the ship's heading is kept.
+
+        A circle with no crossing at all resolves to the ship's projection onto the path (the
+        start of the remaining path). A circle whose crossing lies only on the extension beyond
+        the final checkpoint resolves to the final checkpoint. Within each group, the circles
+        are offset by END_TARGET_SPACING_M each (in radius order) along the path, so that their
+        points stay distinct and the parallel errors are defined.
+
+        Returns:
+            (polyline, arc, target points, arc lengths of the targets).
+        """
+
+        polyline, arc, arc_end, unit_end = self._remaining_reference_path()
+        centre = np.asarray(self.ship_pos, dtype=np.float64)
+        heading = self.phys_sim.state.heading
+        final = np.asarray(self.checkpoints[-1]['pos'], dtype=np.float64)
+
+        choices: List[Optional[Tuple[np.ndarray, float]]] = []
+        for radius in self.observation_circle_radii:
+            candidates = circle_crossings(polyline, arc, centre, radius)
+            if not candidates:
+                choices.append(None)
+                continue
+            choices.append(min(
+                candidates,
+                key=lambda c: abs(self.normalize_angle(
+                    math.atan2(c[0][1] - centre[1], c[0][0] - centre[0]) - heading))))
+
+        points: List[np.ndarray] = []
+        arc_positions: List[float] = []
+        projection_count = 0   # circles with no crossing
+        end_count = 0          # circles whose crossing lies beyond the final checkpoint
+        for choice in choices:
+            if choice is None:
+                # Projection of the ship onto the path is arc length 0 (first vertex)
+                s = projection_count * END_TARGET_SPACING_M
+                projection_count += 1
+                arc_positions.append(s)
+                points.append(self._point_at_arc(polyline, arc, s))
+            elif choice[1] > arc_end + EPSILON:
+                offset = end_count * END_TARGET_SPACING_M
+                end_count += 1
+                points.append(final + offset * unit_end)
+                arc_positions.append(arc_end + offset)
+            else:
+                points.append(choice[0])
+                arc_positions.append(choice[1])
+        return polyline, arc, points, arc_positions
+
+    @staticmethod
+    def _path_direction_at(polyline: np.ndarray, arc: np.ndarray, s: float) -> np.ndarray:
+        """
+        Unit direction of the path at arc length s; the last non-degenerate segment at the end.
+        """
+
+        lengths = np.diff(arc)
+        valid = np.flatnonzero(lengths > EPSILON)
+        if valid.size == 0:
+            return np.array([1.0, 0.0], dtype=np.float64)
+        for i in valid:
+            if arc[i + 1] >= s - EPSILON:
+                return (polyline[i + 1] - polyline[i]) / lengths[i]
+        i = valid[-1]
+        return (polyline[i + 1] - polyline[i]) / lengths[i]
+
     def _initialize_observation_space(self) -> gym.spaces.Box:
         """
-        Box in [-1, 1]: 12 base features (velocities, checkpoint distances, cross-track and
-        heading errors, previous rudder, LOS error) plus 2 each for wind and current if enabled.
+        Box in [-1, 1]. Layout with N observation circles:
+          6 base features: surge, sway, yaw velocities, cross-track error, previous rudder
+            angle, LOS error;
+          N heading errors, one to each circle's intersection with the reference path;
+          N - 1 parallel heading errors, one per pair of consecutive intersections.
+        So 6 + 2N - 1 values, plus 2 each for wind and current if enabled.
         """
 
-        base_low = np.array(
-            [
-                -1.0,   # Surge velocity
-                -1.0,   # Sway velocity
-                -1.0,   # Yaw rate
-                -1.0,   # Distance to current checkpoint
-                -1.0,   # Distance to checkpoint+1
-                -1.0,   # Cross-track error
-                -1.0,   # Heading error to current checkpoint
-                -1.0,   # Heading error to next checkpoint
-                -1.0,   # Heading error, parallel to current checkpoint segment
-                -1.0,   # Heading error, parallel to next checkpoint segment
-                -1.0,   # Previous rudder angle
-                -1.0,   # Optimal LOS guidance
-            ],
-            dtype=np.float32,
-        )
-
-        base_high = np.array(
-            [
-                1.0,    # Surge velocity
-                1.0,    # Sway velocity
-                1.0,    # Yaw rate
-                1.0,    # Distance to current checkpoint
-                1.0,    # Distance to checkpoint+1
-                1.0,    # Cross-track error
-                1.0,    # Heading error to current checkpoint
-                1.0,    # Heading error to next checkpoint
-                1.0,    # Heading error, parallel to current checkpoint segment
-                1.0,    # Heading error, parallel to next checkpoint segment
-                1.0,    # Previous rudder angle
-                1.0,    # Optimal LOS guidance
-            ],
-            dtype=np.float32,
-        )
+        n_circles = len(self.observation_circle_radii)
+        n_obs = OBS_BASE_FEATURE_COUNT + n_circles + (n_circles - 1)
+        base_low = np.full(n_obs, -1.0, dtype=np.float32)
+        base_high = np.full(n_obs, 1.0, dtype=np.float32)
 
         if self.wind:
             base_low = np.hstack([base_low, np.array([-1.0, -1.0], dtype=np.float32)])
@@ -1442,7 +1606,10 @@ class PySimTowingTankEnv(BaseEnv):
         """
         Normalized float32 observation (layout: see _initialize_observation_space).
 
-        Checkpoints beyond the last one are extrapolated along the last path segment.
+        Order: surge, sway, yaw, cross-track error, previous rudder, LOS error, heading error to
+        each observation circle's intersection, then the parallel heading error of each segment
+        joining consecutive intersections. Checkpoints beyond the last one are extrapolated along
+        the last path segment (used by the cross-track error and the LOS guidance).
         """
 
         # Normalize velocities
@@ -1454,32 +1621,14 @@ class PySimTowingTankEnv(BaseEnv):
 
         current_chkp_idx = self.checkpoint_index
         prev_chkp_idx = max(0, current_chkp_idx - 1)
-        next_chkp_idx = current_chkp_idx + 1
 
-        # Checkpoint positions
+        # Checkpoint positions (current extrapolated beyond the last checkpoint)
         prev_chkp_pos = self.checkpoints[prev_chkp_idx]['pos']
         if current_chkp_idx <= len(self.checkpoints) - 1:
             current_chkp_pos = self.checkpoints[current_chkp_idx]['pos']
         else:
             multiplier = current_chkp_idx - (len(self.checkpoints) - 1)
             current_chkp_pos = self.checkpoints[len(self.checkpoints) - 1]['pos'] + 2 * multiplier * self.direction_last_path
-
-        if next_chkp_idx <= len(self.checkpoints) - 1:
-            next_chkp_pos = self.checkpoints[next_chkp_idx]['pos']
-        else:
-            multiplier = next_chkp_idx - (len(self.checkpoints) - 1)
-            next_chkp_pos = self.checkpoints[len(self.checkpoints) - 1]['pos'] + 2 * multiplier * self.direction_last_path
-
-        # Distances to checkpoints
-        norm_distance = self._logarithmic_scaling(
-            value=float(np.linalg.norm(self.ship_pos - current_chkp_pos)),
-            value_range=(0, MAX_CHECKPOINTS_DISTANCE),
-            half_value=0.5 * CHECKPOINTS_DISTANCE)
-
-        norm_next_distance = self._logarithmic_scaling(
-            value=float(np.linalg.norm(self.ship_pos - next_chkp_pos)),
-            value_range=(0, 2 * MAX_CHECKPOINTS_DISTANCE),
-            half_value=1.5 * CHECKPOINTS_DISTANCE)
 
         # Cross-track error (normalized, signed)
         norm_cross_error = self._logarithmic_scaling(
@@ -1493,35 +1642,25 @@ class PySimTowingTankEnv(BaseEnv):
         cross_z = track_vec[0] * ship_vec[1] - track_vec[1] * ship_vec[0]
         norm_cross_error *= 1.0 if cross_z >= 0.0 else -1.0
 
-        # --- Heading errors ---
+        # Heading errors to the observation circles' intersections with the forward path,
+        # and parallel to the segments joining consecutive intersections
+        polyline, arc, points, arc_positions = self._circle_intersections()
+        ship = np.asarray(self.ship_pos, dtype=np.float64)
+        heading = self.phys_sim.state.heading
 
-        # To current checkpoint
-        heading_error = self._calculate_heading_error(
-            self._safe_heading_from_vector(current_chkp_pos - self.ship_pos),
-            self.phys_sim.state.heading,
-            0.0
-        )
+        circle_errors = [
+            self._calculate_heading_error(self._safe_heading_from_vector(point - ship), heading, 0.0)
+            for point in points
+        ]
 
-        # Parallel to current checkpoint segment
-        heading_error_parallel = self._calculate_heading_error(
-            self._safe_heading_from_vector(current_chkp_pos - prev_chkp_pos),
-            self.phys_sim.state.heading,
-            0.0
-        )
-
-        # To next checkpoint
-        heading_error2 = self._calculate_heading_error(
-            self._safe_heading_from_vector(next_chkp_pos - self.ship_pos),
-            self.phys_sim.state.heading,
-            0.0
-        )
-
-        # Parallel to next checkpoint segment
-        heading_error_parallel2 = self._calculate_heading_error(
-            self._safe_heading_from_vector(next_chkp_pos - prev_chkp_pos),
-            self.phys_sim.state.heading,
-            0.0
-        )
+        parallel_errors = []
+        for k in range(len(points) - 1):
+            segment = points[k + 1] - points[k]
+            if np.linalg.norm(segment) <= EPSILON:
+                # Coincident intersections (path end): use the path direction instead
+                segment = self._path_direction_at(polyline, arc, arc_positions[k + 1])
+            parallel_errors.append(
+                self._calculate_heading_error(self._safe_heading_from_vector(segment), heading, 0.0))
 
         # LOS guidance error
         los_heading_error = self._calculate_heading_error(
@@ -1532,16 +1671,12 @@ class PySimTowingTankEnv(BaseEnv):
 
         # Build observation
         obs = np.hstack([
-            norm_velocities,                        # Normalized velocities
-            [2 * norm_distance - 1],                # Distance to current checkpoint
-            [2 * norm_next_distance - 1],           # Distance to next checkpoint
-            [norm_cross_error],                     # Normalized cross-track error
-            [heading_error / np.pi],                # Heading error to current checkpoint
-            [heading_error2 / np.pi],               # Heading error to next checkpoint
-            [heading_error_parallel / np.pi],       # Heading error, parallel to current segment
-            [heading_error_parallel2 / np.pi],      # Heading error, parallel to next segment
-            self.performed_action[0],               # Previous rudder angle
-            los_heading_error / np.pi,              # Optimal LOS guidance
+            norm_velocities,                                        # Normalized velocities
+            [norm_cross_error],                                     # Normalized cross-track error
+            self.performed_action[0],                               # Previous rudder angle
+            los_heading_error / np.pi,                              # Optimal LOS guidance
+            np.asarray(circle_errors, dtype=np.float64) / np.pi,    # Heading error per circle
+            np.asarray(parallel_errors, dtype=np.float64) / np.pi,  # Parallel error per segment pair
         ])
 
         # Add environmental observations if enabled
