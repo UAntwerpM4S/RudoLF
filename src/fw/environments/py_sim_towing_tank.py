@@ -93,6 +93,28 @@ NO_CUTOFF_CONTOURS = frozenset({"env_towing_tank_depth.csv"})
 # from the configured start_pos is logged (the checkpoints are built from start_pos).
 ROS_START_POSITION_TOLERANCE = CHECKPOINT_AREA_SIZE  # m
 
+# Model.ROS_SYNC: the episode ends (terminated) when the ship leaves these limits
+# (x_min, x_max, y_min, y_max) [m], framework frame. They are the tank's
+# rossyncserver_bounding_box of B01_unified.config (x -4..120, y -7..7, symmetric in
+# y, so the same in the tank frame) shrunk by 1 m: the framework hands control back
+# itself, inside the tank's box, instead of the tank taking it back at the box edge,
+# where its Constant/Stop motion autopilots do not stop the ship (FastTime, 14 Dec
+# 2026). Update them together with the tank's box.
+ROS_CONTROL_LIMITS = (-3.0, 119.0, -6.0, 6.0)
+
+# Model.ROS_SYNC: when the framework ends an episode, rudder 0 and propeller 0 are
+# commanded and held for up to this long [s] of tank time before control is handed
+# back, so the tank's ACS takes over a ship that is not turning or accelerating.
+# Not held when the ship is outside ROS_CONTROL_LIMITS (handed back at once).
+ROS_HANDBACK_SETTLE_S = 3.0
+ROS_HANDBACK_SETTLE_STEP_S = 0.5
+# Rudder 0 / propeller 0 are always held this long [s] of tank time before the
+# hand-back, so they reach the tank in a reply before the stop request.
+ROS_HANDBACK_MIN_HOLD_S = 0.1
+# Wait up to this long [s] for the tank to confirm the hand-back (the stop request
+# is repeated meanwhile; a missing confirmation is logged).
+ROS_RELEASE_CONFIRM_S = 5.0
+
 # Rendering margin around the overall contour [m].
 RENDER_MARGIN = 2.0
 
@@ -162,7 +184,9 @@ class PySimTowingTankEnv(BaseEnv):
     UDP link to simSync). Model.ROS_SYNC drives the towing tank through a
     RosSyncBridge, also stored as self._fh_sim: the tank cannot rewind, so every
     episode is one control period of the tank and starts from its actual state; the
-    episode is truncated when the tank takes control back. For other models
+    episode is truncated when the tank takes control back, and terminated when the
+    ship leaves ROS_CONTROL_LIMITS. At the end of an episode it ends itself, rudder
+    and propeller are set to 0 before control is handed back. For other models
     self._fh_sim is None.
     """
 
@@ -1580,8 +1604,14 @@ class PySimTowingTankEnv(BaseEnv):
                     truncated = True
                     self.phys_sim.state.truncated = True
                     logger.info("Towing tank: the tank ended the control period at step %d.", self.step_count)
+                elif not (terminated or truncated) and not self._within_ros_control_limits_next_step():
+                    terminated = True
+                    self.phys_sim.state.terminated = True
+                    logger.warning("Towing tank: the ship at (%.2f, %.2f) leaves the control limits %s within "
+                                   "the next step (step %d); handing control back.", self.ship_pos[0],
+                                   self.ship_pos[1], ROS_CONTROL_LIMITS, self.step_count)
                 if terminated or truncated:
-                    self._fh_sim.release()
+                    self._hand_back_to_tank()
         else:
             reward = 0.0
             terminated = self.phys_sim.state.terminated
@@ -1598,6 +1628,59 @@ class PySimTowingTankEnv(BaseEnv):
         # Gymnasium: time-limit cut-off is `truncated` (bootstrap V(s')), a real end is
         # `terminated`; mirrored in `info` for the framework's own agents.
         return self._get_obs(), float(reward), bool(terminated), bool(truncated), info
+
+    def _inside_ros_control_limits(self, pos: Optional[np.ndarray] = None) -> bool:
+        """
+        True if `pos` (default: the ship) lies within ROS_CONTROL_LIMITS.
+        """
+
+        x, y = self.ship_pos if pos is None else pos
+        x_min, x_max, y_min, y_max = ROS_CONTROL_LIMITS
+        return bool(x_min <= x <= x_max and y_min <= y <= y_max)
+
+    def _within_ros_control_limits_next_step(self) -> bool:
+        """
+        True if the ship lies within ROS_CONTROL_LIMITS now and, at its current
+        earth-fixed velocity, still after one more time step (the limits are only
+        checked between steps).
+        """
+
+        state = self.phys_sim.state
+        cos_h, sin_h = math.cos(state.heading), math.sin(state.heading)
+        velocity = np.array([state.u * cos_h - state.v * sin_h, state.u * sin_h + state.v * cos_h])
+        return (self._inside_ros_control_limits()
+                and self._inside_ros_control_limits(self.ship_pos + velocity * self.time_step))
+
+    def _hand_back_to_tank(self) -> None:
+        """
+        End the tank's control period calmly (Model.ROS_SYNC): command rudder 0 and
+        propeller 0, hold them for ROS_HANDBACK_MIN_HOLD_S and then for up to
+        ROS_HANDBACK_SETTLE_S of tank time while the ship stays within
+        ROS_CONTROL_LIMITS, then hand control back and wait up to
+        ROS_RELEASE_CONFIRM_S for the tank to confirm. Control is handed back also
+        when the settle fails (the error is re-raised afterwards). Nothing is
+        commanded when the tank has already taken control back.
+        """
+
+        if self._fh_sim.control_ended:
+            self._fh_sim.release()
+            return
+
+        settled = 0.0
+        try:
+            self.dynamics.send_commands(0.0, 0.0)
+            self._fh_sim.math_model.simulateSeconds(ROS_HANDBACK_MIN_HOLD_S)
+            while settled < ROS_HANDBACK_SETTLE_S - EPSILON and not self._fh_sim.control_ended:
+                x, y = self.dynamics.read_state()[:2]
+                if not self._inside_ros_control_limits(np.array([x, y])):
+                    break
+                self._fh_sim.math_model.simulateSeconds(ROS_HANDBACK_SETTLE_STEP_S)
+                settled += ROS_HANDBACK_SETTLE_STEP_S
+        finally:
+            self._fh_sim.release()
+            logger.info("Towing tank: rudder and propeller at 0 for %.1f s; control handed back.",
+                        settled + ROS_HANDBACK_MIN_HOLD_S)
+            self._fh_sim.wait_for_release(ROS_RELEASE_CONFIRM_S)
 
     # -------------------
     # Reward calculation

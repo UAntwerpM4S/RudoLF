@@ -1395,3 +1395,150 @@ def test_episode_starts_at_the_first_checkpoint_ahead_of_the_handover(fake_net, 
     assert tuple(current) == pytest.approx(first_checkpoint, abs=1e-3)
     assert env.checkpoint_index >= 1
     bridge.dispose()
+
+
+def test_a_ship_outside_the_control_limits_is_handed_back_at_once(fake_net):
+    """
+    A ship outside ROS_CONTROL_LIMITS terminates the episode: rudder 0 and propeller
+    0 are commanded, held only ROS_HANDBACK_MIN_HOLD_S, and control is handed back
+    (no settle outside the limits), so the tank never has to take it back at its
+    box edge.
+    """
+
+    from fw.environments import py_sim_towing_tank as tank
+
+    y_max = tank.ROS_CONTROL_LIMITS[3]
+    # Handed over 0.2 m outside the limit, heading 90 deg (to port) at 0.5 m/s.
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((40.0, y_max + 0.2, 90.0, 0.5),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge, max_steps=50)
+    env.reset(seed=0)
+    app = fake_net.instances[0]
+    ship = app.own_ship
+
+    _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert terminated and not truncated
+    assert ship.control_action["Rudders"]["RUDDER_1"] == pytest.approx(0.0)
+    assert ship.control_action["Propellers"]["PROPELLER_1"] == pytest.approx(0.0)
+    # Confirmed before step() returned, and without the ROS_HANDBACK_SETTLE_S settle.
+    assert not bridge.has_control and app.server.stop_requests >= 1
+    assert app.server.t < env.time_step + tank.ROS_HANDBACK_MIN_HOLD_S + 0.3
+    bridge.dispose()
+
+
+def test_the_episode_ends_one_step_before_the_ship_would_leave_the_limits(fake_net):
+    """
+    The limits are checked one time step ahead (earth-fixed velocity x time_step),
+    so the episode ends while the ship is still inside them.
+    """
+
+    from fw.environments import py_sim_towing_tank as tank
+
+    y_max = tank.ROS_CONTROL_LIMITS[3]
+    # 3 m inside the limit, heading 90 deg (to port); the fake's speed is at most 1 m/s.
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((40.0, y_max - 3.0, 90.0, 0.5),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge, max_steps=50)
+    env.reset(seed=0)
+
+    steps = 0
+    terminated = truncated = False
+    while not (terminated or truncated) and steps < 10:
+        _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
+        steps += 1
+    assert terminated and not truncated
+    assert steps >= 2
+    assert env.ship_pos[1] < y_max
+    assert not bridge.has_control
+    bridge.dispose()
+
+
+def test_control_is_handed_back_when_the_settle_fails(fake_net, monkeypatch):
+    """
+    An error while holding rudder 0 / propeller 0 is re-raised, but control is
+    handed back first.
+    """
+
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((40.0, 0.0, 0.0, 0.3),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge, max_steps=1)
+    env.reset(seed=0)
+    app = fake_net.instances[0]
+
+    proxy = bridge.math_model
+    original_simulate = proxy.simulateSeconds
+    original_send = env.dynamics.send_commands
+    handing_back = []
+
+    def send(rudder, thrust):
+        """
+        Note the hand-back's zero command, then send as usual.
+        """
+
+        if rudder == 0.0 and thrust == 0.0:
+            handing_back.append(True)
+        original_send(rudder, thrust)
+
+    def failing(dt):
+        """
+        Fail during the hand-back, pass the policy step through.
+        """
+
+        if handing_back:
+            raise RuntimeError("simulated tank error")
+        original_simulate(dt)
+
+    monkeypatch.setattr(env.dynamics, "send_commands", send)
+    monkeypatch.setattr(proxy, "simulateSeconds", failing)
+    with pytest.raises(RuntimeError, match="simulated tank error"):
+        env.step(np.array([0.0, 0.5], dtype=np.float32))
+    assert handing_back
+    assert app.server.stop_requests >= 1
+    assert not bridge.has_control
+    bridge.dispose()
+
+
+def test_episode_end_inside_the_limits_settles_before_handing_back(fake_net):
+    """
+    An episode that ends inside ROS_CONTROL_LIMITS (here: truncation at max_steps)
+    holds rudder 0 and propeller 0 for ROS_HANDBACK_SETTLE_S of tank time before
+    handing control back.
+    """
+
+    from fw.environments import py_sim_towing_tank as tank
+
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((40.0, 0.0, 0.0, 0.3),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge, max_steps=2)
+    env.reset(seed=0)
+    app = fake_net.instances[0]
+    ship = app.own_ship
+
+    for _ in range(2):
+        _, _, terminated, truncated, _ = env.step(np.array([0.5, 0.5], dtype=np.float32))
+    assert truncated and not terminated
+    assert ship.control_action["Rudders"]["RUDDER_1"] == pytest.approx(0.0)
+    assert ship.control_action["Propellers"]["PROPELLER_1"] == pytest.approx(0.0)
+    assert not bridge.has_control and app.server.stop_requests >= 1
+    # 2 steps of 1 s plus the hold and the settle.
+    assert app.server.t >= 2.0 + tank.ROS_HANDBACK_MIN_HOLD_S + tank.ROS_HANDBACK_SETTLE_S - 0.1
+    bridge.dispose()
+
+
+def test_control_limits_lie_inside_the_tank_box_and_contain_the_route():
+    """
+    ROS_CONTROL_LIMITS lie inside rossyncserver_bounding_box (x -4..120, y -7..7)
+    and contain every checkpoint of the default towing-tank route.
+    """
+
+    from fw.environments import py_sim_towing_tank as tank
+
+    x_min, x_max, y_min, y_max = tank.ROS_CONTROL_LIMITS
+    assert -4.0 < x_min < x_max < 120.0 and -7.0 < y_min < y_max < 7.0
+    env = _b01_tank_env()
+    for cp in env.checkpoints:
+        assert env._inside_ros_control_limits(cp["pos"])
