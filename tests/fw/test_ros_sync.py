@@ -1310,11 +1310,13 @@ def _b01_tank_env(**kwargs):
 
 def test_tank_geometry_matches_the_fh_database():
     """
-    Water = bathymetry mesh of TowingTankWithLock (corrected release of 2026-12-04,
-    IShip frame: x -7.0016..150, y +-9.5) with the lock at x 127..139.8,
-    y -7.62..-5.46 excluded (lock outline from the tank's .cnv file, y to port, so
-    on the starboard side; 2955.38 m2). The walls are banks (not map cut-offs) and
-    the lock is dry.
+    Water = the outline of the bathymetry mesh of TowingTankWithLock (x -7.0016..150,
+    y +-9.5) minus the lock outline of FastTime's .cnt file, x 127..139.8, y 5.46..7.62
+    (2955.38 m2). The mesh's own dry hole is slightly larger (x 127..140, y 5..8). FastTime's files (bathymetry, .cnt) put the lock at y -5.46..-7.62
+    in the simulator frame (z down, y to starboard); RudoLF uses the IShip frame
+    (y to port), so the lock is at positive y, on the other side of the tank from
+    the run lane at y -5 (confirmed by Luca, FH, 15 Dec 2026). The walls are banks
+    (not map cut-offs) and the lock is dry.
     """
 
     env = _b01_tank_env()
@@ -1325,8 +1327,8 @@ def test_tank_geometry_matches_the_fh_database():
     env.reset(seed=0)
     assert (env.phys_sim.state.x, env.phys_sim.state.y) == pytest.approx(TOWING_TANK_SHIP_POS)
     assert env.bank_beam_distances() == pytest.approx((9.5 - TOWING_TANK_SHIP_POS[1], 9.5 + TOWING_TANK_SHIP_POS[1]))
-    assert not env.ship_in_open_water(np.array([133.0, -6.5]))
-    assert env.ship_in_open_water(np.array([133.0, 6.5]))
+    assert not env.ship_in_open_water(np.array([133.0, 6.5]))
+    assert env.ship_in_open_water(np.array([133.0, -6.5]))
     assert env.ship_in_open_water(np.array([133.0, 0.0]))
     for cp in env.checkpoints:
         assert env.ship_in_open_water(cp["pos"])
@@ -1343,13 +1345,13 @@ def test_multi_agent_env_has_the_same_lock():
     env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
                                        target_pos=np.array(TOWING_TANK_TARGET_POS), **_TANK_FILES)
     assert env.polygon_shape.area == pytest.approx(_b01_tank_env().polygon_shape.area)
-    assert not env.ship_in_open_water(np.array([133.0, -6.5]))
+    assert not env.ship_in_open_water(np.array([133.0, 6.5]))
     assert env.OVERALL_CONTOUR_LABEL == "Overall contour"
 
     env.reset(seed=0)
     env.collision_entities = []
     env._rebuild_polar_scan_geometries()
-    env.ship_pos = np.array([120.0, -6.5], dtype=np.float32)
+    env.ship_pos = np.array([120.0, 6.5], dtype=np.float32)
     env.phys_sim.state.heading = 0.0
     forward = int(np.argmax(env._polar_rel_dirs[:, 0]))
     closeness = float(env._get_polar_scan()[forward])
@@ -1371,8 +1373,8 @@ def test_hatched_area_is_the_ring_around_the_tank_plus_the_island():
     hatched = [Polygon(rings[0], holes=rings[1:]) for rings in (p.to_polygons() for p in paths)]
     assert sum(p.area for p in hatched) == pytest.approx(Polygon(env.overall).area - env.polygon_shape.area)
     assert any(p.contains(Point(-7.5, 0.0)) for p in hatched)
-    assert any(p.contains(Point(133.0, -6.5)) for p in hatched)
-    assert not any(p.contains(Point(133.0, 6.5)) for p in hatched)
+    assert any(p.contains(Point(133.0, 6.5)) for p in hatched)
+    assert not any(p.contains(Point(133.0, -6.5)) for p in hatched)
     assert not any(p.contains(Point(50.0, 0.0)) for p in hatched)
 
 
@@ -1595,3 +1597,51 @@ def test_control_limits_lie_inside_the_tank_box_and_contain_the_route():
     env = _b01_tank_env()
     for cp in env.checkpoints:
         assert env._inside_ros_control_limits(cp["pos"])
+
+
+def test_tank_refuses_a_route_that_leaves_the_control_limits(fake_net):
+    """
+    With Model.ROS_SYNC a route that runs past ROS_CONTROL_LIMITS (Marco's training
+    route, x 0..140) is refused at construction: the ship would be handed back at
+    speed near x 119 instead of reaching the target. The tank routes are accepted.
+    """
+
+    from fw.common.default_positions import TOWING_TANK_ROUTES
+
+    trajectory, start, target = TOWING_TANK_ROUTES["training"]
+    with pytest.raises(ValueError, match="control limits"):
+        _ros_env(RosSyncBridge(ShipModel.B01, control_timeout=5.0), trajectory=trajectory,
+                 start_pos=np.array(start), target_pos=np.array(target))
+    trajectory, start, target = TOWING_TANK_ROUTES["step"]
+    _ros_env(RosSyncBridge(ShipModel.B01, control_timeout=5.0), trajectory=trajectory,
+             start_pos=np.array(start), target_pos=np.array(target))
+
+
+def test_look_ahead_uses_the_unclipped_tank_speed(fake_net):
+    """
+    A ship faster than the B01 surge cap (0.8 m/s) near x_max: the look-ahead uses the
+    tank's measured speed, not the clipped phys_sim state, so the episode ends before
+    the ship passes ROS_CONTROL_LIMITS (review 15 Dec 2026: with the clipped speed it
+    ended at x 119.005, past the 119 m limit).
+    """
+
+    from fw.common.default_positions import TOWING_TANK_ROUTES
+    from fw.environments.py_sim_towing_tank import ROS_CONTROL_LIMITS
+
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((105.0, -5.0, 0.0, 1.2),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    trajectory, start, target = TOWING_TANK_ROUTES["straight"]
+    env = _ros_env(bridge, max_steps=100, trajectory=trajectory, start_pos=np.array(start),
+                   target_pos=np.array(target))
+    try:
+        env.reset(seed=0)
+        for _ in range(40):
+            _, _, terminated, truncated, _ = env.step(np.array([0.0, 1.0], dtype=np.float32))
+            assert env.ship_pos[0] <= ROS_CONTROL_LIMITS[1]
+            if terminated or truncated:
+                break
+        assert terminated
+        assert env.phys_sim.state.u == pytest.approx(0.8)    # the clip itself is unchanged
+    finally:
+        bridge.dispose()

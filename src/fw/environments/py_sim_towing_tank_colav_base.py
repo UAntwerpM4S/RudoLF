@@ -193,7 +193,11 @@ class PySimTowingTankColavBaseEnv(PySimTowingTankEnv):
 
         # OS and TS speed configuration
         self.os_nominal_speed = 0.8
-        self.overtaking_ts_v_min = 1.0
+        # The overtaking TS spawns ahead on the path and is overtaken by the OS, so
+        # it must be slower than the OS (min < max <= os_nominal_speed). min was 1.0
+        # (the Western Scheldt value), above max = 0.5, so every overtaking spawn
+        # raised "high - low < 0" (review 15 Dec 2026).
+        self.overtaking_ts_v_min = 0.3
         self.overtaking_ts_v_max = self.os_nominal_speed - 0.3
         self.headon_ts_v_min = self.os_nominal_speed - 0.2
         self.headon_ts_v_max = self.os_nominal_speed + 0.2

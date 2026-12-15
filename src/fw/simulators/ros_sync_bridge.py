@@ -515,9 +515,11 @@ class RosSyncBridge:
         if self._connected:
             try:
                 if self.has_control:
-                    self._command_neutral()
-                    self.release()
-                    self.wait_for_release(self.RELEASE_TIMEOUT)
+                    try:
+                        self._command_neutral()
+                    finally:   # also after a second Ctrl+C during the neutral hold
+                        self.release()
+                        self.wait_for_release(self.RELEASE_TIMEOUT)
             except Exception as exc:  # .NET exceptions; disposal must go on
                 self._logger.warning("RosSyncBridge: releasing control failed: %s", exc)
 

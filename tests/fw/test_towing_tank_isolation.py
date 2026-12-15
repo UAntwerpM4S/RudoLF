@@ -1,7 +1,8 @@
 """
-Towing-tank settings stay with the towing-tank envs: reward defaults, multi-policy
-hyperparameters, the frozen path-following warm start and its observation width,
-and the cross-track plot range. Other envs (Western Scheldt) keep their own.
+Towing-tank settings stay with the towing-tank envs: reward defaults, the frozen
+path-following warm start and its observation width, and the cross-track plot
+range. Other envs (Western Scheldt) keep their own. The multi-policy
+hyperparameters are shared by all envs (Marco's values).
 """
 
 from types import SimpleNamespace
@@ -10,8 +11,7 @@ import numpy as np
 import pytest
 
 from fw.collision_avoidance import colav_statistics
-from fw.configuration.config import (DEFAULT_HYPERPARAMETERS, MULTI_POLICY_SINGLE_NAME,
-                                     TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES, get_hyperparameters)
+from fw.configuration.config import DEFAULT_HYPERPARAMETERS, MULTI_POLICY_SINGLE_NAME, get_hyperparameters
 from fw.dynamics.dynamics_model import Model
 from fw.environments import py_sim_towing_tank as tank
 from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
@@ -48,22 +48,25 @@ def test_towing_tank_env_uses_its_own_reward_defaults_with_overrides():
     overrides single components.
     """
 
+    assert tank.TOWING_TANK_DEFAULT_REWARD_WEIGHTS == {   # Marco's values (15 Dec 2026)
+        "forward": -1.75, "heading_alignment": -0.5, "cross_track": -1.5,
+        "rudder_change": 0.0, "rudder_angle": -0.05, "thrust_change": 0.0}
     assert _tank_env().reward_calculator.reward_weights == tank.TOWING_TANK_DEFAULT_REWARD_WEIGHTS
     weights = _tank_env(reward_weights={"cross_track": -1.0}).reward_calculator.reward_weights
     assert weights == {**tank.TOWING_TANK_DEFAULT_REWARD_WEIGHTS, "cross_track": -1.0}
 
 
-def test_towing_tank_multiagent_hyperparameters_are_an_override():
+def test_multi_policy_hyperparameters_are_shared_by_all_envs():
     """
-    The multi-policy agent keeps its shared defaults; only the towing-tank COLAV env
-    gets the towing-tank values.
+    The multi-policy agent uses the same hyperparameters (Marco's, learning rate
+    1e-4) in every env: no towing-tank override.
     """
 
     shared = get_hyperparameters(MULTI_POLICY_SINGLE_NAME)
     assert shared == DEFAULT_HYPERPARAMETERS[MULTI_POLICY_SINGLE_NAME]
-    assert get_hyperparameters(MULTI_POLICY_SINGLE_NAME, env_name="MultiPolicyColavEnv") == shared
-    towing = get_hyperparameters(MULTI_POLICY_SINGLE_NAME, env_name="PySimTowingTankMultiAgentEnv")
-    assert towing == {**shared, **TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES[MULTI_POLICY_SINGLE_NAME]}
+    assert shared["learning_rate"] == pytest.approx(1e-4)
+    for env_name in ("MultiPolicyColavEnv", "PySimTowingTankMultiAgentEnv"):
+        assert get_hyperparameters(MULTI_POLICY_SINGLE_NAME, env_name=env_name) == shared
 
 
 def test_frozen_path_policy_warm_start_is_for_the_towing_tank_only():

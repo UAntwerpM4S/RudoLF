@@ -148,9 +148,9 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         self.distance_penalty_peak = 5.0
         self.distance_penalty_max = 5.0
 
-        # Overtaking TS speed range (m/s)
-        self.overtaking_ts_v_min = 1.0
-        self.overtaking_ts_v_max = 1.7
+        # Overtaking TS speed range: set by PySimTowingTankColavBaseEnv.__init__ (it
+        # ran after the 1.0..1.7 m/s set here, which was the Western Scheldt range and
+        # faster than the OS, and therefore never used).
 
         self.include_scenario_one_hot = bool(include_scenario_one_hot)
 

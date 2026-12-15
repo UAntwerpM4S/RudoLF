@@ -232,7 +232,7 @@ _HEURISTIC_HULLS = {
 # Model-scale presets: hull data plus an actuator/kinematic envelope (hydrodynamics
 # live in UGentB01Surrogate; the Fossen coefficients are unused placeholders).
 # Envelope = full-scale defaults Froude-scaled with sqrt(lambda) = 5: velocities
-# divided (surge 5 to 1.0 m/s, sway 2 to 0.4 m/s), thrust and yaw rates
+# divided (sway 2 to 0.4 m/s; surge capped at 0.8 m/s, Marco), thrust and yaw rates
 # multiplied. Assumption: derived, not from the DDSHIP report. Rudder rate
 # 28.8 deg/s; jitter thresholds and max_thrust are scale-free; min_thrust is
 # B01_MIN_THRUST.

@@ -385,8 +385,8 @@ class MatplotlibRenderer:
             t_common = cls.COMMON_TIME * 100.0
             ax.plot(t_common, avg, color="black", alpha=0.7, lw=1.5, label="Average")
 
-        ax.set_title(title)
-        ax.set_xlabel("Episode progress [%]")
+        # No title / x label: the y label names the metric, and the stacked
+        # panels stay readable (Marco).
         ax.set_ylabel(ylabel)
         if ylim is not None:
             ax.set_ylim(*ylim)

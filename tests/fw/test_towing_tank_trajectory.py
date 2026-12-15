@@ -1,7 +1,8 @@
 """
 Checks on the towing-tank routes (fw.common.default_positions.TOWING_TANK_ROUTES:
-bell curve (default), straight, step), their start and target, the emulated FastTime
-handover at the episode start, and the tank-scale observation constants.
+bell curve (default), straight, step, and Marco's simulation-only training route),
+their start and target, the emulated FastTime handover at the episode start, and the
+tank-scale observation constants.
 """
 
 import math
@@ -12,7 +13,7 @@ import pytest
 from pathlib import Path
 
 from fw.common.default_positions import (TOWING_TANK_DEFAULT_ROUTE, TOWING_TANK_ROUTES, TOWING_TANK_SHIP_POS,
-                                         TOWING_TANK_TARGET_POS)
+                                         TOWING_TANK_TANK_ROUTES, TOWING_TANK_TARGET_POS)
 from fw.configuration.config_profile import ProfileRegistry
 from fw.configuration.profile_applier import apply_profile
 from fw.dynamics.dynamics_model import Model
@@ -89,7 +90,7 @@ def test_checkpoints_are_the_route_as_written(route):
     np.testing.assert_allclose(checkpoints, _route_rows(route), atol=1e-4)
 
 
-@pytest.mark.parametrize("route", sorted(TOWING_TANK_ROUTES))
+@pytest.mark.parametrize("route", TOWING_TANK_TANK_ROUTES)
 def test_route_lies_in_open_water_and_inside_the_tank_control_limits(route):
     """
     Every checkpoint lies in open water (clear of the lock) and inside
@@ -102,7 +103,7 @@ def test_route_lies_in_open_water_and_inside_the_tank_control_limits(route):
         assert env._inside_ros_control_limits(cp["pos"])
 
 
-@pytest.mark.parametrize("route", sorted(TOWING_TANK_ROUTES))
+@pytest.mark.parametrize("route", TOWING_TANK_TANK_ROUTES)
 def test_episode_start_emulates_the_fasttime_handover(route):
     """
     With the B01 training profile the episode starts like FastTime's handover (run
@@ -117,6 +118,22 @@ def test_episode_start_emulates_the_fasttime_handover(route):
     assert state.heading == pytest.approx(0.0, abs=1e-9)
     assert state.u == pytest.approx(_FASTTIME_HANDOVER_SPEED)
     assert (state.v, state.r) == pytest.approx((0.0, 0.0))
+
+
+def test_training_route_is_marcos_and_simulation_only():
+    """
+    "training" is Marco's straight training route (y -5, x 0..140); it lies in open
+    water but runs past the tank's control limits, so it is not a tank route.
+    """
+
+    rows = _route_rows("training")
+    assert tuple(rows[0]) == (0.0, -5.0) and tuple(rows[-1]) == (140.0, -5.0)
+    assert np.all(rows[:, 1] == -5.0)
+    assert "training" not in TOWING_TANK_TANK_ROUTES
+    assert set(TOWING_TANK_TANK_ROUTES) == set(TOWING_TANK_ROUTES) - {"training"}
+    env = _env("training")
+    assert all(env.ship_in_open_water(cp["pos"]) for cp in env.checkpoints)
+    assert not all(env._inside_ros_control_limits(cp["pos"]) for cp in env.checkpoints)
 
 
 def test_observation_constants_are_the_western_scheldt_ones_scaled_to_the_tank():

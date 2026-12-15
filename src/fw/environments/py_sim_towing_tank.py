@@ -71,8 +71,8 @@ END_TARGET_SPACING_M = 1.0
 TOWING_TANK_DEFAULT_REWARD_WEIGHTS: Dict[str, float] = {
     "forward": -1.75,
     "heading_alignment": -0.5,
-    "cross_track": -0.5,
-    "rudder_change": -0.4,
+    "cross_track": -1.5,
+    "rudder_change": 0.0,
     "rudder_angle": -0.05,
     "thrust_change": 0.0,
 }
@@ -765,6 +765,15 @@ class PySimTowingTankEnv(BaseEnv):
                 self.target_pos = target_pos_arr
             else:
                 self.target_pos = self.initial_ship_pos.copy()
+
+        if self.dynamics_model == Model.ROS_SYNC:
+            outside = [cp['pos'] for cp in self.checkpoints if not self._inside_ros_control_limits(cp['pos'])]
+            if outside:
+                raise ValueError(
+                    f"The trajectory '{self.trajectory}' leaves the tank's control limits "
+                    f"{ROS_CONTROL_LIMITS} (x_min, x_max, y_min, y_max) at {np.round(outside[0], 2).tolist()} "
+                    f"({len(outside)} checkpoint(s) outside): the ship would be handed back there, at speed, "
+                    f"instead of reaching the target. Use a tank route (bell, straight, step).")
 
     # -----------------------
     # Utility & math helpers
@@ -1809,12 +1818,17 @@ class PySimTowingTankEnv(BaseEnv):
         """
         True if the ship lies within ROS_CONTROL_LIMITS now and, at its current
         earth-fixed velocity, still after one more time step (the limits are only
-        checked between steps).
+        checked between steps). With Model.ROS_SYNC the tank's unclipped measurement
+        is used: phys_sim.state.u is clipped to surge_limits (0.8 m/s for B01), which
+        would under-predict a faster ship's next position.
         """
 
         state = self.phys_sim.state
-        cos_h, sin_h = math.cos(state.heading), math.sin(state.heading)
-        velocity = np.array([state.u * cos_h - state.v * sin_h, state.u * sin_h + state.v * cos_h])
+        heading, u, v = state.heading, state.u, state.v
+        if self.dynamics_model == Model.ROS_SYNC:
+            _, _, heading, u, v, _ = self.dynamics.read_state()
+        cos_h, sin_h = math.cos(heading), math.sin(heading)
+        velocity = np.array([u * cos_h - v * sin_h, u * sin_h + v * cos_h])
         return (self._inside_ros_control_limits()
                 and self._inside_ros_control_limits(self.ship_pos + velocity * self.time_step))
 
