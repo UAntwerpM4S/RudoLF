@@ -45,16 +45,16 @@ logger = logging.getLogger(__name__)
 # half-values of the checkpoint-distance observations and the cross-track
 # termination (2 x 14 m = 28 m, wider than the tank: the bank check ends the episode
 # first, as in the Western Scheldt).
-MAX_CHECKPOINTS_DISTANCE = 80
+MAX_CHECKPOINTS_DISTANCE = 20
 CHECKPOINTS_DISTANCE = 14
 
 # Cross-track error [m] that maps to 0.5 in the observation: 50 m in the Western
 # Scheldt (0.45 L), scaled the same way.
 CROSS_TRACK_HALF_VALUE = 2.0
 
-# Observation circles [m]: concentric circles centred on the ship. Each gives the first
-# intersection with the forward reference path, and the heading features point at those
-# intersections. Radii must be positive and strictly increasing; the observation size
+# Observation circles [m]: concentric circles centred on the ship. Each uses the first
+# forward intersection by cumulative path distance, or the specified look-ahead/endpoint
+# fallback. Radii must be positive and strictly increasing; the observation size
 # follows their number (N circles -> OBS_BASE_FEATURE_COUNT + N + (N - 1) features).
 OBSERVATION_CIRCLE_RADII_M = (3.0, 5.0, 10.0)
 # surge, sway, yaw, cross-track error, previous rudder, LOS guidance
@@ -62,9 +62,6 @@ OBS_BASE_FEATURE_COUNT = 6
 # The last segment is extended beyond the final checkpoint by this multiple of the largest
 # observation radius (2 x 10 m = 20 m in the default configuration).
 END_EXTENSION_RADIUS_MULTIPLE = 2.0
-# Spacing [m] between the targets of circles that resolve to the final checkpoint, so that
-# their parallel heading errors are defined.
-END_TARGET_SPACING_M = 1.0
 
 # Default reward weights of the towing-tank envs (Reward.DEFAULT_WEIGHTS are the
 # Western Scheldt ones); a reward_weights argument overrides them per component.
@@ -1339,6 +1336,20 @@ class PySimTowingTankEnv(BaseEnv):
             raise ValueError(f"Observation circle radii must be strictly increasing, got {values}.")
         return values
 
+    def _final_path_tangent(self) -> np.ndarray:
+        """Return the unit tangent of the original reference path at its final checkpoint."""
+
+        final = np.asarray(self.checkpoints[-1]['pos'], dtype=np.float64)
+        for index in range(len(self.checkpoints) - 2, -1, -1):
+            previous = np.asarray(self.checkpoints[index]['pos'], dtype=np.float64)
+            tangent = final - previous
+            tangent_length = float(np.linalg.norm(tangent))
+            if math.isfinite(tangent_length) and tangent_length > EPSILON:
+                return tangent / tangent_length
+
+        # A completely degenerate reference path has no defined tangent.
+        return np.array([1.0, 0.0], dtype=np.float64)
+
     def _remaining_reference_path(self) -> Tuple[np.ndarray, np.ndarray, float, np.ndarray]:
         """
         The remaining reference path. It starts at the ship's position projected onto its current
@@ -1361,9 +1372,7 @@ class PySimTowingTankEnv(BaseEnv):
         projection = a + t * d
 
         final = np.asarray(self.checkpoints[last]['pos'], dtype=np.float64)
-        last_vec = final - np.asarray(self.checkpoints[last - 1]['pos'], dtype=np.float64)
-        last_len = float(np.linalg.norm(last_vec))
-        unit_end = last_vec / last_len if last_len > EPSILON else np.array([1.0, 0.0])
+        unit_end = self._final_path_tangent()
         extension = END_EXTENSION_RADIUS_MULTIPLE * max(self.observation_circle_radii)
 
         vertices = [projection]
@@ -1385,57 +1394,69 @@ class PySimTowingTankEnv(BaseEnv):
                         dtype=np.float64)
 
     def _circle_intersections(self) -> Tuple[np.ndarray, np.ndarray, List[np.ndarray], List[float]]:
-        """
-        One target point per observation circle, centred on the ship.
+        """Select one forward-path target for each observation circle.
 
-        For each circle, all its crossings with the remaining path are found, and the one whose
-        bearing from the ship is closest to the ship's heading is kept.
+        Selection is based on cumulative distance along the remaining reference path, not on
+        bearing relative to the ship heading. This makes the selected target unambiguous around
+        U-turns, where multiple intersections can have similar bearings.
 
-        A circle with no crossing at all resolves to the ship's projection onto the path (the
-        start of the remaining path). A circle whose crossing lies only on the extension beyond
-        the final checkpoint resolves to the final checkpoint. Within each group, the circles
-        are offset by END_TARGET_SPACING_M each (in radius order) along the path, so that their
-        points stay distinct and the parallel errors are defined.
+        Per circle:
+          * If an intersection exists at or before the final checkpoint, use the one with the
+            smallest cumulative path distance from the projection at the start of the polyline.
+          * If intersections exist only beyond the final checkpoint, clamp the target to the
+            final checkpoint.
+          * If no intersection exists anywhere on the remaining path (including its virtual
+            extension), use the ship's projection onto the path — the first vertex of the
+            remaining reference path. The ship is off the path in this case (a circle centred
+            on the path always intersects the path, and the extension is at least
+            2 x max(radii) long, so the circle always reaches either the real path or the
+            extension), so the projection is distinct from the ship and the ship-to-target
+            heading is well-defined.
+
+        When several circles fall back to the same projection, their connecting vector is zero;
+        the parallel-heading calculation in _get_obs resolves the coincidence using the path
+        tangent at the projection (see the coincident-target branch there).
 
         Returns:
             (polyline, arc, target points, arc lengths of the targets).
         """
 
-        polyline, arc, arc_end, unit_end = self._remaining_reference_path()
+        polyline, arc, arc_end, _ = self._remaining_reference_path()
         centre = np.asarray(self.ship_pos, dtype=np.float64)
-        heading = self.phys_sim.state.heading
         final = np.asarray(self.checkpoints[-1]['pos'], dtype=np.float64)
-
-        choices: List[Optional[Tuple[np.ndarray, float]]] = []
-        for radius in self.observation_circle_radii:
-            candidates = circle_crossings(polyline, arc, centre, radius)
-            if not candidates:
-                choices.append(None)
-                continue
-            choices.append(min(
-                candidates,
-                key=lambda c: abs(self.normalize_angle(
-                    math.atan2(c[0][1] - centre[1], c[0][0] - centre[0]) - heading))))
 
         points: List[np.ndarray] = []
         arc_positions: List[float] = []
-        projection_count = 0   # circles with no crossing
-        end_count = 0          # circles whose crossing lies beyond the final checkpoint
-        for choice in choices:
-            if choice is None:
-                # Projection of the ship onto the path is arc length 0 (first vertex)
-                s = projection_count * END_TARGET_SPACING_M
-                projection_count += 1
-                arc_positions.append(s)
-                points.append(self._point_at_arc(polyline, arc, s))
-            elif choice[1] > arc_end + EPSILON:
-                offset = end_count * END_TARGET_SPACING_M
-                end_count += 1
-                points.append(final + offset * unit_end)
-                arc_positions.append(arc_end + offset)
+
+        for radius in self.observation_circle_radii:
+            candidates = circle_crossings(polyline, arc, centre, radius)
+            before_final = [candidate for candidate in candidates
+                            if candidate[1] <= arc_end + EPSILON]
+
+            if before_final:
+                # Arc length is the sum of all remaining-path segments from the projection
+                # to the intersection. The smallest value is the first forward intersection.
+                point, s = min(before_final, key=lambda candidate: candidate[1])
+                if s > arc_end:
+                    # Numerical tolerance may classify a point infinitesimally beyond the end
+                    # as an endpoint intersection.
+                    point, s = final.copy(), arc_end
+                points.append(np.asarray(point, dtype=np.float64))
+                arc_positions.append(float(s))
+            elif candidates:
+                # The circle intersects only the virtual extension beyond the real destination.
+                # Keep the target exactly at the final checkpoint; do not extend it past the end.
+                points.append(final.copy())
+                arc_positions.append(arc_end)
             else:
-                points.append(choice[0])
-                arc_positions.append(choice[1])
+                # No intersection: use the ship's projection onto the path (vertex 0 of
+                # the remaining reference path). The ship is off the path, so this is a
+                # well-defined target distinct from the ship. arc_position 0 lets the
+                # parallel-heading fallback in _get_obs use the path tangent at the
+                # projection when several circles fall back here.
+                points.append(polyline[0].copy())
+                arc_positions.append(0.0)
+
         return polyline, arc, points, arc_positions
 
     @staticmethod
@@ -1459,8 +1480,8 @@ class PySimTowingTankEnv(BaseEnv):
         Box in [-1, 1]. Layout with N observation circles:
           6 base features: surge, sway, yaw velocities, cross-track error, previous rudder
             angle, LOS error;
-          N heading errors, one to each circle's intersection with the reference path;
-          N - 1 parallel heading errors, one per pair of consecutive intersections.
+          N heading errors, one to each circle's selected forward-path target;
+          N - 1 parallel heading errors, one per pair of consecutive targets.
         So 6 + 2N - 1 values, plus 2 each for wind and current if enabled.
         """
 
@@ -1625,8 +1646,8 @@ class PySimTowingTankEnv(BaseEnv):
         Normalized float32 observation (layout: see _initialize_observation_space).
 
         Order: surge, sway, yaw, cross-track error, previous rudder, LOS error, heading error to
-        each observation circle's intersection, then the parallel heading error of each segment
-        joining consecutive intersections. Checkpoints beyond the last one are extrapolated along
+        each observation circle's selected target, then the parallel heading error of each segment
+        joining consecutive targets. Checkpoints beyond the last one are extrapolated along
         the last path segment (used by the cross-track error and the LOS guidance).
         """
 
@@ -1672,11 +1693,26 @@ class PySimTowingTankEnv(BaseEnv):
         ]
 
         parallel_errors = []
+        final_checkpoint = np.asarray(self.checkpoints[-1]['pos'], dtype=np.float64)
         for k in range(len(points) - 1):
             segment = points[k + 1] - points[k]
             if np.linalg.norm(segment) <= EPSILON:
-                # Coincident intersections (path end): use the path direction instead
-                segment = self._path_direction_at(polyline, arc, arc_positions[k + 1])
+                both_at_final = (
+                    np.linalg.norm(points[k] - final_checkpoint) <= EPSILON
+                    and np.linalg.norm(points[k + 1] - final_checkpoint) <= EPSILON
+                )
+                if both_at_final:
+                    # Several circles clamped to the same final checkpoint. Their
+                    # connecting vector is zero, so use the tangent of the original path at
+                    # the destination (not the virtual extension beyond it).
+                    segment = self._final_path_tangent()
+                else:
+                    # Several circles fell back to the ship's projection onto the path
+                    # (see _circle_intersections); arc_positions[k + 1] is 0 here, so
+                    # _path_direction_at returns the path tangent at the projection.
+                    # This branch also covers any other coincident targets (e.g.
+                    # tangential intersections reported by adjacent circles).
+                    segment = self._path_direction_at(polyline, arc, arc_positions[k + 1])
             parallel_errors.append(
                 self._calculate_heading_error(self._safe_heading_from_vector(segment), heading, 0.0))
 
@@ -1703,6 +1739,8 @@ class PySimTowingTankEnv(BaseEnv):
 
         if self.current:
             obs = np.hstack([obs, self.phys_sim.environment.current_direction * self.phys_sim.environment.current_strength])
+
+        #print(obs)
 
         return obs.astype(np.float32)
 
