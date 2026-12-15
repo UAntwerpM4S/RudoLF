@@ -37,10 +37,12 @@ from fw.dynamics.nomoto import Nomoto
 logger = logging.getLogger(__name__)
 
 
-# Checkpoint distances [m], model scale: the Western Scheldt values of PySimEnv (the
-# env this one is derived from; py_sim_env: 350 m and 2000 m for a 110 m ship)
+# Checkpoint distances [m], model scale. CHECKPOINTS_DISTANCE is the Western Scheldt
+# value of PySimEnv (the env this one is derived from; 350 m for a 110 m ship)
 # divided by about 25 (B01, L = 4.32 m), so the observations see the same distances
-# in ship lengths. CHECKPOINTS_DISTANCE is the
+# in ship lengths. MAX_CHECKPOINTS_DISTANCE (upper end of the log-scaled cross-track
+# observation) is 20 m (Marco, 15 Dec 2026; the scaled Western Scheldt value was
+# 80 m). CHECKPOINTS_DISTANCE is the
 # maximum spacing between checkpoints (longer path segments are split), sets the
 # half-values of the checkpoint-distance observations and the cross-track
 # termination (2 x 14 m = 28 m, wider than the tank: the bank check ends the episode

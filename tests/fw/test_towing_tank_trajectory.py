@@ -122,13 +122,14 @@ def test_episode_start_emulates_the_fasttime_handover(route):
 
 def test_training_route_is_marcos_and_simulation_only():
     """
-    "training" is Marco's straight training route (y -5, x 0..140); it lies in open
-    water but runs past the tank's control limits, so it is not a tank route.
+    "training" is Marco's training route (x 0..140, S-bends between y -5 and +5,
+    ending at (140, -3)); it lies in open water (it turns away below the lock, about
+    1.6 m from it) but runs past the tank's control limits, so it is not a tank route.
     """
 
     rows = _route_rows("training")
-    assert tuple(rows[0]) == (0.0, -5.0) and tuple(rows[-1]) == (140.0, -5.0)
-    assert np.all(rows[:, 1] == -5.0)
+    assert tuple(rows[0]) == (0.0, -5.0) and tuple(rows[-1]) == (140.0, -3.0)
+    assert rows[:, 1].min() == pytest.approx(-5.0) and rows[:, 1].max() == pytest.approx(5.0)
     assert "training" not in TOWING_TANK_TANK_ROUTES
     assert set(TOWING_TANK_TANK_ROUTES) == set(TOWING_TANK_ROUTES) - {"training"}
     env = _env("training")
@@ -138,12 +139,14 @@ def test_training_route_is_marcos_and_simulation_only():
 
 def test_observation_constants_are_the_western_scheldt_ones_scaled_to_the_tank():
     """
-    Same dimensionless scaling as PySimEnv: its constants divided by the length ratio.
+    Same dimensionless scaling as PySimEnv (its constants divided by the length ratio),
+    except MAX_CHECKPOINTS_DISTANCE: 20 m (Marco, 15 Dec 2026) instead of the scaled 80 m.
     """
 
     ratio = 110.0 / 4.32
     assert tank.CHECKPOINTS_DISTANCE == pytest.approx(py_sim_env.CHECKPOINTS_DISTANCE / ratio, rel=0.1)
-    assert tank.MAX_CHECKPOINTS_DISTANCE == pytest.approx(py_sim_env.MAX_CHECKPOINTS_DISTANCE / ratio, rel=0.1)
+    assert tank.MAX_CHECKPOINTS_DISTANCE == pytest.approx(20.0)
+    assert tank.CROSS_TRACK_HALF_VALUE < tank.MAX_CHECKPOINTS_DISTANCE
     assert tank.CROSS_TRACK_HALF_VALUE == pytest.approx(50.0 / ratio, rel=0.1)
 
 
