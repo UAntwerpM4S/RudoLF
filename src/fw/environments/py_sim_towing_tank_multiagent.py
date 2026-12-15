@@ -20,6 +20,9 @@ from fw.collision_avoidance.scenario_classifier import NUM_SCENARIOS
 
 logger = logging.getLogger(__name__)
 
+# Set to True to print the detailed head-on reward breakdown every step (debugging).
+_DEBUG_REWARD_PRINTS = False
+
 EPSILON = 1e-9
 
 
@@ -478,6 +481,9 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         """
 
         base_space = super()._initialize_observation_space()
+        # Width of the PySimTowingTankEnv (path-following) part, which the observation
+        # starts with; a frozen path-following policy gets exactly this part.
+        self.path_following_obs_dim = int(base_space.shape[0])
 
         polar_low = np.zeros(self.polar_n_sectors, dtype=np.float32)
         polar_high = np.full(self.polar_n_sectors, self.polar_obs_max, dtype=np.float32)
@@ -687,7 +693,10 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
                     * g_tcpa
                 )
 
-                print(f"Head-on reward: {headon_weight:.5f} * tanh({k:.5f} * {beta:.5f}) * (1 + (1 - {cri:.5f})) * {g_tcpa:.5f} = {_headon_term:.5f}, ts_pos: {ts_pos}, os_pos: {os_pos}, dx: {dx:.3f}, dy: {dy:.3f}, beta_deg: {beta_deg:.3f} deg, tcpa: {tcpa:.3f} s, g_tcpa: {g_tcpa:.5f}")
+                logger.debug("Head-on reward: %.5f * tanh(%.5f * %.5f) * (1 + (1 - %.5f)) * %.5f = %.5f, ts_pos: %s, "
+                             "os_pos: %s, dx: %.3f, dy: %.3f, beta_deg: %.3f deg, tcpa: %.3f s, g_tcpa: %.5f",
+                             headon_weight, k, beta, cri, g_tcpa, _headon_term, ts_pos, os_pos, dx, dy, beta_deg, tcpa,
+                             g_tcpa)
 
                 reward += _headon_term
 
@@ -752,7 +761,7 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
         # ============================================================
         # DEBUG PRINTS: HEAD-ON ONLY
         # ============================================================
-        if False:
+        if _DEBUG_REWARD_PRINTS:
 
             print("\n" + "=" * 65)
             print("                 HEAD-ON REWARD DEBUG")

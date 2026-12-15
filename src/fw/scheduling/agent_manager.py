@@ -27,6 +27,22 @@ from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, MULTI_PPO
 
 logger = logging.getLogger(__name__)
 
+# Frozen path-following policy (slot 0) of the towing-tank COLAV agent, in src/models.
+TOWING_TANK_PATH_POLICY_FILE = "PySimTowingTankEnv_PPO_policy.zip"
+
+
+def _is_towing_tank_multiagent(env) -> bool:
+    """
+    True if env (or the gym env it wraps) is a PySimTowingTankMultiAgentEnv.
+    """
+
+    from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+
+    for candidate in (env, getattr(env, "gym_env", None), getattr(env, "env", None)):
+        if isinstance(candidate, PySimTowingTankMultiAgentEnv):
+            return True
+    return False
+
 
 class AgentManager:
     """
@@ -160,19 +176,19 @@ class AgentManager:
             policy_labels=list(SCENARIO_LABELS),
             **self._hyperparameters,
         )
-        # Reuse the PySimTowingTankEnv path-following policy as a frozen warm start.  Its
-        # twelve-feature input is a strict prefix of the COLAV observation;
-        # MultiPolicySingleAgent maps slot 0 to that prefix before inference.
-        pretrained_path_policy = Path(__file__).resolve().parents[2] / "models" / "PySimTowingTankEnv_PPO_policy.zip"
-        if not pretrained_path_policy.is_file():
-            raise FileNotFoundError(
-                f"Frozen path-following policy not found: {pretrained_path_policy}"
-            )
-        pretrained_dir = agent.model_dir
-        pretrained_specs = {
-            0: {"file": str(pretrained_path_policy), "frozen": True},
-        }
-        agent.load_pretrained_policies(pretrained_dir, pretrained_specs)
+        # Towing tank only: reuse the PySimTowingTankEnv path-following policy as a
+        # frozen warm start in slot 0 (its observation is the base part of the COLAV
+        # observation; MultiPolicySingleAgent hands it exactly that part). Other envs
+        # (e.g. the Western Scheldt MultiPolicyColavEnv) start with all slots random.
+        if _is_towing_tank_multiagent(target_env):
+            pretrained_path_policy = Path(__file__).resolve().parents[2] / "models" / TOWING_TANK_PATH_POLICY_FILE
+            if not pretrained_path_policy.is_file():
+                raise FileNotFoundError(
+                    f"Frozen path-following policy for the towing-tank COLAV env not found: "
+                    f"{pretrained_path_policy}"
+                )
+            agent.load_pretrained_policies(
+                agent.model_dir, {0: {"file": str(pretrained_path_policy), "frozen": True}})
 
         return agent
 
@@ -183,6 +199,7 @@ class AgentManager:
         other_env_name: str = None,
         profile: VesselProfile = None,
         hyperparameters: dict = None,
+        require_policy: bool = False,
     ) -> None:
         """
         Assign an environment to the agent and configure the policy strategy.
@@ -196,12 +213,17 @@ class AgentManager:
                 (used by the pipeline scheduler per block); None keeps it.
             hyperparameters (dict, optional): Replace the active hyperparameters;
                 None keeps them.
+            require_policy (bool, optional): Raise instead of falling back when the
+                policy to reuse is missing or incompatible (visualization).
 
-        If a policy file to reuse is missing or incompatible, a warning is
-        logged and the fresh (reset) policy is kept.
+        Without require_policy, a missing or incompatible policy file to reuse is
+        logged as a warning and the fresh (reset) policy is kept.
 
         Raises:
-            RuntimeError: If an unknown policy type is specified.
+            RuntimeError: If an unknown policy type is specified, or (require_policy)
+                if the policy cannot be loaded.
+            ValueError: require_policy and the policy does not fit the env.
+            FileNotFoundError: require_policy and the policy file does not exist.
         """
 
         if profile is not None:
@@ -249,8 +271,12 @@ class AgentManager:
                 try:
                     self._agent.load_policy(policy_file_name)
                 except (ValueError, RuntimeError) as e:
+                    if require_policy:
+                        raise
                     logger.warning("[Fallback] Incompatible model: %s", e)
                     logger.warning("[Fallback] Reverting to RESET_POLICY for %s.", self._agent_type)
+            elif require_policy:
+                raise FileNotFoundError(f"The policy file {full_policy_file_name} does not exist.")
             else:
                 logger.warning("[Fallback] The policy file %s does not exist.", policy_file_name)
                 logger.warning("[Fallback] Reverting to RESET_POLICY for %s.", self._agent_type)

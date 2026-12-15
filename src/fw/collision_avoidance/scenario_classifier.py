@@ -74,6 +74,10 @@ def _relative_bearing(
 
 
 def _safe_float(value, default: float = 0.0) -> float:
+    """
+    value as a finite float; default if it is not convertible or not finite.
+    """
+
     try:
         out = float(value)
     except (TypeError, ValueError):
@@ -149,6 +153,11 @@ class ScenarioClassifier:
         max_cumulative_turn_deg: float = 170.0,
         max_route_backtrack: float = 8.0,
     ) -> None:
+        """
+        Store the encounter, hand-back and validity thresholds (see the class docstring)
+        and reset the encounter state.
+        """
+
         self.classify_range = float(classify_range)
         self.forget_range = float(forget_range)
 
@@ -370,6 +379,12 @@ class ScenarioClassifier:
         os_pos: np.ndarray,
         os_heading: float,
     ) -> None:
+        """
+        Start a new encounter (next encounter id) of scenario `label` with `target`:
+        record the own ship's start position, the route state there and its heading;
+        the encounter phase becomes 'avoidance'.
+        """
+
         self._reset_encounter_state(keep_id=True)
         self._encounter_id += 1
         self._encounter_active = True
@@ -396,6 +411,15 @@ class ScenarioClassifier:
         own_ship_radius: float,
         tcpa: Optional[float],
     ) -> None:
+        """
+        Update the active encounter with this step: starboard excursion and turning
+        from the route, route progress (backtracking), observed CPA and the pass /
+        receding state of the target; set _invalid_reason when a validity limit is
+        exceeded and the encounter phase. The encounter completes (back to
+        path-following) once the target is passed clear, a starboard manoeuvre was
+        made and the route is recovered for recovery_confirm_steps steps.
+        """
+
         if self._encounter_start_pos is None:
             self._start_encounter(
                 self._encounter_label or "head-on", target, os_pos, os_heading
@@ -645,6 +669,14 @@ class ScenarioClassifier:
     def _nearest_route_projection(
         self, pos: np.ndarray
     ) -> Tuple[Optional[int], Optional[np.ndarray], Optional[float]]:
+        """
+        Nearest point of the registered route to `pos`.
+
+        Returns:
+            (segment index, foot point, arc length [m] along the route), or
+            (None, None, None) if no route segments are registered.
+        """
+
         if (
             self._seg_starts is None
             or self._seg_tangents is None
@@ -669,6 +701,17 @@ class ScenarioClassifier:
         *,
         allow_fallback: bool,
     ) -> dict:
+        """
+        Route state of the own ship: arc length 's' [m], signed cross-track error
+        'cte' [m] (positive to port) and route 'heading' [rad].
+
+        Without registered route segments the route is approximated by the heading
+        ray from the encounter start (or the ship) if allow_fallback is True.
+
+        Raises:
+            RuntimeError: No route segments registered and allow_fallback is False.
+        """
+
         seg_idx, foot, route_s = self._nearest_route_projection(os_pos)
         if seg_idx is not None:
             tangent = self._seg_tangents[seg_idx]
@@ -800,18 +843,34 @@ class ScenarioClassifier:
 
     @property
     def label(self) -> str:
+        """
+        Label of the current scenario (SCENARIO_LABELS).
+        """
+
         return SCENARIO_LABELS[self._scenario]
 
     @property
     def tracked_ts(self) -> Optional[int]:
+        """
+        Index of the tracked target ship in the last entity list, or None.
+        """
+
         return self._tracked_ts
 
     @property
     def geometric_extended_label(self) -> str:
+        """
+        Extended scenario label from the geometry of the last classification.
+        """
+
         return EXTENDED_SCENARIO_LABELS[self._last_geometric_extended]
 
     @property
     def ground_truth_extended_label(self) -> Optional[str]:
+        """
+        Extended scenario label the tracked target was spawned with, or None if unknown.
+        """
+
         if self._tracked_ts is None or self._last_entities is None:
             return None
         if self._tracked_ts >= len(self._last_entities):
@@ -823,22 +882,42 @@ class ScenarioClassifier:
 
     @property
     def encounter_active(self) -> bool:
+        """
+        True while an encounter is active (COLAV in control).
+        """
+
         return self._encounter_active
 
     @property
     def encounter_id(self) -> int:
+        """
+        Id of the current or last encounter (incremented per new encounter).
+        """
+
         return self._encounter_id
 
     @property
     def encounter_phase(self) -> str:
+        """
+        Phase of the current encounter (e.g. 'avoidance').
+        """
+
         return self._encounter_phase
 
     @property
     def completion_block_reason(self) -> Optional[str]:
+        """
+        Reason the encounter may not complete (validity limit exceeded), or None.
+        """
+
         return self._invalid_reason
 
     @property
     def last_completion_info(self) -> Optional[dict]:
+        """
+        Copy of the diagnostics of the last completed encounter, or None.
+        """
+
         return None if self._last_completion_info is None else dict(self._last_completion_info)
 
     @property

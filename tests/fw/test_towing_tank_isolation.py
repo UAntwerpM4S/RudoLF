@@ -1,0 +1,181 @@
+"""
+Towing-tank settings stay with the towing-tank envs: reward defaults, multi-policy
+hyperparameters, the frozen path-following warm start and its observation width,
+and the cross-track plot range. Other envs (Western Scheldt) keep their own.
+"""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from fw.collision_avoidance import colav_statistics
+from fw.configuration.config import (DEFAULT_HYPERPARAMETERS, MULTI_POLICY_SINGLE_NAME,
+                                     TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES, get_hyperparameters)
+from fw.dynamics.dynamics_model import Model
+from fw.environments import py_sim_towing_tank as tank
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
+from fw.policies.multi_policy_single_agent import MultiPolicySingleAgent
+from fw.reward.reward import Reward
+from fw.scheduling.agent_manager import _is_towing_tank_multiagent
+from fw.ships.ship_factory import ShipModel
+
+
+def _tank_env(**kwargs) -> PySimTowingTankEnv:
+    """
+    Towing-tank env on the default route (B01 surrogate, 379 % UKC).
+    """
+
+    return PySimTowingTankEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
+                              ugent_b01_surrogate_config={"ukc_percent": 379},
+                              start_pos=np.array((35.0, -5.0)), target_pos=np.array((85.0, -5.0)),
+                              overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv",
+                              trajectory="trajectory_checkpoints_towing_tank.csv", **kwargs)
+
+
+def test_reward_defaults_are_the_western_scheldt_ones():
+    """
+    Reward.DEFAULT_WEIGHTS (used by the Western Scheldt envs) are not the towing tank's.
+    """
+
+    assert Reward.DEFAULT_WEIGHTS["forward"] == pytest.approx(-1.25)
+    assert Reward.DEFAULT_WEIGHTS["cross_track"] == pytest.approx(-0.05)
+
+
+def test_towing_tank_env_uses_its_own_reward_defaults_with_overrides():
+    """
+    The towing-tank env starts from TOWING_TANK_DEFAULT_REWARD_WEIGHTS; reward_weights
+    overrides single components.
+    """
+
+    assert _tank_env().reward_calculator.reward_weights == tank.TOWING_TANK_DEFAULT_REWARD_WEIGHTS
+    weights = _tank_env(reward_weights={"cross_track": -1.0}).reward_calculator.reward_weights
+    assert weights == {**tank.TOWING_TANK_DEFAULT_REWARD_WEIGHTS, "cross_track": -1.0}
+
+
+def test_towing_tank_multiagent_hyperparameters_are_an_override():
+    """
+    The multi-policy agent keeps its shared defaults; only the towing-tank COLAV env
+    gets the towing-tank values.
+    """
+
+    shared = get_hyperparameters(MULTI_POLICY_SINGLE_NAME)
+    assert shared == DEFAULT_HYPERPARAMETERS[MULTI_POLICY_SINGLE_NAME]
+    assert get_hyperparameters(MULTI_POLICY_SINGLE_NAME, env_name="MultiPolicyColavEnv") == shared
+    towing = get_hyperparameters(MULTI_POLICY_SINGLE_NAME, env_name="PySimTowingTankMultiAgentEnv")
+    assert towing == {**shared, **TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES[MULTI_POLICY_SINGLE_NAME]}
+
+
+def test_frozen_path_policy_warm_start_is_for_the_towing_tank_only():
+    """
+    Only a PySimTowingTankMultiAgentEnv (also wrapped) gets the frozen towing-tank
+    path-following policy.
+    """
+
+    from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+
+    colav = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+                                         start_pos=np.array((35.0, -5.0)), target_pos=np.array((85.0, -5.0)),
+                                         overall_contour="env_towing_tank.csv",
+                                         depth_contour="env_towing_tank_depth.csv",
+                                         trajectory="trajectory_checkpoints_towing_tank.csv", render_mode=None)
+    assert _is_towing_tank_multiagent(colav)
+    assert _is_towing_tank_multiagent(SimpleNamespace(gym_env=colav))
+    # Its observation starts with the path-following part, which a frozen policy gets.
+    assert colav.path_following_obs_dim == _tank_env().observation_space.shape[0]
+    assert colav.observation_space.shape[0] > colav.path_following_obs_dim
+    assert not _is_towing_tank_multiagent(object())
+    assert not _is_towing_tank_multiagent(SimpleNamespace(gym_env=_tank_env()))
+
+
+def _agent_stub(input_dims, frozen, base_dim):
+    """
+    Minimal stand-in for MultiPolicySingleAgent._policy_observation.
+    """
+
+    return SimpleNamespace(
+        policies=[SimpleNamespace(input_dim=d) for d in input_dims],
+        frozen_pids=set(frozen),
+        policy_labels=[f"p{i}" for i in range(len(input_dims))],
+        env=SimpleNamespace(path_following_obs_dim=base_dim),
+    )
+
+
+def test_frozen_path_policy_gets_exactly_the_path_following_part():
+    """
+    A frozen policy whose width is the env's path_following_obs_dim gets that prefix;
+    a policy with the full width gets the full observation.
+    """
+
+    agent = _agent_stub(input_dims=(11, 30), frozen={0}, base_dim=11)
+    obs = np.arange(30, dtype=np.float32)
+    np.testing.assert_array_equal(MultiPolicySingleAgent._policy_observation(agent, obs, 0), obs[:11])
+    np.testing.assert_array_equal(MultiPolicySingleAgent._policy_observation(agent, obs, 1), obs)
+
+
+@pytest.mark.parametrize("input_dims, frozen, base_dim", [
+    ((12, 30), {0}, 11),   # policy trained on the old 12-feature observation
+    ((11, 30), set(), 11), # not frozen
+    ((11, 30), {0}, None), # env without a path-following part
+])
+def test_other_width_mismatches_are_refused(input_dims, frozen, base_dim):
+    """
+    A frozen policy of another width, a trainable one, or an env without a known
+    path-following part is not fed a cut observation.
+    """
+
+    agent = _agent_stub(input_dims=input_dims, frozen=frozen, base_dim=base_dim)
+    with pytest.raises(ValueError, match="observation features"):
+        MultiPolicySingleAgent._policy_observation(agent, np.zeros(30, dtype=np.float32), 0)
+
+
+def test_cross_track_plot_range_is_set_by_the_env():
+    """
+    The towing-tank env narrows the cross-track plot; other envs keep 0..45 m.
+    """
+
+    assert PySimTowingTankEnv.CROSS_TRACK_PLOT_YLIM == (0.0, 2.0)
+    assert getattr(object(), "CROSS_TRACK_PLOT_YLIM", (0, 45)) == (0, 45)
+
+
+@pytest.mark.parametrize("distances", [np.array([3.0]), np.array([2.5, 2.5, 2.5]), np.array([1.0, 2.0, 4.0])])
+def test_min_distance_pdf_handles_degenerate_distance_sets(tmp_path, distances):
+    """
+    The minimum-distance PDF plot works for one encounter or identical distances
+    (no KDE then) as well as for a normal set (with KDE).
+    """
+
+    out = tmp_path / "pdf.png"
+    colav_statistics._plot_min_distance_pdf(distances, os_r=0.5, ts_r_min=0.5, ts_r_max=1.0, variable_ts=False,
+                                            collision_dist_min=1.0, collision_dist_max=1.5, save_path=str(out))
+    assert out.is_file()
+
+
+def test_visualize_refuses_a_missing_or_unfitting_policy(tmp_path):
+    """
+    With require_policy (visualize), a missing policy file or one of another
+    observation width raises instead of falling back to an untrained policy.
+    """
+
+    from fw.configuration.config import PPO_POLICY_NAME, PolicyStrategy
+    from fw.configuration.config_profile import ProfileRegistry
+    from fw.policies.ppo_policy import PPOPolicy
+    from fw.scheduling.agent_manager import AgentManager
+
+    params = {**get_hyperparameters(PPO_POLICY_NAME), "model_dir": str(tmp_path), "num_envs": 1}
+    manager = AgentManager(PPO_POLICY_NAME, ProfileRegistry.get("ugent_b01_surrogate_profile"), params)
+    env = _tank_env()
+
+    with pytest.raises(FileNotFoundError):
+        manager.set_environment(env, PolicyStrategy.REUSE_OTHER_POLICY, "Missing", require_policy=True)
+
+    width = env.observation_space.shape[0]
+    PPOPolicy(width + 1, 2).save(str(tmp_path / f"Wide_{PPO_POLICY_NAME}_policy"))
+    with pytest.raises(ValueError, match="inputs"):
+        manager.set_environment(env, PolicyStrategy.REUSE_OTHER_POLICY, "Wide", require_policy=True)
+
+    PPOPolicy(width, 2).save(str(tmp_path / f"Fits_{PPO_POLICY_NAME}_policy"))
+    manager.set_environment(env, PolicyStrategy.REUSE_OTHER_POLICY, "Fits", require_policy=True)
+
+    # Without require_policy (training) the fallback stays.
+    manager.set_environment(env, PolicyStrategy.REUSE_OTHER_POLICY, "Missing")

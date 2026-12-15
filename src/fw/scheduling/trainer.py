@@ -298,10 +298,13 @@ class Trainer:
                     policy_name = f"Best_{gym_env.training_name}" if self._config[
                         "visualize_best_trained"] else gym_env.training_name
 
+                    # Raises if the policy file is missing or does not fit the env:
+                    # never visualize (or drive the towing tank) with an untrained policy.
                     self._agent_mgr.set_environment(
                         env=gym_env,
                         policy_strategy=PolicyStrategy.REUSE_OTHER_POLICY,
                         other_env_name=policy_name,
+                        require_policy=True,
                     )
 
                     if (self._config["live_animation"]
@@ -351,6 +354,9 @@ class Trainer:
                                     )
                         else:
                             summaries[gym_env.training_name] = env_summary
+                except (FileNotFoundError, ValueError) as e:
+                    # Missing or unfitting policy (require_policy): nothing was run.
+                    logger.error("Could not visualize %s: %s", gym_env.training_name, e)
                 except RuntimeError as e:
                     logger.warning("Could not visualize %s. %s", gym_env.training_name, e)
         else:

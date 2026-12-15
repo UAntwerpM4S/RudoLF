@@ -342,12 +342,18 @@ class MultiPolicySingleAgent(BasePPOAgent):
         return actions[0], log_probs.item(), values.item()
 
     def _policy_observation(self, observations: np.ndarray, policy_id: int) -> np.ndarray:
-        """Adapt COLAV observations to a policy's expected input width.
+        """
+        Adapt a base observation to a policy's expected input width.
 
-        The frozen path-following policy was trained on the twelve base
-        PySimEnv features.  COLAV policies additionally receive the polar
-        scan and TCPA feature.  The base features are kept first in the
-        observation, so the path policy consumes their strict prefix.
+        A frozen path-following policy (towing tank) was trained on the
+        PySimTowingTankEnv observation, which the COLAV observation starts with
+        (env attribute path_following_obs_dim); it gets exactly that part. Any
+        other width mismatch is refused, so a policy trained on another
+        observation layout is never fed a silently cut observation.
+
+        Raises:
+            ValueError: The policy's input width matches neither the observation
+                nor (for a frozen policy) the env's path_following_obs_dim.
         """
 
         observations = np.asarray(observations)
@@ -355,11 +361,13 @@ class MultiPolicySingleAgent(BasePPOAgent):
         actual_dim = observations.shape[-1]
         if actual_dim == expected_dim:
             return observations
-        if policy_id in self.frozen_pids and expected_dim < actual_dim:
+        base_dim = getattr(self.env, "path_following_obs_dim", None)
+        if policy_id in self.frozen_pids and base_dim is not None and expected_dim == base_dim < actual_dim:
             return observations[..., :expected_dim]
         raise ValueError(
-            f"Policy '{self.policy_labels[policy_id]}' expects {expected_dim} "
-            f"observation features, got {actual_dim}."
+            f"Policy '{self.policy_labels[policy_id]}' expects {expected_dim} observation features, "
+            f"got {actual_dim} (path-following part of the env: {base_dim}). Was it trained on "
+            f"another observation layout?"
         )
 
     def _predict(self, states, deterministic=False):

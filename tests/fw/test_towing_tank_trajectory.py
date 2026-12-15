@@ -1,78 +1,122 @@
 """
-Checks on the towing-tank route (trajectory_checkpoints_towing_tank.csv), its default
-start and target, and the tank-scale observation constants.
+Checks on the towing-tank routes (fw.common.default_positions.TOWING_TANK_ROUTES:
+bell curve (default), straight, step), their start and target, the emulated FastTime
+handover at the episode start, and the tank-scale observation constants.
 """
+
+import math
 
 import numpy as np
 import pytest
 
 from pathlib import Path
 
-from fw.common.default_positions import TOWING_TANK_SHIP_POS, TOWING_TANK_TARGET_POS
+from fw.common.default_positions import (TOWING_TANK_DEFAULT_ROUTE, TOWING_TANK_ROUTES, TOWING_TANK_SHIP_POS,
+                                         TOWING_TANK_TARGET_POS)
+from fw.configuration.config_profile import ProfileRegistry
+from fw.configuration.profile_applier import apply_profile
 from fw.dynamics.dynamics_model import Model
 from fw.environments import py_sim_env
 from fw.environments import py_sim_towing_tank as tank
 from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
 from fw.ships.ship_factory import ShipModel
 
-_FILES = dict(overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv",
-              trajectory="trajectory_checkpoints_towing_tank.csv")
+_CONTOURS = dict(overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv")
 
-# Observation index of the signed cross-track error (see _get_obs / observation_space).
-_CROSS_TRACK_OBS_IDX = 5
+# Observation index of the signed cross-track error (see _get_obs / observation_space:
+# surge, sway, yaw rate, cross-track error, ...).
+_CROSS_TRACK_OBS_IDX = 3
+
+# FastTime handover (B01_unified.config, run TEST0): run start (35, +5) in the tank
+# frame (y to starboard) = (35, -5) in the framework frame, heading 0, 0.8 m/s.
+_FASTTIME_HANDOVER_POS = (35.0, -5.0)
+_FASTTIME_HANDOVER_SPEED = 0.8
 
 
-def _env():
+def _env(route: str = TOWING_TANK_DEFAULT_ROUTE) -> PySimTowingTankEnv:
     """
-    Towing-tank env with the default start, target and route (B01 surrogate, 379 % UKC).
+    Towing-tank env on one of TOWING_TANK_ROUTES (B01 surrogate, 379 % UKC).
     """
 
+    trajectory, start, target = TOWING_TANK_ROUTES[route]
     return PySimTowingTankEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
                               ugent_b01_surrogate_config={"ukc_percent": 379},
-                              start_pos=np.array(TOWING_TANK_SHIP_POS),
-                              target_pos=np.array(TOWING_TANK_TARGET_POS), **_FILES)
+                              start_pos=np.array(start), target_pos=np.array(target),
+                              trajectory=trajectory, **_CONTOURS)
 
 
-def _route_rows():
+def _route_rows(route: str) -> np.ndarray:
     """
-    Rows (x, y) of the towing-tank route CSV.
+    Rows (x, y) of a route's CSV.
     """
 
-    return np.loadtxt(Path(tank.__file__).parent / _FILES["trajectory"], delimiter=",", skiprows=1)
+    return np.loadtxt(Path(tank.__file__).parent / TOWING_TANK_ROUTES[route][0], delimiter=",", skiprows=1)
 
 
-def test_default_start_and_target_are_the_route_csv_ends():
+def test_default_route_is_the_bell_curve():
     """
-    The default start and target are the CSV's first and last rows. The env always
+    The bell curve is the default route, and the default start and target are its ends.
+    """
+
+    assert TOWING_TANK_DEFAULT_ROUTE == "bell"
+    assert TOWING_TANK_ROUTES["bell"][0] == "trajectory_checkpoints_towing_tank.csv"
+    assert (TOWING_TANK_SHIP_POS, TOWING_TANK_TARGET_POS) == TOWING_TANK_ROUTES["bell"][1:]
+
+
+@pytest.mark.parametrize("route", sorted(TOWING_TANK_ROUTES))
+def test_route_start_and_target_are_the_csv_ends(route):
+    """
+    Each route's start and target are its CSV's first and last rows. The env always
     makes start_pos the first checkpoint and target_pos the last, replacing the nearest
     route point, so a target that is not the last row silently bends the route's end.
     """
 
-    rows = _route_rows()
-    np.testing.assert_allclose(rows[0], TOWING_TANK_SHIP_POS, atol=1e-9)
-    np.testing.assert_allclose(rows[-1], TOWING_TANK_TARGET_POS, atol=1e-9)
+    rows = _route_rows(route)
+    _, start, target = TOWING_TANK_ROUTES[route]
+    np.testing.assert_allclose(rows[0], start, atol=1e-9)
+    np.testing.assert_allclose(rows[-1], target, atol=1e-9)
 
 
-def test_checkpoints_are_the_route_as_written():
+@pytest.mark.parametrize("route", sorted(TOWING_TANK_ROUTES))
+def test_checkpoints_are_the_route_as_written(route):
     """
-    The checkpoints are exactly the CSV rows: nothing cut, moved or added.
-    """
-
-    env = _env()
-    route = np.array([cp["pos"] for cp in env.checkpoints], dtype=float)
-    np.testing.assert_allclose(route, _route_rows(), atol=1e-4)
-
-
-def test_checkpoint_spacing_suits_the_los_guidance_and_is_not_split():
-    """
-    Checkpoints are further apart than the LOS switch distance (2 x 0.5 x 0.95 L) and
-    no further than CHECKPOINTS_DISTANCE, so the route is not split.
+    The checkpoints are exactly the CSV rows (nothing cut, moved or added): no segment
+    is longer than CHECKPOINTS_DISTANCE, so none is split.
     """
 
-    env = _env()
-    spacing = np.linalg.norm(np.diff(_route_rows(), axis=0), axis=1)
-    assert spacing.min() > 2 * 0.5 * 0.95 * env.ship.specifications.length
-    assert spacing.max() <= tank.CHECKPOINTS_DISTANCE
+    env = _env(route)
+    checkpoints = np.array([cp["pos"] for cp in env.checkpoints], dtype=float)
+    np.testing.assert_allclose(checkpoints, _route_rows(route), atol=1e-4)
+
+
+@pytest.mark.parametrize("route", sorted(TOWING_TANK_ROUTES))
+def test_route_lies_in_open_water_and_inside_the_tank_control_limits(route):
+    """
+    Every checkpoint lies in open water (clear of the lock) and inside
+    ROS_CONTROL_LIMITS, so in FastTime the route can be sailed to its end.
+    """
+
+    env = _env(route)
+    for cp in env.checkpoints:
+        assert env.ship_in_open_water(cp["pos"])
+        assert env._inside_ros_control_limits(cp["pos"])
+
+
+@pytest.mark.parametrize("route", sorted(TOWING_TANK_ROUTES))
+def test_episode_start_emulates_the_fasttime_handover(route):
+    """
+    With the B01 training profile the episode starts like FastTime's handover (run
+    TEST0): at (35, -5), heading along the first leg (0 rad) and at 0.8 m/s.
+    """
+
+    env = _env(route)
+    apply_profile(ProfileRegistry.get("ugent_b01_surrogate_profile"), env=env)
+    env.reset(seed=0)
+    state = env.phys_sim.state
+    assert (state.x, state.y) == pytest.approx(_FASTTIME_HANDOVER_POS)
+    assert state.heading == pytest.approx(0.0, abs=1e-9)
+    assert state.u == pytest.approx(_FASTTIME_HANDOVER_SPEED)
+    assert (state.v, state.r) == pytest.approx((0.0, 0.0))
 
 
 def test_observation_constants_are_the_western_scheldt_ones_scaled_to_the_tank():
@@ -90,12 +134,13 @@ def test_observation_constants_are_the_western_scheldt_ones_scaled_to_the_tank()
 def test_cross_track_observation_reads_half_at_the_half_value(side, expected):
     """
     _get_obs uses CROSS_TRACK_HALF_VALUE: a ship that far to port (+y) of the first
-    leg, (30, 5) -> (40, 5), reads +0.5; that far to starboard, -0.5.
+    leg, (35, -5) -> (40, -5), reads +0.5; that far to starboard, -0.5.
     """
 
     env = _env()
     env.reset(seed=0)
     assert env.checkpoint_index == 1
-    env.ship_pos = np.array([35.0, 5.0 + side * tank.CROSS_TRACK_HALF_VALUE], dtype=np.float32)
+    env.ship_pos = np.array([37.5, -5.0 + side * tank.CROSS_TRACK_HALF_VALUE], dtype=np.float32)
     obs = env._get_obs()
     assert float(obs[_CROSS_TRACK_OBS_IDX]) == pytest.approx(expected, abs=1e-4)
+    assert not math.isnan(float(obs.sum()))

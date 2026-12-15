@@ -224,6 +224,7 @@ class RosSyncBridge:
 
     # Maximum wait [s] for the tank to confirm the end of a period after release().
     RELEASE_TIMEOUT = 10.0
+    NEUTRAL_HOLD_S = 0.1          # s, rudder/propeller 0 before a forced hand-back (dispose)
 
     # Interval [s] at which release requests are repeated until the tank confirms:
     # a reply that misses the server's timeout is dropped with its stop request.
@@ -488,6 +489,24 @@ class RosSyncBridge:
                                  self._claimed_period, timeout)
         return done
 
+    def _command_neutral(self) -> None:
+        """
+        Best effort before a forced hand-back (dispose, e.g. after an error): rudder
+        0 and propeller 0, held NEUTRAL_HOLD_S of wall-clock time so they reach the
+        tank in replies before the stop request. Failures are logged.
+        """
+
+        try:
+            ship = self.ship_interface
+            for rudder in ship.getRudderControls():
+                rudder.setDesiredAngle(0.0)
+            for propeller in ship.getPropellerControls():
+                propeller.setDesiredRPS(0.0)
+        except Exception as exc:  # .NET exceptions; the hand-back must go on
+            self._logger.warning("RosSyncBridge: commanding rudder/propeller 0 failed: %s", exc)
+            return
+        time.sleep(self.NEUTRAL_HOLD_S)
+
     def dispose(self) -> None:
         """
         End a period this client still holds, disconnect and unsubscribe (idempotent).
@@ -496,6 +515,7 @@ class RosSyncBridge:
         if self._connected:
             try:
                 if self.has_control:
+                    self._command_neutral()
                     self.release()
                     self.wait_for_release(self.RELEASE_TIMEOUT)
             except Exception as exc:  # .NET exceptions; disposal must go on

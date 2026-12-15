@@ -715,6 +715,7 @@ class SinglePPOAgent(BasePPOAgent):
             policy_file_name (str): Name or path of the policy file.
 
         Raises:
+            ValueError: The policy's input/output sizes differ from the environment's.
             RuntimeError: If loading fails.
         """
 
@@ -722,7 +723,14 @@ class SinglePPOAgent(BasePPOAgent):
             if self.model_dir:
                 policy_file_name = os.path.join(self.model_dir, policy_file_name)
 
-            self.policy = PPOPolicy.load(policy_file_name, self.device)
+            loaded = PPOPolicy.load(policy_file_name, self.device)
+            if (loaded.input_dim, loaded.output_dim) != (self.input_dim, self.output_dim):
+                raise ValueError(
+                    f"The policy '{policy_file_name}' has {loaded.input_dim} inputs / {loaded.output_dim} "
+                    f"outputs, the environment {self.input_dim} / {self.output_dim} (trained on another "
+                    f"observation layout?)."
+                )
+            self.policy = loaded
             # load() returns a new network: rebind the optimizer to its parameters.
             self.optimizer = optim.Adam(self.policy.network.parameters(), lr=self.learning_rate)
 
@@ -738,6 +746,8 @@ class SinglePPOAgent(BasePPOAgent):
             #         _logging.getLogger(__name__).warning(
             #             "Could not restore optimizer state from '%s': %s", opt_path, opt_exc
             #         )
+        except ValueError:
+            raise
         except Exception as e:
             raise RuntimeError(f"Failed to load the policy '{policy_file_name}'.") from e
 

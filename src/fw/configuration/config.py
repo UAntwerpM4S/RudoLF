@@ -7,8 +7,7 @@ from fw.configuration.config_profile import ProfileRegistry
 from fw.common.default_positions import (
     DEFAULT_FRAMEWORK_SHIP_POS,
     DEFAULT_FRAMEWORK_TARGET_POS,
-    TOWING_TANK_SHIP_POS,
-    TOWING_TANK_TARGET_POS
+    TOWING_TANK_ROUTES,
 )
 
 
@@ -119,23 +118,41 @@ DEFAULT_HYPERPARAMETERS = {
         'seed': None,       # base seed of the worker env RNGs; None = random, logged
     },
     MULTI_POLICY_SINGLE_NAME: {
+        'learning_rate': 3e-4,
+        'gamma': 0.99,
+        'gae_lambda': 0.95,
+        'entropy_coef': 0.025,
+        'value_loss_coef': 0.1,
+        'max_grad_norm': 0.5,
+        'clip_range': 0.2,
+        'eval_frequency': 10,
+        'num_envs': 12,
+        'num_epochs': 8,
+        'normalize': False,
+        'max_nbr_iterations': 5000,
+        'batch_size': 2048,
+        'device': "cpu",
+        'model_dir': "models",
+        'steps_per_policy_update': 8192,
+        'seed': None,       # base seed of the worker env RNGs; None = random, logged
+    },
+}
+
+# Towing-tank COLAV (PySimTowingTankMultiAgentEnv) overrides of the multi-policy
+# agent's hyperparameters, applied on top by get_hyperparameters().
+TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES = {
+    MULTI_POLICY_SINGLE_NAME: {
         'learning_rate': 1e-4,
         'gamma': 0.95,
-        'gae_lambda': 0.95,
         'entropy_coef': 0.01,
         'value_loss_coef': 0.5,
-        'max_grad_norm': 0.5,
         'clip_range': 0.05,
         'eval_frequency': 100,
         'num_envs': 4,
         'num_epochs': 10,
-        'normalize': False,
         'steps_per_policy_update': 4096,
         'max_nbr_iterations': 200000,
         'batch_size': 64,
-        'device': "cpu",
-        'model_dir': "models",
-        'seed': None,       # base seed of the worker env RNGs; None = random, logged
     },
 }
 
@@ -147,6 +164,12 @@ AIRSIM_HYPERPARAMETER_OVERRIDES = {
         'device': 'cuda',  # switch to 'cpu' if CUDA is unavailable
     },
 }
+
+# Towing-tank route: "bell" (default), "straight" or "step" (see
+# fw.common.default_positions.TOWING_TANK_ROUTES); sets trajectory, start_pos and
+# target_pos below together, so the target always is the route's last point.
+TOWING_TANK_ROUTE = "bell"
+_TOWING_TANK_TRAJECTORY, _TOWING_TANK_START, _TOWING_TANK_TARGET = TOWING_TANK_ROUTES[TOWING_TANK_ROUTE]
 
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
@@ -163,11 +186,11 @@ CONFIG_PARAMETERS = {
     'enable_bank_collision_check': True,
     'visualize_best_trained': False,
     'viz_mode': VisualizationMode.COMPLEX,
-    'start_pos': TOWING_TANK_SHIP_POS,    #Changed for the towing tank env
-    'target_pos': TOWING_TANK_TARGET_POS, #Changed for the towing tank env
+    'start_pos': _TOWING_TANK_START,      # towing tank: see TOWING_TANK_ROUTE
+    'target_pos': _TOWING_TANK_TARGET,    # towing tank: see TOWING_TANK_ROUTE
     'overall_contour': "env_towing_tank.csv", #Changed for the towing tank env
     'depth_contour': "env_towing_tank_depth.csv", #Changed for the towing tank env
-    'trajectory': "trajectory_checkpoints_towing_tank.csv", #Changed for the towing tank env
+    'trajectory': _TOWING_TANK_TRAJECTORY, # towing tank: see TOWING_TANK_ROUTE
     'scenario': "DDShip_scenario1_nowindnocurrent",
     # UAntwerp surrogate (Model.UANTWERP). "preset" (fw/surrogate/presets.py) is
     # {tripoli,myzako}_{clean,confined,full}: clean = open water, confined = UKC
@@ -192,7 +215,8 @@ CONFIG_PARAMETERS = {
     #                 (IShip convention: positive turns to starboard, so -1.0; measured with
     #                 diagnose_ros_sync against the FastTimeOstend release of 2026-12-04).
     #   tank_max_rpm: propeller rate [rpm] the tank maps RosSync value 1.0 to
-    #                 (FastTime B01 model: RNMAX1 = 27.5 rps = 1650 rpm).
+    #                 (FastTime B01 model: RNMAX1 = 28.333 rps = 1700 rpm since the
+    #                 FastTimeOstend release of 2026-12-14; 27.5 rps = 1650 rpm before).
     # Thrust is sent as thrust * n_max_rpm / tank_max_rpm, n_max_rpm from
     # 'ugent_b01_surrogate_config' (default 1700 rpm).
     'ros_sync_config': {
@@ -201,7 +225,7 @@ CONFIG_PARAMETERS = {
         "control_timeout": 900.0,
         "step_timeout_per_tick": 1.0,
         "rudder_sign": -1.0,
-        "tank_max_rpm": 1650.0,
+        "tank_max_rpm": 1700.0,
     },
     'ship_model': ShipModel.MYZAKO_37,
     'dynamics_model': Model.FOSSEN,
@@ -340,7 +364,8 @@ CONFIG_PARAMETERS = {
 def get_hyperparameters(agent_name, env_name=None):
     """
     Return a copy of DEFAULT_HYPERPARAMETERS[agent_name]; for "AirSimEnv" the
-    AIRSIM_HYPERPARAMETER_OVERRIDES are applied on top.
+    AIRSIM_HYPERPARAMETER_OVERRIDES and for "PySimTowingTankMultiAgentEnv" the
+    TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES are applied on top.
 
     Raises:
         ValueError: For an unknown agent name.
@@ -350,6 +375,8 @@ def get_hyperparameters(agent_name, env_name=None):
         params = DEFAULT_HYPERPARAMETERS[agent_name].copy()
         if env_name == "AirSimEnv":
             params.update(AIRSIM_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
+        elif env_name == "PySimTowingTankMultiAgentEnv":
+            params.update(TOWING_TANK_MULTIAGENT_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
         return params
     except KeyError:
         raise ValueError(f"Unknown agent type: {agent_name}")

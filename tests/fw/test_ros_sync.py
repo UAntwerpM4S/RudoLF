@@ -1311,12 +1311,14 @@ def _b01_tank_env(**kwargs):
 def test_tank_geometry_matches_the_fh_database():
     """
     Water = bathymetry mesh of TowingTankWithLock (corrected release of 2026-12-04,
-    IShip frame: x -7.0016..150, y +-9.5, 2944.03 m2 with the lock at x 127..140,
-    y -8..-5 excluded). The walls are banks (not map cut-offs) and the lock is dry.
+    IShip frame: x -7.0016..150, y +-9.5) with the lock at x 127..139.8,
+    y -7.62..-5.46 excluded (lock outline from the tank's .cnv file, y to port, so
+    on the starboard side; 2955.38 m2). The walls are banks (not map cut-offs) and
+    the lock is dry.
     """
 
     env = _b01_tank_env()
-    assert env.polygon_shape.area == pytest.approx(2944.0300633, abs=1e-4)
+    assert env.polygon_shape.area == pytest.approx((150.0 + 7.00158227848101) * 19.0 - 12.8 * 2.16, abs=1e-4)
     assert env.polygon_shape.bounds == pytest.approx((-7.00158227848101, -9.5, 150.0, 9.5))
     _, cutoffs = env.bank_segments()
     assert len(cutoffs) == 0
@@ -1375,9 +1377,9 @@ def test_hatched_area_is_the_ring_around_the_tank_plus_the_island():
 
 
 @pytest.mark.parametrize("handover, first_checkpoint", [
-    ((51.54, 3.33), (55.0, 0.0)),   # FastTime B01_unified: run-up ends ~21 m past start_pos
-    ((30.0, 5.0), (40.0, 5.0)),     # handover at start_pos: nothing skipped
-    ((12.0, 0.0), (40.0, 5.0)),     # before start_pos: nothing skipped
+    ((47.5, -2.0), (50.0, 0.0)),    # late handover (client connected after the run start)
+    ((35.0, -5.0), (40.0, -5.0)),   # handover at start_pos (FastTime run start): nothing skipped
+    ((20.0, -5.0), (40.0, -5.0)),   # before start_pos: nothing skipped
 ])
 def test_episode_starts_at_the_first_checkpoint_ahead_of_the_handover(fake_net, handover, first_checkpoint):
     """
@@ -1452,7 +1454,58 @@ def test_the_episode_ends_one_step_before_the_ship_would_leave_the_limits(fake_n
     assert steps >= 2
     assert env.ship_pos[1] < y_max
     assert not bridge.has_control
+    # Handed back without the ROS_HANDBACK_SETTLE_S settle (only the minimum hold).
+    server = fake_net.instances[0].server
+    assert server.t < steps * env.time_step + tank.ROS_HANDBACK_MIN_HOLD_S + 0.3
     bridge.dispose()
+
+
+def test_a_ship_handed_over_outside_the_limits_gets_no_policy_action(fake_net):
+    """
+    Handed over outside ROS_CONTROL_LIMITS: the first step applies no policy action
+    (rudder 0, propeller 0), terminates and hands control back at once.
+    """
+
+    from fw.environments import py_sim_towing_tank as tank
+
+    y_max = tank.ROS_CONTROL_LIMITS[3]
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((40.0, y_max + 0.5, 0.0, 0.5),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge, max_steps=50)
+    env.reset(seed=0)
+    app = fake_net.instances[0]
+
+    _, reward, terminated, truncated, _ = env.step(np.array([1.0, 1.0], dtype=np.float32))
+    assert terminated and not truncated and reward == 0.0
+    assert env.step_count == 0
+    assert app.own_ship.control_action["Rudders"]["RUDDER_1"] == pytest.approx(0.0)
+    assert app.own_ship.control_action["Propellers"]["PROPELLER_1"] == pytest.approx(0.0)
+    assert not bridge.has_control
+    assert app.server.t < tank.ROS_HANDBACK_MIN_HOLD_S + 0.3
+    bridge.dispose()
+
+
+def test_dispose_while_in_control_commands_rudder_and_propeller_zero(fake_net):
+    """
+    A forced hand-back (dispose while still in control, e.g. after an error) sets
+    rudder 0 and propeller 0 before releasing.
+    """
+
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((40.0, 0.0, 0.0, 0.5),))
+    fake_net.wall_per_message = 0.002
+    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
+    env = _ros_env(bridge, max_steps=50)
+    env.reset(seed=0)
+    env.step(np.array([0.5, 1.0], dtype=np.float32))
+    app = fake_net.instances[0]
+    assert bridge.has_control
+    assert app.own_ship.control_action["Propellers"]["PROPELLER_1"] != pytest.approx(0.0)
+
+    bridge.dispose()
+    assert app.own_ship.control_action["Rudders"]["RUDDER_1"] == pytest.approx(0.0)
+    assert app.own_ship.control_action["Propellers"]["PROPELLER_1"] == pytest.approx(0.0)
+    assert app.server.stop_requests >= 1
 
 
 def test_control_is_handed_back_when_the_settle_fails(fake_net, monkeypatch):

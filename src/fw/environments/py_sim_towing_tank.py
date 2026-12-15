@@ -66,6 +66,17 @@ END_EXTENSION_RADIUS_MULTIPLE = 2.0
 # their parallel heading errors are defined.
 END_TARGET_SPACING_M = 1.0
 
+# Default reward weights of the towing-tank envs (Reward.DEFAULT_WEIGHTS are the
+# Western Scheldt ones); a reward_weights argument overrides them per component.
+TOWING_TANK_DEFAULT_REWARD_WEIGHTS: Dict[str, float] = {
+    "forward": -1.75,
+    "heading_alignment": -0.5,
+    "cross_track": -0.5,
+    "rudder_change": -0.4,
+    "rudder_angle": -0.05,
+    "thrust_change": 0.0,
+}
+
 # Grid limits
 MIN_GRID_POS = -10
 MAX_GRID_POS = 150
@@ -255,6 +266,12 @@ class PySimTowingTankEnv(BaseEnv):
     Legend label of the overall contour in plots.
     """
 
+    CROSS_TRACK_PLOT_YLIM: Tuple[float, float] = (0.0, 2.0)
+    """
+    Y-axis limits [m] of the cross-track error plot (MatplotlibRenderer; 0..45 m
+    for envs without this attribute).
+    """
+
 
     def __init__(
             self,
@@ -392,9 +409,10 @@ class PySimTowingTankEnv(BaseEnv):
         #Reward configuration
         self.reward_name = str(reward_name)
         self.reward_weights = dict(reward_weights) if reward_weights is not None else None
+        # Towing-tank defaults, overridden per component by reward_weights.
         self.reward_calculator = Reward(
             reward_name=self.reward_name,
-            reward_weights=self.reward_weights,
+            reward_weights={**TOWING_TANK_DEFAULT_REWARD_WEIGHTS, **(self.reward_weights or {})},
         )
 
         # RNG: environment-local RNG for reproducibility when seeded via reset()
@@ -1707,6 +1725,17 @@ class PySimTowingTankEnv(BaseEnv):
                 f"Action values: {action.tolist()}. Use [-1,1] for [rudder, thrust]."
             )
 
+        if (self.dynamics_model == Model.ROS_SYNC and not self.phys_sim.state.terminated
+                and not self.phys_sim.state.truncated and not self._inside_ros_control_limits()):
+            # Handed over outside the control limits: no policy action at all.
+            logger.warning("Towing tank: the ship is outside the control limits %s at (%.2f, %.2f) before "
+                           "step %d; handing control back without acting.", ROS_CONTROL_LIMITS,
+                           self.ship_pos[0], self.ship_pos[1], self.step_count + 1)
+            self.phys_sim.state.terminated = True
+            self._hand_back_to_tank(settle=False)
+            info = {"rewards": 0.0, "terminations": True, "truncations": False}
+            return self._get_obs(), 0.0, True, False, info
+
         if not self.phys_sim.state.terminated and not self.phys_sim.state.truncated:
             self.previous_action = self.performed_action.copy()
             self.previous_ship_pos = self.ship_pos.copy()
@@ -1735,18 +1764,21 @@ class PySimTowingTankEnv(BaseEnv):
             # crash course); otherwise hand control back at once when the episode
             # ends, instead of holding the last command until the next reset().
             if self.dynamics_model == Model.ROS_SYNC:
+                leaving_limits = False
                 if self._fh_sim.control_ended and not terminated:
                     truncated = True
                     self.phys_sim.state.truncated = True
                     logger.info("Towing tank: the tank ended the control period at step %d.", self.step_count)
                 elif not (terminated or truncated) and not self._within_ros_control_limits_next_step():
                     terminated = True
+                    leaving_limits = True
                     self.phys_sim.state.terminated = True
                     logger.warning("Towing tank: the ship at (%.2f, %.2f) leaves the control limits %s within "
                                    "the next step (step %d); handing control back.", self.ship_pos[0],
                                    self.ship_pos[1], ROS_CONTROL_LIMITS, self.step_count)
                 if terminated or truncated:
-                    self._hand_back_to_tank()
+                    # Heading out of the limits: hand back at once (no settle towards the box edge).
+                    self._hand_back_to_tank(settle=not leaving_limits)
         else:
             reward = 0.0
             terminated = self.phys_sim.state.terminated
@@ -1786,10 +1818,10 @@ class PySimTowingTankEnv(BaseEnv):
         return (self._inside_ros_control_limits()
                 and self._inside_ros_control_limits(self.ship_pos + velocity * self.time_step))
 
-    def _hand_back_to_tank(self) -> None:
+    def _hand_back_to_tank(self, settle: bool = True) -> None:
         """
         End the tank's control period calmly (Model.ROS_SYNC): command rudder 0 and
-        propeller 0, hold them for ROS_HANDBACK_MIN_HOLD_S and then for up to
+        propeller 0, hold them for ROS_HANDBACK_MIN_HOLD_S and then (settle) for up to
         ROS_HANDBACK_SETTLE_S of tank time while the ship stays within
         ROS_CONTROL_LIMITS, then hand control back and wait up to
         ROS_RELEASE_CONFIRM_S for the tank to confirm. Control is handed back also
@@ -1805,7 +1837,7 @@ class PySimTowingTankEnv(BaseEnv):
         try:
             self.dynamics.send_commands(0.0, 0.0)
             self._fh_sim.math_model.simulateSeconds(ROS_HANDBACK_MIN_HOLD_S)
-            while settled < ROS_HANDBACK_SETTLE_S - EPSILON and not self._fh_sim.control_ended:
+            while settle and settled < ROS_HANDBACK_SETTLE_S - EPSILON and not self._fh_sim.control_ended:
                 x, y = self.dynamics.read_state()[:2]
                 if not self._inside_ros_control_limits(np.array([x, y])):
                     break

@@ -19,6 +19,9 @@ from fw.collision_avoidance.scenario_classifier import NUM_SCENARIOS
 
 logger = logging.getLogger(__name__)
 
+# Set to True to print the detailed head-on reward breakdown every step (debugging).
+_DEBUG_REWARD_PRINTS = False
+
 EPSILON = 1e-9
 
 
@@ -682,7 +685,7 @@ class PySimColavPolarEnv(PySimColavBaseEnv):
         # ============================================================
         # DEBUG PRINTS: HEAD-ON ONLY
         # ============================================================
-        if False:
+        if _DEBUG_REWARD_PRINTS:
 
             print("\n" + "=" * 65)
             print("                 HEAD-ON REWARD DEBUG")
