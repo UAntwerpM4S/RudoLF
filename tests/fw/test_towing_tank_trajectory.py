@@ -107,24 +107,42 @@ def test_route_lies_in_open_water_and_inside_the_tank_control_limits(route):
 def test_episode_start_emulates_the_fasttime_handover(route):
     """
     With the B01 training profile the episode starts like FastTime's handover (run
-    TEST0): at (35, -5), heading along the first leg (0 rad) and at 0.8 m/s.
+    TEST0): at the route's start ((35, -5), or (35, +5) for the *_mirrored routes of
+    the real tank's lane), heading along the first leg (0 rad) and at 0.8 m/s.
     """
 
     env = _env(route)
     apply_profile(ProfileRegistry.get("ugent_b01_surrogate_profile"), env=env)
     env.reset(seed=0)
     state = env.phys_sim.state
-    assert (state.x, state.y) == pytest.approx(_FASTTIME_HANDOVER_POS)
+    expected = _FASTTIME_HANDOVER_POS if not route.endswith("_mirrored") else (35.0, 5.0)
+    assert tuple(TOWING_TANK_ROUTES[route][1]) == pytest.approx(expected)
+    assert (state.x, state.y) == pytest.approx(expected)
     assert state.heading == pytest.approx(0.0, abs=1e-9)
     assert state.u == pytest.approx(_FASTTIME_HANDOVER_SPEED)
     assert (state.v, state.r) == pytest.approx((0.0, 0.0))
 
 
+@pytest.mark.parametrize("route", ["bell", "straight", "step"])
+def test_mirrored_routes_are_the_routes_mirrored_about_the_centre_line(route):
+    """
+    The real tank hands over at run_y_start -5 (tank frame), (35, +5) here: the
+    *_mirrored routes are the same routes with y negated.
+    """
+
+    rows = _route_rows(route)
+    mirrored = _route_rows(route + "_mirrored")
+    assert mirrored[:, 0] == pytest.approx(rows[:, 0])
+    assert mirrored[:, 1] == pytest.approx(-rows[:, 1])
+    assert TOWING_TANK_ROUTES[route + "_mirrored"][1] == (35.0, 5.0)
+    assert route + "_mirrored" in TOWING_TANK_TANK_ROUTES
+
+
 def test_training_route_is_marcos_and_simulation_only():
     """
     "training" is Marco's training route (x 0..140, S-bends between y -5 and +5,
-    ending at (140, -3)); it lies in open water (it turns away below the lock, about
-    1.6 m from it) but runs past the tank's control limits, so it is not a tank route.
+    ending at (140, -3)); it lies in open water (it ends about 2.5 m from the lock)
+    but runs past the tank's control limits, so it is not a tank route.
     """
 
     rows = _route_rows("training")

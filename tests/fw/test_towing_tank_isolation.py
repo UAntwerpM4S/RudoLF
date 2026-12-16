@@ -182,3 +182,87 @@ def test_visualize_refuses_a_missing_or_unfitting_policy(tmp_path):
 
     # Without require_policy (training) the fallback stays.
     manager.set_environment(env, PolicyStrategy.REUSE_OTHER_POLICY, "Missing")
+
+
+def _trajectory_axis(env):
+    """
+    Axis of MatplotlibRenderer._plot_trajectory for one short episode with env.
+    """
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from types import SimpleNamespace
+    from fw.postprocessing.matplotlib_renderer import MatplotlibRenderer
+
+    episode = SimpleNamespace(path=np.array([[35.0, 5.0], [60.0, -5.0]]), reward=0.0, collision=False,
+                              collision_type=None)
+    metrics = SimpleNamespace(mTEI=0.0, MTE=0.0, avg_reward=0.0)
+    fig, ax = plt.subplots()
+    MatplotlibRenderer._plot_trajectory(ax, [episode], ["tab:blue"], env, "ship_0", metrics)
+    fig.canvas.draw()
+    return fig, ax
+
+
+def test_towing_tank_trajectory_plot_is_drawn_as_seen_in_the_tank():
+    """
+    Towing tank: y (positive to port) points up, labelled in the tank frame
+    (y_tank = -y): RudoLF's (35, +5) is drawn at the top and labelled -5.
+    """
+
+    import matplotlib.pyplot as plt
+
+    fig, ax = _trajectory_axis(_tank_env())
+    try:
+        assert not ax.yaxis_inverted()
+        assert "tank frame" in ax.get_ylabel()
+        formatter = ax.yaxis.get_major_formatter()
+        assert formatter(5.0, 0) == "-5" and formatter(-5.0, 0) == "5" and formatter(0.0, 0) == "0"
+    finally:
+        plt.close(fig)
+
+
+def test_other_trajectory_plots_keep_the_inverted_y_axis():
+    """
+    Envs without PLOT_IN_TANK_FRAME (Western Scheldt) keep the screen-style axis:
+    negative y at the top.
+    """
+
+    from types import SimpleNamespace
+    import matplotlib.pyplot as plt
+
+    for env in (None, SimpleNamespace()):
+        fig, ax = _trajectory_axis(env)
+        try:
+            assert ax.yaxis_inverted()
+            assert ax.get_ylabel() == "Y position"
+        finally:
+            plt.close(fig)
+
+
+def test_towing_tank_multi_agent_live_view_is_drawn_as_seen_in_the_tank():
+    """
+    PySimTowingTankMultiAgentEnv's live view follows the trajectory plots: y up,
+    labelled in the tank frame.
+    """
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from fw.common.default_positions import TOWING_TANK_ROUTES
+    from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+
+    trajectory, start, target = TOWING_TANK_ROUTES["bell_mirrored"]
+    env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
+                                       ugent_b01_surrogate_config={"ukc_percent": 379}, trajectory=trajectory,
+                                       ship_pos=np.array(start), target_pos=np.array(target),
+                                       overall_contour="env_towing_tank.csv",
+                                       depth_contour="env_towing_tank_depth.csv")
+    env.reset(seed=0)
+    env._initialize_rendering()
+    try:
+        assert not env.ax.yaxis_inverted()
+        assert "tank frame" in env.ax.get_ylabel()
+        assert env.ax.yaxis.get_major_formatter()(5.0, 0) == "-5"
+    finally:
+        plt.close(env.ax.figure)

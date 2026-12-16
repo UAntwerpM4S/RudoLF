@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 # Required model keys of the 'ros_sync_config' dict (no defaults: both are properties
 # of the tank setup that a wrong guess would silently get wrong).
 ROS_SYNC_MODEL_KEYS = frozenset({"rudder_sign", "tank_max_rpm"})
+# Optional ros_sync_config keys of RosSyncModel (default when absent or None).
+ROS_SYNC_MODEL_OPTIONAL_KEYS = frozenset({"max_propeller_value"})
 
 
 def ros_sync_model_kwargs(ros_sync_config: dict) -> dict:
@@ -25,14 +27,17 @@ def ros_sync_model_kwargs(ros_sync_config: dict) -> dict:
         ValueError: A required key is missing or None, or a key is unknown.
     """
 
-    unknown = set(ros_sync_config) - ROS_SYNC_MODEL_KEYS - ROS_SYNC_BRIDGE_KEYS
+    known = ROS_SYNC_MODEL_KEYS | ROS_SYNC_MODEL_OPTIONAL_KEYS | ROS_SYNC_BRIDGE_KEYS
+    unknown = set(ros_sync_config) - known
     if unknown:
-        raise ValueError(f"Unknown ros_sync_config keys {sorted(unknown)}; known: "
-                         f"{sorted(ROS_SYNC_MODEL_KEYS | ROS_SYNC_BRIDGE_KEYS)}.")
+        raise ValueError(f"Unknown ros_sync_config keys {sorted(unknown)}; known: {sorted(known)}.")
     missing = sorted(k for k in ROS_SYNC_MODEL_KEYS if ros_sync_config.get(k) is None)
     if missing:
         raise ValueError(f"ros_sync_config needs {missing} for Model.ROS_SYNC (see RosSyncModel).")
-    return {key: ros_sync_config[key] for key in ROS_SYNC_MODEL_KEYS}
+    kwargs = {key: ros_sync_config[key] for key in ROS_SYNC_MODEL_KEYS}
+    kwargs.update({key: ros_sync_config[key] for key in ROS_SYNC_MODEL_OPTIONAL_KEYS
+                   if ros_sync_config.get(key) is not None})
+    return kwargs
 
 
 def _wrap_pi(angle: float) -> float:
@@ -90,7 +95,7 @@ class RosSyncModel(DynamicsBase):
         convention a positive angle turns to starboard, so rudder_sign = -1.
       - Propeller: the RosSync value is a fraction of the tank's maximum propeller
         rate, so thrust (n / n_max_rpm, as for UGentB01Surrogate) is sent as
-        thrust * n_max_rpm / tank_max_rpm, clipped to [-1, 1] (logged once).
+        thrust * n_max_rpm / tank_max_rpm, clipped to +-max_propeller_value (default 1; logged once).
     The rudder and propeller sensors (same RosSync conventions) map back the same
     way (measured_actuators), so an episode can start from the tank's actuators.
 
@@ -102,7 +107,7 @@ class RosSyncModel(DynamicsBase):
     supports_environment_model: bool = False
 
     def __init__(self, ship_spec: ShipSpecifications, ros_engine, rudder_sign: float,
-                 n_max_rpm: float, tank_max_rpm: float):
+                 n_max_rpm: float, tank_max_rpm: float, max_propeller_value: float = 1.0):
         """
         Args:
             ship_spec: Vessel specifications.
@@ -110,9 +115,12 @@ class RosSyncModel(DynamicsBase):
             rudder_sign: +1.0 or -1.0, see the class docstring.
             n_max_rpm: Propeller rate [rpm] at thrust 1.0 in the policy's training model.
             tank_max_rpm: Maximum propeller rate [rpm] of the tank model (RosSync value 1.0).
+            max_propeller_value: Largest |RosSync propeller value| ever sent, in (0, 1]
+                (e.g. a limit agreed with the tank operator); 1.0 = the tank's maximum.
 
         Raises:
-            ValueError: rudder_sign not +-1, or a non-positive / non-finite rpm.
+            ValueError: rudder_sign not +-1, a non-positive / non-finite rpm, or
+                max_propeller_value outside (0, 1].
         """
 
         if isinstance(rudder_sign, bool) or rudder_sign not in (1.0, -1.0):
@@ -121,25 +129,31 @@ class RosSyncModel(DynamicsBase):
             if (isinstance(value, bool) or not isinstance(value, numbers.Real)
                     or not math.isfinite(value) or value <= 0.0):
                 raise ValueError(f"{name} must be a positive finite number, got {value!r}.")
+        if (isinstance(max_propeller_value, bool) or not isinstance(max_propeller_value, numbers.Real)
+                or not math.isfinite(max_propeller_value) or not 0.0 < max_propeller_value <= 1.0):
+            raise ValueError(f"max_propeller_value must be in (0, 1], got {max_propeller_value!r}.")
 
         self.ship_spec: ShipSpecifications = ship_spec
         self._engine = ros_engine
         self.rudder_sign = float(rudder_sign)
         self.n_max_rpm = float(n_max_rpm)
         self.tank_max_rpm = float(tank_max_rpm)
+        self.max_propeller_value = float(max_propeller_value)
         self._warned_propeller_clip = False
 
     def propeller_command(self, thrust: float) -> float:
         """
         RosSync propeller value (fraction of the tank's maximum rate) for a thrust
-        command, clipped to [-1, 1]; the first clip is logged.
+        command, clipped to [-max_propeller_value, max_propeller_value]; the first
+        clip is logged.
         """
 
         value = float(thrust) * self.n_max_rpm / self.tank_max_rpm
-        clipped = min(max(value, -1.0), 1.0)
+        cap = self.max_propeller_value
+        clipped = min(max(value, -cap), cap)
         if clipped != value and not self._warned_propeller_clip:
-            logger.warning("RosSyncModel: propeller value %.4f (thrust %.4f x %.0f / %.0f rpm) clipped to %.1f, "
-                           "the tank's maximum. Further clips are not logged.",
+            logger.warning("RosSyncModel: propeller value %.4f (thrust %.4f x %.0f / %.0f rpm) clipped to %.3f, "
+                           "the maximum sent (max_propeller_value). Further clips are not logged.",
                            value, thrust, self.n_max_rpm, self.tank_max_rpm, clipped)
             self._warned_propeller_clip = True
         return clipped

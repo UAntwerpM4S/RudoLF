@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
 from matplotlib.path import Path
+from matplotlib.ticker import FuncFormatter
 from shapely import Polygon, MultiPolygon
 from shapely.geometry.polygon import orient
 from fw.postprocessing.ship_episode_data import ShipData
@@ -335,9 +336,16 @@ class MatplotlibRenderer:
         ax.legend(loc="upper left", fontsize=7)
         ax.grid(True)
         ax.axis("equal")
-        # Use screen-style vertical coordinates for trajectory maps only:
-        # negative Y values appear at the top and positive values at the bottom.
-        ax.invert_yaxis()
+        if env is not None and getattr(env, "PLOT_IN_TANK_FRAME", False):
+            # Towing tank: draw as seen in the tank (and in FastTime / the tank's
+            # software): the framework's y (positive to port) points up and the
+            # axis is labelled in the tank frame, y_tank = -y (positive to starboard).
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _pos: f"{-value + 0.0:g}"))
+            ax.set_ylabel("Y position (tank frame, starboard +)")
+        else:
+            # Use screen-style vertical coordinates for trajectory maps only:
+            # negative Y values appear at the top and positive values at the bottom.
+            ax.invert_yaxis()
 
     @classmethod
     def _plot_signal(

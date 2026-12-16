@@ -883,9 +883,16 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
             self.ax.set_aspect("equal", adjustable="box")
             self.ax.autoscale(False)
 
-        # Match the trajectory plots: negative Y is at the top of the display.
-        # This must follow any explicit y-limit configuration above.
-        self.ax.invert_yaxis()            
+        if getattr(self, "PLOT_IN_TANK_FRAME", False):
+            # Towing tank: draw as seen in the tank, like the trajectory plots
+            # (MatplotlibRenderer): the framework's y (positive to port) points up,
+            # labelled in the tank frame, y_tank = -y (positive to starboard).
+            self.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _pos: f"{-v + 0.0:g}"))
+            self.ax.set_ylabel("Y position (tank frame, starboard +)", fontsize=18)
+        else:
+            # Match the trajectory plots: negative Y is at the top of the display.
+            # This must follow any explicit y-limit configuration above.
+            self.ax.invert_yaxis()
 
     def _render_subclass(self, heading: float) -> None:
         """

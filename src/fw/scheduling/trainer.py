@@ -358,7 +358,10 @@ class Trainer:
                     # Missing or unfitting policy (require_policy): nothing was run.
                     logger.error("Could not visualize %s: %s", gym_env.training_name, e)
                 except RuntimeError as e:
-                    logger.warning("Could not visualize %s. %s", gym_env.training_name, e)
+                    cause = e.__cause__ or e.__context__
+                    logger.warning("Could not visualize %s. %s%s", gym_env.training_name, e,
+                                   f" Cause: {type(cause).__name__}: {cause}" if cause is not None else "",
+                                   exc_info=e)
         else:
             logger.warning("No data found to visualize.")
 

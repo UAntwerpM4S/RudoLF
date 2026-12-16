@@ -272,6 +272,8 @@ def main() -> int:
     parser.add_argument("--settle", type=float, default=8.0,
                         help="Rudder 0 and propeller 0 for this long [s] before handing control back.")
     args = parser.parse_args()
+    if not (math.isfinite(args.propeller) and -1.0 <= args.propeller <= 1.0):
+        parser.error(f"--propeller must be a finite fraction in [-1, 1], got {args.propeller}.")
     if args.rudder_deg == 0.0:
         parser.error("--rudder-deg must not be zero.")
     if args.turn < 4.0:

@@ -174,7 +174,8 @@ class _RosSyncMathModelProxy:
         if self._behind_warned_at is None or wall - self._behind_warned_at >= self.BEHIND_WARNING_INTERVAL:
             self._logger.warning(
                 "RosSync: the step grid restarted %d time(s) since the last warning (last lag %.3f s): "
-                "time spent between steps (policy, rendering) exceeds the sub-step.", self._behind_count, lag)
+                "messages arrive irregularly or late, or time spent between steps (policy, rendering) "
+                "exceeds the sub-step.", self._behind_count, lag)
             self._behind_count = 0
             self._behind_warned_at = wall
 
@@ -695,10 +696,13 @@ class RosSyncBridge:
 
         try:
             ship = state.OwnShipItf
+            # A non-finite measurement is never echoed: 0 instead (never NaN to the tank).
             for rudder in ship.getRudderControls():
-                rudder.setDesiredAngle(float(rudder.getActualAngle()))
+                angle = float(rudder.getActualAngle())
+                rudder.setDesiredAngle(angle if math.isfinite(angle) else 0.0)
             for propeller in ship.getPropellerControls():
-                propeller.setDesiredRPS(float(propeller.getActualRPS()))
+                rps = float(propeller.getActualRPS())
+                propeller.setDesiredRPS(min(max(rps, -1.0), 1.0) if math.isfinite(rps) else 0.0)
         except BaseException as exc:
             self._store_error(exc)
         with self._cond:
@@ -733,6 +737,9 @@ class RosSyncBridge:
             if error is not None:
                 if self._handler_error is None:
                     self._handler_error = error
+                    self._logger.error("RosSync message handler failed: %s (last time %s, message %d).", error,
+                                       None if self._latest_sample is None else f"{self._latest_sample.time:.3f}s",
+                                       self._message_count)
                 self._cond.notify_all()
                 return
             self._latest_state = state

@@ -265,6 +265,13 @@ class PySimTowingTankEnv(BaseEnv):
     Legend label of the overall contour in plots.
     """
 
+    PLOT_IN_TANK_FRAME: bool = True
+    """
+    Draw the trajectory map as seen in the towing tank: y labelled in the tank frame
+    (y_tank = -y, positive to starboard), so FastTime's / the tank's run start
+    (35, -5) is labelled (35, -5) and the drawing is not mirrored (MatplotlibRenderer).
+    """
+
     CROSS_TRACK_PLOT_YLIM: Tuple[float, float] = (0.0, 2.0)
     """
     Y-axis limits [m] of the cross-track error plot (MatplotlibRenderer; 0..45 m
@@ -2244,6 +2251,11 @@ class PySimTowingTankEnv(BaseEnv):
         self.ax.set_ylim(min_y - RENDER_MARGIN, max_y + RENDER_MARGIN)
         self.ax.set_aspect('equal', adjustable='box')
         self.ax.set_title("Ship Navigation in a Path Following Environment")
+        if self.PLOT_IN_TANK_FRAME:
+            # As seen in the tank, like the trajectory plots: y up, labelled y_tank = -y.
+            from matplotlib.ticker import FuncFormatter
+            self.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _pos: f"{-v + 0.0:g}"))
+            self.ax.set_ylabel("Y position (tank frame, starboard +)")
         self.ax.legend()
 
     def _draw_fixed_landmarks(self) -> None:

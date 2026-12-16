@@ -209,6 +209,9 @@ CONFIG_PARAMETERS = {
         "step_timeout_per_tick": 1.0,
         "rudder_sign": -1.0,
         "tank_max_rpm": 1700.0,
+        # Largest RosSync propeller value sent (fraction of tank_max_rpm), in (0, 1];
+        # lower it to keep the propeller below the tank's maximum (agree with FH).
+        "max_propeller_value": 1.0,
     },
     'ship_model': ShipModel.MYZAKO_37,
     'dynamics_model': Model.FOSSEN,
