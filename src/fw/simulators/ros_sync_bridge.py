@@ -727,8 +727,7 @@ class RosSyncBridge:
 
         with self._cond:
             if not math.isfinite(t) or t < -self.TIME_TOLERANCE:
-                error = RuntimeError(f"RosSync simulation time {t:.3f}s is invalid (messages without "
-                                     f"another ship do not update it).")
+                error = RuntimeError(f"RosSync simulation time {t:.3f}s is invalid (not finite, or negative).")
             elif self._latest_sample is not None and t < self._latest_sample.time - self.TIME_TOLERANCE:
                 error = RuntimeError(f"RosSync time went backwards by {self._latest_sample.time - t:.3f}s "
                                      f"within control period {self._period}.")

@@ -21,7 +21,8 @@ ROS_SYNC_MODEL_OPTIONAL_KEYS = frozenset({"max_propeller_value"})
 
 def ros_sync_model_kwargs(ros_sync_config: dict) -> dict:
     """
-    RosSyncModel keyword arguments (rudder_sign, tank_max_rpm) from a 'ros_sync_config' dict.
+    RosSyncModel keyword arguments (rudder_sign, tank_max_rpm and optionally
+    max_propeller_value) from a 'ros_sync_config' dict.
 
     Raises:
         ValueError: A required key is missing or None, or a key is unknown.
@@ -115,8 +116,11 @@ class RosSyncModel(DynamicsBase):
             rudder_sign: +1.0 or -1.0, see the class docstring.
             n_max_rpm: Propeller rate [rpm] at thrust 1.0 in the policy's training model.
             tank_max_rpm: Maximum propeller rate [rpm] of the tank model (RosSync value 1.0).
-            max_propeller_value: Largest |RosSync propeller value| ever sent, in (0, 1]
-                (e.g. a limit agreed with the tank operator); 1.0 = the tank's maximum.
+            max_propeller_value: Largest |RosSync propeller value| that this model
+                commands, in (0, 1] (e.g. a limit agreed with the tank operator); 1.0 =
+                the tank's maximum. Only the command sent is capped: the env's thrust
+                is not, and RosSyncBridge's handover echo of the measured propeller
+                is clipped to [-1, 1] only.
 
         Raises:
             ValueError: rudder_sign not +-1, a non-positive / non-finite rpm, or

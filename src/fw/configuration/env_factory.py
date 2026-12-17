@@ -811,7 +811,8 @@ class FhRosSyncEnvironment(BaseEnvironment):
             name: Registered environment name.
             configuration: Scoped configuration dict (see `build_fhrossync_config`).
                 'ros_sync_config' holds the connection keys (see RosSyncBridge) and
-                the required model keys rudder_sign and tank_max_rpm (see RosSyncModel).
+                the required model keys rudder_sign and tank_max_rpm, and the optional
+                max_propeller_value (see RosSyncModel).
         """
 
         super().__init__(name, configuration)

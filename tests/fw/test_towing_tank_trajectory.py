@@ -1,8 +1,8 @@
 """
 Checks on the towing-tank routes (fw.common.default_positions.TOWING_TANK_ROUTES:
 bell curve (default), straight, step, and Marco's simulation-only training route),
-their start and target, the emulated FastTime handover at the episode start, and the
-tank-scale observation constants.
+their start, target and shape, the emulated towing-tank handover at the episode
+start, and the tank-scale observation constants.
 """
 
 import math
@@ -28,10 +28,10 @@ _CONTOURS = dict(overall_contour="env_towing_tank.csv", depth_contour="env_towin
 # surge, sway, yaw rate, cross-track error, ...).
 _CROSS_TRACK_OBS_IDX = 3
 
-# FastTime handover (B01_unified.config, run TEST0): run start (35, +5) in the tank
-# frame (y to starboard) = (35, -5) in the framework frame, heading 0, 0.8 m/s.
-_FASTTIME_HANDOVER_POS = (35.0, -5.0)
-_FASTTIME_HANDOVER_SPEED = 0.8
+# Towing-tank handover (B01_unified.config, run_y_start -5): run start (35, -5) in the
+# tank frame (y to starboard) = (35, +5) in the framework frame, heading 0, 0.8 m/s.
+_TANK_HANDOVER_POS = (35.0, 5.0)
+_TANK_HANDOVER_SPEED = 0.8
 
 
 def _env(route: str = TOWING_TANK_DEFAULT_ROUTE) -> PySimTowingTankEnv:
@@ -104,38 +104,41 @@ def test_route_lies_in_open_water_and_inside_the_tank_control_limits(route):
 
 
 @pytest.mark.parametrize("route", TOWING_TANK_TANK_ROUTES)
-def test_episode_start_emulates_the_fasttime_handover(route):
+def test_episode_start_emulates_the_tank_handover(route):
     """
-    With the B01 training profile the episode starts like FastTime's handover (run
-    TEST0): at the route's start ((35, -5), or (35, +5) for the *_mirrored routes of
-    the real tank's lane), heading along the first leg (0 rad) and at 0.8 m/s.
+    With the B01 training profile the episode starts like the tank's handover (run
+    TEST0): at the route's start, (35, +5) here (run_y_start -5 in the tank frame,
+    y to starboard), heading along the first leg (0 rad) and at 0.8 m/s.
     """
 
     env = _env(route)
     apply_profile(ProfileRegistry.get("ugent_b01_surrogate_profile"), env=env)
     env.reset(seed=0)
     state = env.phys_sim.state
-    expected = _FASTTIME_HANDOVER_POS if not route.endswith("_mirrored") else (35.0, 5.0)
+    expected = _TANK_HANDOVER_POS
     assert tuple(TOWING_TANK_ROUTES[route][1]) == pytest.approx(expected)
     assert (state.x, state.y) == pytest.approx(expected)
     assert state.heading == pytest.approx(0.0, abs=1e-9)
-    assert state.u == pytest.approx(_FASTTIME_HANDOVER_SPEED)
+    assert state.u == pytest.approx(_TANK_HANDOVER_SPEED)
     assert (state.v, state.r) == pytest.approx((0.0, 0.0))
 
 
-@pytest.mark.parametrize("route", ["bell", "straight", "step"])
-def test_mirrored_routes_are_the_routes_mirrored_about_the_centre_line(route):
+def test_route_shapes_and_lane():
     """
-    The real tank hands over at run_y_start -5 (tank frame), (35, +5) here: the
-    *_mirrored routes are the same routes with y negated.
+    The tank routes start in the tank's run lane, (35, +5) here, and keep to it: the
+    bell dips to y -5 at x 60 (towards the lock side, negative y), the step ends at
+    y 3 and the straight route stays at y 5.
     """
 
-    rows = _route_rows(route)
-    mirrored = _route_rows(route + "_mirrored")
-    assert mirrored[:, 0] == pytest.approx(rows[:, 0])
-    assert mirrored[:, 1] == pytest.approx(-rows[:, 1])
-    assert TOWING_TANK_ROUTES[route + "_mirrored"][1] == (35.0, 5.0)
-    assert route + "_mirrored" in TOWING_TANK_TANK_ROUTES
+    bell, straight, step = (_route_rows(r) for r in ("bell", "straight", "step"))
+    for rows in (bell, straight, step):
+        assert tuple(rows[0]) == pytest.approx((35.0, 5.0))
+    dip = bell[np.argmin(bell[:, 1])]
+    assert tuple(dip) == pytest.approx((60.0, -5.0))
+    assert bell[:, 1].max() == pytest.approx(5.0)
+    assert np.all(straight[:, 1] == pytest.approx(5.0))
+    assert step[-1, 1] == pytest.approx(3.0)
+    assert step[:, 1].min() == pytest.approx(3.0) and step[:, 1].max() == pytest.approx(5.0)
 
 
 def test_training_route_is_marcos_and_simulation_only():
@@ -172,13 +175,13 @@ def test_observation_constants_are_the_western_scheldt_ones_scaled_to_the_tank()
 def test_cross_track_observation_reads_half_at_the_half_value(side, expected):
     """
     _get_obs uses CROSS_TRACK_HALF_VALUE: a ship that far to port (+y) of the first
-    leg, (35, -5) -> (40, -5), reads +0.5; that far to starboard, -0.5.
+    leg, (35, 5) -> (40, 5), reads +0.5; that far to starboard, -0.5.
     """
 
     env = _env()
     env.reset(seed=0)
     assert env.checkpoint_index == 1
-    env.ship_pos = np.array([37.5, -5.0 + side * tank.CROSS_TRACK_HALF_VALUE], dtype=np.float32)
+    env.ship_pos = np.array([37.5, 5.0 + side * tank.CROSS_TRACK_HALF_VALUE], dtype=np.float32)
     obs = env._get_obs()
     assert float(obs[_CROSS_TRACK_OBS_IDX]) == pytest.approx(expected, abs=1e-4)
     assert not math.isnan(float(obs.sum()))

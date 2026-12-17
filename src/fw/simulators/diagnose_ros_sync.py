@@ -274,8 +274,8 @@ def main() -> int:
     args = parser.parse_args()
     if not (math.isfinite(args.propeller) and -1.0 <= args.propeller <= 1.0):
         parser.error(f"--propeller must be a finite fraction in [-1, 1], got {args.propeller}.")
-    if args.rudder_deg == 0.0:
-        parser.error("--rudder-deg must not be zero.")
+    if not math.isfinite(args.rudder_deg) or args.rudder_deg == 0.0:
+        parser.error(f"--rudder-deg must be finite and non-zero, got {args.rudder_deg}.")
     if args.turn < 4.0:
         parser.error("--turn must be at least 4 s.")
 

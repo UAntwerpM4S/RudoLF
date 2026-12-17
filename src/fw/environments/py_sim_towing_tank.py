@@ -268,8 +268,8 @@ class PySimTowingTankEnv(BaseEnv):
     PLOT_IN_TANK_FRAME: bool = True
     """
     Draw the trajectory map as seen in the towing tank: y labelled in the tank frame
-    (y_tank = -y, positive to starboard), so FastTime's / the tank's run start
-    (35, -5) is labelled (35, -5) and the drawing is not mirrored (MatplotlibRenderer).
+    (y_tank = -y, positive to starboard), so the tank's run start (run_y_start -5,
+    (35, +5) here) is labelled (35, -5) and the drawing is not mirrored (MatplotlibRenderer).
     """
 
     CROSS_TRACK_PLOT_YLIM: Tuple[float, float] = (0.0, 2.0)
@@ -337,9 +337,10 @@ class PySimTowingTankEnv(BaseEnv):
             scenario: FH scenario name, stored for record-keeping only.
             fh_bridge: FH engine bridge, required for Model.FH_TABULAR (FH bridge) and
                 Model.ROS_SYNC (RosSyncBridge), ignored otherwise.
-            ros_sync_config: Model.ROS_SYNC configuration: "rudder_sign" and
-                "tank_max_rpm" (see RosSyncModel); the connection keys are used by
-                the RosSyncBridge's creator and ignored here.
+            ros_sync_config: Model.ROS_SYNC configuration: "rudder_sign",
+                "tank_max_rpm" and optionally "max_propeller_value" (see
+                RosSyncModel); the connection keys are used by the RosSyncBridge's
+                creator and ignored here.
             observation_circle_radii: Radii [m] of the observation circles, positive and strictly
                 increasing. Sets the observation size. Default: OBSERVATION_CIRCLE_RADII_M.
 

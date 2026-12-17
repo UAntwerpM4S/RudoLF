@@ -4,7 +4,8 @@ the FH-database towing-tank geometry. No .NET: ManagedRosSync and the RosSync se
 autopilot are replaced by fakes that follow their IL (FastTimeOstend release of
 2026-12-04): control periods with onInitialized / onRefresh / onEnded in
 SyncApp.ProcessPosition order, simulation time since the tank gave control (only
-updated when the message carries another ship), ISimulation.stop() sent with the
+updated when the message carries another ship, as before FH's fix of 16 Dec 2026),
+ISimulation.stop() sent with the
 next reply, controls created from sensor names with the suffixes in the message
 (the server fills them in only on the period's last message), and the IShip
 convention (the framework frame; a positive rudder angle turns to starboard).
@@ -641,11 +642,10 @@ def test_time_going_backwards_is_an_error(fake_net):
     bridge.dispose()
 
 
-def test_time_without_another_ship_falls_back_to_the_wall_clock(fake_net, caplog):
+def test_invalid_simulation_time_is_an_error(fake_net):
     """
-    Messages without another ship leave the simulation time at the default date (the
-    real towing tank, 16 Dec 2026: -63933011666 s): the period is timed with the wall
-    clock since its first message instead, with one warning, and time advances.
+    A non-finite or negative simulation time is refused. The fake leaves it at the
+    default date when the message carries no other ship (FastTime before FH's fix).
     """
 
     def no_other_ship():
@@ -659,52 +659,10 @@ def test_time_without_another_ship_falls_back_to_the_wall_clock(fake_net, caplog
 
     _FakeSyncApp.server_factory = no_other_ship
     bridge = RosSyncBridge(ShipModel.B01, control_timeout=2.0)
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(RuntimeError, match="handler failed") as info:
         bridge.reset()
-        t0 = bridge.current_time()
-        assert 0.0 <= t0 < 0.5
-        bridge.math_model.simulateSeconds(0.2)
-        t1 = bridge.current_time()
-        bridge.math_model.simulateSeconds(0.2)
-        t2 = bridge.current_time()
-    assert t1 >= t0 + 0.2 - 2e-4 and t2 >= t1 + 0.2 - 2e-4   # wait_until tolerance 1e-4
-    warnings = [r for r in caplog.records if "wall clock" in r.message]
-    assert len(warnings) == 1 and "invalid" in warnings[0].message
+    assert "invalid" in str(info.value.__cause__)
     bridge.dispose()
-
-
-def test_episode_runs_on_the_wall_clock_without_another_ship(fake_net):
-    """
-    A whole tank episode (handover, steps, hand-back) works when the tank's
-    simulation time is invalid.
-    """
-
-    def no_other_ship():
-        """
-        Server sending no other ship, handing over at (35, -5).
-        """
-
-        server = _FakeTankServer(runs=((35.0, -5.0, 0.0, 0.8),))
-        server.other_ship = False
-        return server
-
-    from fw.common.default_positions import TOWING_TANK_ROUTES
-
-    _FakeSyncApp.server_factory = no_other_ship
-    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
-    trajectory, start, target = TOWING_TANK_ROUTES["straight"]
-    env = _ros_env(bridge, max_steps=2, time_step=0.2, trajectory=trajectory, start_pos=np.array(start),
-                   target_pos=np.array(target))
-    try:
-        env.reset(seed=0)
-        x0 = env.ship_pos[0]
-        terminated = truncated = False
-        while not (terminated or truncated):
-            _, _, terminated, truncated, _ = env.step(np.array([0.0, 1.0], dtype=np.float32))
-        assert env.ship_pos[0] > x0
-        assert not bridge.has_control
-    finally:
-        bridge.dispose()
 
 
 def test_frozen_time_hits_the_wall_clock_deadline(fake_net):
@@ -1048,8 +1006,6 @@ def _ros_env(bridge, **kwargs):
                   **_TANK_FILES)
     params.update(kwargs)
     env = PySimTowingTankEnv(**params)
-    # The handover lane check is tested on its own: most tests hand over anywhere.
-    env.ros_handover_max_cross_track = None
     return env
 
 
@@ -1427,9 +1383,9 @@ def test_hatched_area_is_the_ring_around_the_tank_plus_the_island():
 
 
 @pytest.mark.parametrize("handover, first_checkpoint", [
-    ((47.5, -2.0), (50.0, 0.0)),    # late handover (client connected after the run start)
-    ((35.0, -5.0), (40.0, -5.0)),   # handover at start_pos (FastTime run start): nothing skipped
-    ((20.0, -5.0), (40.0, -5.0)),   # before start_pos: nothing skipped
+    ((47.5, 2.0), (50.0, 0.0)),     # late handover (client connected after the run start)
+    ((35.0, 5.0), (40.0, 5.0)),     # handover at start_pos (tank run start): nothing skipped
+    ((20.0, 5.0), (40.0, 5.0)),     # before start_pos: nothing skipped
 ])
 def test_episode_starts_at_the_first_checkpoint_ahead_of_the_handover(fake_net, handover, first_checkpoint):
     """
@@ -1676,7 +1632,7 @@ def test_look_ahead_uses_the_unclipped_tank_speed(fake_net):
     from fw.common.default_positions import TOWING_TANK_ROUTES
     from fw.environments.py_sim_towing_tank import ROS_CONTROL_LIMITS
 
-    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((105.0, -5.0, 0.0, 1.2),))
+    _FakeSyncApp.server_factory = lambda: _FakeTankServer(runs=((105.0, 5.0, 0.0, 1.2),))
     fake_net.wall_per_message = 0.002
     bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
     trajectory, start, target = TOWING_TANK_ROUTES["straight"]
@@ -1695,55 +1651,43 @@ def test_look_ahead_uses_the_unclipped_tank_speed(fake_net):
         bridge.dispose()
 
 
-@pytest.mark.parametrize("handover_x, handover_y, route, acts", [
-    (35.0, 5.0, "bell_mirrored", True),      # real tank: run_y_start -5 (tank frame) = +5 here
-    (35.0, -5.0, "bell", True),              # local FastTime: run_y_start +5
-    (35.0, -5.0, "bell_mirrored", False),    # wrong route for the lane: 10 m away
-    (35.0, 5.0, "straight", False),
-    (30.0, -5.0, "straight", True),          # before the route's start: only the lateral offset counts
+class _FakeTankServerMeasuringRudder(_FakeTankServer):
+    """
+    Fake tank whose measured rudder angle at the start of a run is a given value.
+    """
+
+    def __init__(self, rudder, **kwargs):
+        """
+        Store the measured rudder angle [deg] at the run start.
+        """
+
+        super().__init__(**kwargs)
+        self.start_rudder = rudder
+
+    def start_run(self, run):
+        """
+        Start the run with the given measured rudder angle.
+        """
+
+        super().start_run(run)
+        self.rudder = self.start_rudder
+
+
+@pytest.mark.parametrize("rudder, propeller, echoed_rudder, echoed_propeller", [
+    (0.0, float("nan"), 0.0, 0.0),             # NaN propeller -> 0
+    (0.0, float("inf"), 0.0, 0.0),             # inf propeller -> 0
+    (float("nan"), 0.3, 0.0, 0.3),             # NaN rudder -> 0
 ])
-def test_handover_in_another_lane_than_the_route_is_handed_back_without_acting(fake_net, handover_x, handover_y,
-                                                                               route, acts):
-    """
-    A handover more than ROS_HANDOVER_MAX_CROSS_TRACK from the route (the route of the
-    other lane) is handed straight back at the first step, without a policy action,
-    instead of steering across the tank. In the right lane the policy acts.
-    """
-
-    from fw.common.default_positions import TOWING_TANK_ROUTES
-    from fw.environments.py_sim_towing_tank import ROS_HANDOVER_MAX_CROSS_TRACK
-
-    server = _FakeTankServer(runs=((handover_x, handover_y, 0.0, 0.8),))
-    _FakeSyncApp.server_factory = lambda: server
-    fake_net.wall_per_message = 0.002
-    bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
-    trajectory, start, target = TOWING_TANK_ROUTES[route]
-    env = _ros_env(bridge, max_steps=100, trajectory=trajectory, start_pos=np.array(start),
-                   target_pos=np.array(target))
-    env.ros_handover_max_cross_track = ROS_HANDOVER_MAX_CROSS_TRACK
-    try:
-        env.reset(seed=0)
-        _, _, terminated, _, _ = env.step(np.array([0.5, 1.0], dtype=np.float32))
-        if acts:
-            assert not terminated
-            assert env.step_count == 1
-        else:
-            assert terminated
-            assert env.step_count == 0          # no policy action reached the tank
-            assert server.stop_requests >= 1    # control handed back
-    finally:
-        bridge.dispose()
-
-
-def test_a_non_finite_measured_propeller_is_never_echoed_to_the_tank(fake_net):
+def test_a_non_finite_measured_actuator_is_never_echoed_to_the_tank(fake_net, rudder, propeller, echoed_rudder,
+                                                                     echoed_propeller):
     """
     At the start of a period the bridge echoes the measured actuators as the first
-    commands. A NaN measurement is replaced by 0, so NaN never goes to the tank; the
-    episode then refuses to start (RosSyncModel.measured_actuators raises) and the
-    tank gets control back.
+    commands. A non-finite measurement is replaced by 0, so NaN never goes to the
+    tank; the episode then refuses to start (RosSyncModel.measured_actuators raises)
+    and the tank gets control back.
     """
 
-    server = _FakeTankServer(runs=((35.0, 5.0, 0.0, float("nan")),))
+    server = _FakeTankServerMeasuringRudder(rudder, runs=((35.0, 5.0, 0.0, propeller),))
     _FakeSyncApp.server_factory = lambda: server
     fake_net.wall_per_message = 0.002
     bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
@@ -1753,45 +1697,28 @@ def test_a_non_finite_measured_propeller_is_never_echoed_to_the_tank(fake_net):
             env.reset(seed=0)
         assert server.first_replies, "no reply reached the fake tank"
         for rudders, propellers in server.first_replies:
-            assert all(math.isfinite(v) for v in rudders.values())
-            assert all(math.isfinite(v) for v in propellers.values())
-            assert list(propellers.values()) == [0.0]
+            assert list(rudders.values()) == [echoed_rudder]
+            assert list(propellers.values()) == [pytest.approx(echoed_propeller)]
     finally:
         bridge.dispose()
 
 
-def test_lane_check_runs_only_once_per_episode(fake_net, caplog):
+def test_a_measured_propeller_above_the_maximum_is_echoed_clipped(fake_net):
     """
-    The wrong-lane check runs only at the first step after the handover: step_count
-    restarts at every checkpoint, so a ship more than 2 m off the route later in the
-    episode must not be handed back as a "wrong route" (review 16 Dec 2026).
+    A measured propeller value above the RosSync maximum (1.0) is echoed as 1.0.
     """
 
-    from fw.common.default_positions import TOWING_TANK_ROUTES
-    from fw.environments.py_sim_towing_tank import ROS_HANDOVER_MAX_CROSS_TRACK
-
-    server = _FakeTankServer(runs=((35.0, 5.0, -8.0, 0.8),))   # right lane, heading 8 deg to starboard
+    server = _FakeTankServer(runs=((35.0, 5.0, 0.0, 1.3),))
     _FakeSyncApp.server_factory = lambda: server
     fake_net.wall_per_message = 0.002
     bridge = RosSyncBridge(ShipModel.B01, control_timeout=5.0)
-    trajectory, start, target = TOWING_TANK_ROUTES["straight_mirrored"]
-    env = _ros_env(bridge, max_steps=100, trajectory=trajectory, start_pos=np.array(start),
-                   target_pos=np.array(target))
-    env.ros_handover_max_cross_track = ROS_HANDOVER_MAX_CROSS_TRACK
-    max_offset = 0.0
     try:
-        with caplog.at_level(logging.INFO):
-            env.reset(seed=0)
-            for _ in range(60):
-                _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.5], dtype=np.float32))
-                max_offset = max(max_offset, abs(float(env.ship_pos[1]) - 5.0))
-                if terminated or truncated:
-                    break
+        bridge.reset()
+        assert server.first_replies, "no reply reached the fake tank"
+        _, propellers = server.first_replies[0]
+        assert list(propellers.values()) == [1.0]
     finally:
         bridge.dispose()
-    assert max_offset > ROS_HANDOVER_MAX_CROSS_TRACK          # the ship did get more than 2 m off
-    assert env.checkpoint_index >= 2                          # and passed checkpoints
-    assert not any("wrong route" in r.message for r in caplog.records)
 
 
 @pytest.mark.parametrize("cap, thrust, expected", [(1.0, 1.0, 1.0), (0.86, 1.0, 0.86), (0.86, -1.0, -0.86),

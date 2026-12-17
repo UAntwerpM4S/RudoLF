@@ -7,8 +7,8 @@ DEFAULT_FRAMEWORK_TARGET_POS = (-1559.0, 11990.0)
 
 # Towing-tank routes (framework frame: y positive to port). Each entry: trajectory
 # CSV, start, target; the start and target are the CSV's first and last rows.
-# bell, straight and step start at the FastTime handover of B01_unified.config
-# (run start (35, +5) in the tank frame, y to starboard, is (35, -5) here) and stay
+# bell, straight and step start at the towing tank's handover of B01_unified.config
+# (run start (35, -5) in the tank frame, y to starboard, is (35, +5) here) and stay
 # inside the tank's control limits. "training" is Marco's training route (x 0..140,
 # S-bends between y -5 and +5, ending at (140, -3)): simulation only, since it runs
 # past the tank's control limits (x 119); PySimTowingTankEnv refuses it with

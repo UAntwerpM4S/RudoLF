@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from fw.collision_avoidance import colav_statistics
+from fw.common.default_positions import TOWING_TANK_ROUTES
 from fw.configuration.config import DEFAULT_HYPERPARAMETERS, MULTI_POLICY_SINGLE_NAME, get_hyperparameters
 from fw.dynamics.dynamics_model import Model
 from fw.environments import py_sim_towing_tank as tank
@@ -26,11 +27,12 @@ def _tank_env(**kwargs) -> PySimTowingTankEnv:
     Towing-tank env on the default route (B01 surrogate, 379 % UKC).
     """
 
+    trajectory, start, target = TOWING_TANK_ROUTES["bell"]
     return PySimTowingTankEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
                               ugent_b01_surrogate_config={"ukc_percent": 379},
-                              start_pos=np.array((35.0, -5.0)), target_pos=np.array((85.0, -5.0)),
+                              start_pos=np.array(start), target_pos=np.array(target),
                               overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv",
-                              trajectory="trajectory_checkpoints_towing_tank.csv", **kwargs)
+                              trajectory=trajectory, **kwargs)
 
 
 def test_reward_defaults_are_the_western_scheldt_ones():
@@ -77,11 +79,12 @@ def test_frozen_path_policy_warm_start_is_for_the_towing_tank_only():
 
     from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 
+    trajectory, start, target = TOWING_TANK_ROUTES["bell"]
     colav = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
-                                         start_pos=np.array((35.0, -5.0)), target_pos=np.array((85.0, -5.0)),
+                                         start_pos=np.array(start), target_pos=np.array(target),
                                          overall_contour="env_towing_tank.csv",
                                          depth_contour="env_towing_tank_depth.csv",
-                                         trajectory="trajectory_checkpoints_towing_tank.csv", render_mode=None)
+                                         trajectory=trajectory, render_mode=None)
     assert _is_towing_tank_multiagent(colav)
     assert _is_towing_tank_multiagent(SimpleNamespace(gym_env=colav))
     # Its observation starts with the path-following part, which a frozen policy gets.
@@ -252,7 +255,7 @@ def test_towing_tank_multi_agent_live_view_is_drawn_as_seen_in_the_tank():
     from fw.common.default_positions import TOWING_TANK_ROUTES
     from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 
-    trajectory, start, target = TOWING_TANK_ROUTES["bell_mirrored"]
+    trajectory, start, target = TOWING_TANK_ROUTES["bell"]
     env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
                                        ugent_b01_surrogate_config={"ukc_percent": 379}, trajectory=trajectory,
                                        ship_pos=np.array(start), target_pos=np.array(target),
@@ -264,5 +267,27 @@ def test_towing_tank_multi_agent_live_view_is_drawn_as_seen_in_the_tank():
         assert not env.ax.yaxis_inverted()
         assert "tank frame" in env.ax.get_ylabel()
         assert env.ax.yaxis.get_major_formatter()(5.0, 0) == "-5"
+    finally:
+        plt.close(env.ax.figure)
+
+
+def test_towing_tank_single_agent_live_view_is_drawn_as_seen_in_the_tank():
+    """
+    PySimTowingTankEnv's live view follows the trajectory plots: y up, labelled in the
+    tank frame (y_tank = -y, no "-0").
+    """
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    env = _tank_env()
+    env.reset(seed=0)
+    env._initialize_rendering()
+    try:
+        assert not env.ax.yaxis_inverted()
+        assert env.ax.get_ylabel() == "Y position (tank frame, starboard +)"
+        formatter = env.ax.yaxis.get_major_formatter()
+        assert (formatter(5.0, 0), formatter(0.0, 0), formatter(-5.0, 0)) == ("-5", "0", "5")
     finally:
         plt.close(env.ax.figure)
