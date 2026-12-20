@@ -14,6 +14,7 @@ from fw.environments.multi_sim_env import MultiSimEnv
 from fw.environments.py_sim_colav_env import PySimColavEnv
 from fw.environments.action_repeat_wrapper import ActionRepeatWrapper
 from fw.common.tools.config_utils import normalize_configuration, get_validated_bool
+from fw.common.default_positions import TOWING_TANK_ROUTES, TOWING_TANK_DEFAULT_ROUTE
 from fw.configuration.wind_current import RANDOM, reject_legacy_keys, resolve_wind_current
 from fw.simulators.sync_sim_bridge import SimSyncBridge
 from fw.simulators.fh_sim_bridge import FhSimBridge
@@ -26,6 +27,10 @@ from fw.common.default_positions import (
     DEFAULT_FRAMEWORK_SHIP_POS,
     DEFAULT_FRAMEWORK_TARGET_POS,
 )
+
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
+from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+from fw.simulators.ros_sync_bridge import RosSyncBridge, ros_sync_bridge_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -739,6 +744,189 @@ class LunarEnvironment(BaseEnvironment):
 # environment needs (plus reward_name/reward_weights for evaluate_reward).
 # ---------------------------------------------------------------------------
 
+class PySimTowingTankEnvironment(BaseEnvironment):
+    """
+    Wrapper for the PySim Towing Tank environment.
+    """
+
+    ENVIRONMENT_NAME = "PySimTowingTankEnv"
+
+    def __init__(self, name, configuration):
+        """
+        Create the PySim Towing Tank environment wrapper.
+
+        Args:
+            name: Registered environment name.
+            configuration: Scoped configuration dict (see `build_pysim_config`).
+        """
+
+        super().__init__(name, configuration)
+
+        # Empty configuration: registry placeholder only, nothing to build.
+        if not self.configuration:
+            return
+        # Wind and current are not used in the towing tank: resolve_wind_current refuses anything but all off.
+        resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
+
+        ship_pos = np.array(self.configuration["start_pos"], dtype=np.float32)
+        target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
+
+        self.env = PySimTowingTankEnv(
+            time_step=1.0,
+            max_steps=14000,
+            start_pos=ship_pos,
+            target_pos=target_pos,
+            overall_contour=self.configuration["overall_contour"],
+            depth_contour=self.configuration["depth_contour"],
+            trajectory=self.configuration["trajectory"],
+            dynamics_model=self.configuration["dynamics_model"],
+            ship_model=self.configuration["ship_model"],
+            enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
+            enable_ukc_check=self.configuration["enable_ukc_check"],
+            wind=self.configuration.get("wind", False),
+            current=self.configuration.get("current", False),
+            ua_surrogate_config=self.configuration.get("ua_surrogate_config", {}),
+            ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
+            ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
+            reward_name=self.configuration.get("reward_name", "default"),
+            reward_weights=self.configuration.get("reward_weights", None),
+        )
+
+
+class FhRosSyncEnvironment(BaseEnvironment):
+    """
+    Towing-tank environment driven by the real towing tank (or the FastTime RosSync
+    server) through RosSyncBridge, with Model.ROS_SYNC. Same env interface,
+    observations and rewards as PySimTowingTankEnv. For running trained policies:
+    the tank cannot rewind, so every episode starts from the tank's actual state.
+    One episode is one control period of the tank: reset() waits until the tank
+    gives control, and the episode is truncated when the tank takes it back.
+    """
+
+    ENVIRONMENT_NAME = "FhRosSyncEnv"
+
+    def __init__(self, name, configuration):
+        """
+        Create the towing-tank (RosSync) environment wrapper.
+
+        Args:
+            name: Registered environment name.
+            configuration: Scoped configuration dict (see `build_fhrossync_config`).
+                'ros_sync_config' holds the connection keys (see RosSyncBridge) and
+                the required model keys rudder_sign and tank_max_rpm, and the optional
+                max_propeller_value (see RosSyncModel).
+        """
+
+        super().__init__(name, configuration)
+
+        # Empty configuration: registry placeholder only, nothing to build.
+        if not self.configuration:
+            return
+        # Wind and current are not used in the towing tank: resolve_wind_current refuses anything but all off.
+        resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
+
+        ship_pos = np.array(self.configuration["start_pos"], dtype=np.float32)
+        target_pos = np.array(self.configuration["target_pos"], dtype=np.float32)
+
+        dynamics_model = self.configuration["dynamics_model"]
+        if dynamics_model != Model.ROS_SYNC:
+            logger.warning("FhRosSyncEnv always uses %s; the configured %s is replaced.",
+                           Model.ROS_SYNC, dynamics_model)
+
+        ros_sync_config = dict(self.configuration.get("ros_sync_config") or {})
+        fh_bridge = RosSyncBridge(ship_model=self.configuration["ship_model"],
+                                  **ros_sync_bridge_kwargs(ros_sync_config))
+
+        self.env = PySimTowingTankEnv(
+            time_step=1.0,
+            max_steps=14000,
+            start_pos=ship_pos,
+            target_pos=target_pos,
+            overall_contour=self.configuration["overall_contour"],
+            depth_contour=self.configuration["depth_contour"],
+            trajectory=self.configuration["trajectory"],
+            dynamics_model=Model.ROS_SYNC,
+            ship_model=self.configuration["ship_model"],
+            enable_bank_collision_check=self.configuration["enable_bank_collision_check"],
+            enable_ukc_check=self.configuration["enable_ukc_check"],
+            wind=self.configuration.get("wind", False),
+            current=self.configuration.get("current", False),
+            ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
+            reward_name=self.configuration.get("reward_name", "default"),
+            reward_weights=self.configuration.get("reward_weights", None),
+            fh_bridge=fh_bridge,
+            ros_sync_config=ros_sync_config,
+        )
+
+
+class PySimTowingTankMultiAgentEnvironment(BaseEnvironment):
+    """
+    Wrapper for the multi-agent PySim Towing Tank collision-avoidance environment.
+    """
+
+    ENVIRONMENT_NAME = "PySimTowingTankMultiAgentEnv"
+
+    def __init__(self, name, configuration):
+        """
+        Create the PySim Towing Tank multi-agent environment wrapper.
+
+        Args:
+            name: Registered environment name.
+            configuration: Scoped configuration dict.
+        """
+
+        super().__init__(name, configuration)
+
+        if not self.configuration:
+            return
+        # Wind and current are not used in the towing tank: resolve_wind_current refuses anything but all off.
+        resolve_wind_current(self.configuration, self.ENVIRONMENT_NAME)
+
+        self.env = PySimTowingTankMultiAgentEnv(
+            time_step=self.configuration.get("time_step", 1.0),
+            max_steps=self.configuration.get("max_steps", 1500),
+            ship_pos=np.array(self.configuration["start_pos"], dtype=np.float32),
+            target_pos=np.array(self.configuration["target_pos"], dtype=np.float32),
+            overall_contour=self.configuration["overall_contour"],
+            depth_contour=self.configuration["depth_contour"],
+            trajectory=self.configuration["trajectory"],
+            dynamics_model=self.configuration["dynamics_model"],
+            ship_model=self.configuration["ship_model"],
+            wind=self.configuration.get("wind", False),
+            current=self.configuration.get("current", False),
+            ugent_surrogate_config=self.configuration.get("ugent_surrogate_config", {}),
+            ugent_b01_surrogate_config=self.configuration.get("ugent_b01_surrogate_config", {}),
+            enable_obstacles=self.configuration.get("enable_obstacles", True),
+            enable_variable_ship_size=self.configuration.get("enable_variable_ship_size", False),
+            evaluate=self.configuration.get("evaluate", False),
+            scenario_types=self.configuration.get("scenario_types", ["head-on"]),
+            scenario_probs=self.configuration.get("scenario_probs", [1.0]),
+            obstacle_population=self.configuration.get("obstacle_population", [1]),
+            obstacle_weights=self.configuration.get("obstacle_weights", [1.0]),
+            scenario_obstacle_level=self.configuration.get("scenario_obstacle_level", "episode"),
+            ground_truth_classification=self.configuration.get("ground_truth_classification", True),
+            focused_encounter_mode=self.configuration.get("focused_encounter_mode", True),
+            train_encounter_prob=self.configuration.get("train_encounter_prob", 1.0),
+            train_encounter_cooldown=self.configuration.get("train_encounter_cooldown", 1),
+            eval_encounter_prob=self.configuration.get("eval_encounter_prob", 1.0),
+            eval_encounter_cooldown=self.configuration.get("eval_encounter_cooldown", 1),
+            post_encounter_steps=self.configuration.get("post_encounter_steps", 1),
+            pathfollowing_encounter_steps=self.configuration.get("pathfollowing_encounter_steps", 5),
+            skip_tail_segments=self.configuration.get("skip_tail_segments", False),
+            random_segment_start=self.configuration.get("random_segment_start", True),
+            minimal_path_render=True,
+            include_scenario_one_hot=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Environment-scoped configuration builders
+#
+# Each builder passes only the keys an environment needs, so environments do
+# not depend on unrelated settings. reward_name/reward_weights are passed
+# through so the evaluate_reward workflow can override them per config.
+# ---------------------------------------------------------------------------
+
 def build_pysim_config(framework_config: dict, extra: dict | None = None) -> dict:
     """
     Extract PySim-relevant keys from *framework_config*.
@@ -773,6 +961,75 @@ def build_pysim_config(framework_config: dict, extra: dict | None = None) -> dic
     if extra:
         cfg.update(extra)
     return cfg
+
+
+
+def towing_tank_framework_config(framework_config: dict) -> dict:
+    """
+    A copy of *framework_config* with the towing-tank geometry of its
+    'towing_tank_config' section: the route sets trajectory, start_pos and
+    target_pos (TOWING_TANK_ROUTES), and overall_contour/depth_contour are the tank's.
+    The Western Scheldt keys of config.py are left untouched for the other envs.
+
+    Raises:
+        ValueError: Unknown route.
+    """
+
+    tank = dict(framework_config.get("towing_tank_config") or {})
+    route = tank.get("route", TOWING_TANK_DEFAULT_ROUTE)
+    if route not in TOWING_TANK_ROUTES:
+        raise ValueError(f"towing_tank_config: unknown route {route!r}; valid: {sorted(TOWING_TANK_ROUTES)}.")
+    trajectory, start, target = TOWING_TANK_ROUTES[route]
+    cfg = dict(framework_config)
+    cfg.update(
+        start_pos=start,
+        target_pos=target,
+        trajectory=trajectory,
+        overall_contour=tank.get("overall_contour", "env_towing_tank.csv"),
+        depth_contour=tank.get("depth_contour", "env_towing_tank_depth.csv"),
+    )
+    return cfg
+
+
+def build_towing_tank_config(framework_config: dict, extra: dict | None = None) -> dict:
+    """
+    PySimTowingTankEnv settings: build_pysim_config of towing_tank_framework_config.
+    """
+
+    return build_pysim_config(towing_tank_framework_config(framework_config), extra)
+
+
+def build_towing_tank_multiagent_config(framework_config: dict) -> dict:
+    """
+    Extract PySim Towing Tank multi-agent settings from framework config (tank
+    geometry from towing_tank_framework_config).
+    """
+
+    framework_config = towing_tank_framework_config(framework_config)
+    cfg = {
+        "wind_current": framework_config.get("wind_current"),
+        "ship_model": framework_config["ship_model"],
+        "dynamics_model": framework_config["dynamics_model"],
+        "start_pos": framework_config["start_pos"],
+        "target_pos": framework_config["target_pos"],
+        "overall_contour": framework_config["overall_contour"],
+        "depth_contour": framework_config["depth_contour"],
+        "trajectory": framework_config["trajectory"],
+        "ugent_surrogate_config": framework_config.get("ugent_surrogate_config", {}),
+        "ugent_b01_surrogate_config": framework_config.get("ugent_b01_surrogate_config", {}),
+    }
+    optional_keys = (
+        "time_step", "max_steps", "enable_obstacles", "enable_variable_ship_size",
+        "evaluate", "include_scenario_one_hot", "scenario_types", "scenario_probs",
+        "obstacle_population", "obstacle_weights", "scenario_obstacle_level",
+        "ground_truth_classification", "focused_encounter_mode", "train_encounter_prob",
+        "train_encounter_cooldown", "eval_encounter_prob", "eval_encounter_cooldown",
+        "post_encounter_steps", "pathfollowing_encounter_steps", "skip_tail_segments",
+        "random_segment_start", "minimal_path_render",
+    )
+    cfg.update({key: framework_config[key] for key in optional_keys if key in framework_config})
+    return cfg
+
 
 
 def build_colav_config(framework_config: dict, extra: dict | None = None) -> dict:
@@ -822,6 +1079,25 @@ def build_multi_policy_colav_config(framework_config: dict, extra: dict | None =
     """
 
     return build_colav_config(framework_config, extra)
+
+
+def build_fhrossync_config(framework_config: dict, extra: dict | None = None) -> dict:
+    """
+    Extract FhRosSync-relevant keys from *framework_config*: the towing-tank keys plus
+    'ros_sync_config'.
+
+    Args:
+        framework_config: Full resolved framework configuration dict.
+        extra: Optional overrides merged on top (e.g. reward_name/weights).
+
+    Returns:
+        The keys used by FhRosSyncEnvironment.
+    """
+
+    cfg = build_towing_tank_config(framework_config, extra)
+    cfg["ros_sync_config"] = dict(framework_config.get("ros_sync_config", {}))
+    return cfg
+
 
 
 def build_fhsim_config(framework_config: dict) -> dict:
@@ -1000,6 +1276,9 @@ lunar_env_name = "LunarLander"
 multi_sim_env_name = "MultiSimEnv"
 py_sim_colav_env_name = "PySimColavEnv"
 multi_policy_colav_env_name = "MultiPolicyColavEnv"
+py_sim_env_towingtank_name = "PySimTowingTankEnv"
+py_sim_towingtank_multiagent_name = "PySimTowingTankMultiAgentEnv"
+ros_sync_env_name = "FhRosSyncEnv"
 
 _ENVIRONMENT_NAME_ALIASES = {
     py_sim_env_name.lower(): py_sim_env_name,
@@ -1020,6 +1299,15 @@ _ENVIRONMENT_NAME_ALIASES = {
     multi_policy_colav_env_name.lower(): multi_policy_colav_env_name,
     "multipolicycolav": multi_policy_colav_env_name,
     "mpcolav": multi_policy_colav_env_name,
+    py_sim_env_towingtank_name.lower(): py_sim_env_towingtank_name,
+    "pysimtowingtank": py_sim_env_towingtank_name,
+    "towingtank": py_sim_env_towingtank_name,
+    py_sim_towingtank_multiagent_name.lower(): py_sim_towingtank_multiagent_name,
+    "pysimtowingtankmultiagent": py_sim_towingtank_multiagent_name,
+    "towingtankmultiagent": py_sim_towingtank_multiagent_name,
+    ros_sync_env_name.lower(): ros_sync_env_name,
+    "fhrossync": ros_sync_env_name,
+    "rossync": ros_sync_env_name,
 }
 
 
@@ -1043,6 +1331,9 @@ ENVIRONMENT_CLASSES = {
     lunar_env_name: LunarEnvironment,
     py_sim_colav_env_name: PySimColavEnvironment,
     multi_policy_colav_env_name: MultiPolicyColavEnvironment,
+    py_sim_env_towingtank_name: PySimTowingTankEnvironment,
+    py_sim_towingtank_multiagent_name: PySimTowingTankMultiAgentEnvironment,
+    ros_sync_env_name: FhRosSyncEnvironment,
 }
 ENVIRONMENT_CONFIG_BUILDERS = {
     py_sim_env_name: build_pysim_config,
@@ -1053,13 +1344,20 @@ ENVIRONMENT_CONFIG_BUILDERS = {
     lunar_env_name: build_lunar_config,
     py_sim_colav_env_name: build_colav_config,
     multi_policy_colav_env_name: build_multi_policy_colav_config,
+    py_sim_env_towingtank_name: build_towing_tank_config,
+    py_sim_towingtank_multiagent_name: build_towing_tank_multiagent_config,
+    ros_sync_env_name: build_fhrossync_config,
 }
+# Towing-tank environments ('towing_tank_config'; FhRosSyncEnv also 'ros_sync_config').
+TOWING_TANK_ENVS = frozenset({py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name, ros_sync_env_name})
 
 # Environments that read "ua_surrogate_config" from the framework config.
 UA_SURROGATE_ENVS = frozenset({py_sim_env_name, multi_sim_env_name, fh_sim_env_name, sync_sim_env_name})
 # Environments that read "wind_current" (resolve_wind_current checks it).
 WIND_CURRENT_ENVS = frozenset({py_sim_env_name, multi_sim_env_name, fh_sim_env_name, sync_sim_env_name,
-                               py_sim_colav_env_name, multi_policy_colav_env_name})
+                               py_sim_colav_env_name, multi_policy_colav_env_name,
+                               # Towing tank: only checked to be all off.
+                               py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name, ros_sync_env_name})
 # COLAV environments: Model.UANTWERP is not supported there (no ua_surrogate_config).
 COLAV_ENVS = frozenset({py_sim_colav_env_name, multi_policy_colav_env_name})
 
@@ -1117,6 +1415,25 @@ def resolve_environment_names(env_type):
     return [resolve_environment_name(env_type)]
 
 
+def require_ros_sync_visualize_only(action: str, environment_names) -> None:
+    """
+    Fail fast when the towing tank (FhRosSyncEnv) would be used for anything but
+    running a trained policy.
+
+    Args:
+        action: Framework action ("train", "visualize", "evaluate_reward").
+        environment_names: Canonical names of the environments the action uses.
+
+    Raises:
+        ValueError: If FhRosSyncEnv is among them and action is not "visualize".
+    """
+
+    if action != "visualize" and ros_sync_env_name in set(environment_names):
+        raise ValueError(f"{ros_sync_env_name} only supports action='visualize' (the towing tank is "
+                         f"not used for training), got action='{action}'.")
+
+
+
 def build_default_environment(environment_name, framework_config=None):
     """
     Instantiate the configured default environment.
@@ -1158,6 +1475,19 @@ def build_default_environment(environment_name, framework_config=None):
         cfg = build_multi_policy_colav_config(framework_config) if framework_config else {}
         return get(environment_name, configuration=cfg)
 
+    if environment_name == py_sim_env_towingtank_name:
+        cfg = build_towing_tank_config(framework_config) if framework_config else {}
+        return get(environment_name, configuration=cfg)
+
+    if environment_name == py_sim_towingtank_multiagent_name:
+        cfg = build_towing_tank_multiagent_config(framework_config) if framework_config else {}
+        return get(environment_name, configuration=cfg)
+
+    if environment_name == ros_sync_env_name:
+        cfg = build_fhrossync_config(framework_config) if framework_config else {}
+        return get(environment_name, configuration=cfg)
+
+
     # LunarLander needs no framework-level config keys.
     return get(environment_name, configuration={})
 
@@ -1177,6 +1507,7 @@ def initialize_all_environments():
     expected = {
         py_sim_env_name, fh_sim_env_name, sync_sim_env_name, lunar_env_name,
         multi_sim_env_name, py_sim_colav_env_name, multi_policy_colav_env_name,
+        py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name, ros_sync_env_name,
     }
     missing = expected - set(_Factory._environment_classes)
     if missing:

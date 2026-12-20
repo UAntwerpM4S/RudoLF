@@ -414,7 +414,8 @@ def test_fh_and_ua_yaw_scale_is_0_04():
     from fw.environments.py_sim_env import UGENT_YAW_RATE_OBS_SCALES, YAW_RATE_OBS_SCALES
 
     assert YAW_RATE_OBS_SCALES[Model.FH_TABULAR] == YAW_RATE_OBS_SCALES[Model.UANTWERP] == 0.04
-    assert set(YAW_RATE_OBS_SCALES) == set(Model) - {Model.UGENT_SURROGATE, Model.UGENT_B01_SURROGATE}
+    # Model.ROS_SYNC (the towing tank) is never used by PySimEnv.
+    assert set(YAW_RATE_OBS_SCALES) == set(Model) - {Model.UGENT_SURROGATE, Model.UGENT_B01_SURROGATE, Model.ROS_SYNC}
     assert set(UGENT_YAW_RATE_OBS_SCALES) == set(SUPPORTED_UKC_PERCENT)
 
 

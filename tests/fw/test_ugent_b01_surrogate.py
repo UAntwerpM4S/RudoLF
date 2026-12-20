@@ -41,16 +41,18 @@ def _state(u=0.8, v=0.0, r=0.0):
 
 def test_b01_preset_is_model_scale_with_froude_scaled_envelope(spec):
     """
-    ShipModel.B01: model-scale hull, 35 deg rudder, limits Froude-scaled with sqrt(25).
+    ShipModel.B01: model-scale hull, 35 deg rudder, rudder rate 28.8 deg/s, surge
+    capped at 0.8 m/s (Marco, intentional: the FastTime runs' speed), other limits
+    Froude-scaled with sqrt(25).
     """
 
     assert spec.length == pytest.approx(4.32)
     assert spec.mass == pytest.approx(260.8)
     assert spec.I_z == pytest.approx(307.4)
     assert math.degrees(spec.max_rudder_angle) == pytest.approx(35.0)
-    assert math.degrees(spec.max_rudder_rate) == pytest.approx(30.0)
+    assert math.degrees(spec.max_rudder_rate) == pytest.approx(28.8)
     assert spec.min_thrust == B01_MIN_THRUST == 0.2
-    assert spec.surge_limits == pytest.approx((0.0, 1.0))
+    assert spec.surge_limits == pytest.approx((0.0, 0.8))
     assert spec.sway_limits == pytest.approx((-0.4, 0.4))
     assert spec.yaw_rate_limits == pytest.approx((-2.5, 2.5))
 

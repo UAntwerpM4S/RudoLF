@@ -26,6 +26,7 @@ import torch.optim as optim
 import gymnasium as gym
 import numpy as np
 import tempfile
+import hashlib
 import zipfile
 import logging
 
@@ -222,6 +223,8 @@ class MultiPolicySingleAgent(BasePPOAgent):
         self.num_policies = num_policies
         self.policy_labels = policy_labels or [f"policy_{i}" for i in range(num_policies)]
         self.frozen_pids: set = set()
+        # Parameter checksums of frozen slots, checked after training.
+        self._frozen_policy_checksums: Dict[int, str] = {}
 
         if len(self.policy_labels) != num_policies:
             raise ValueError(
@@ -337,10 +340,40 @@ class MultiPolicySingleAgent(BasePPOAgent):
         """
 
         base_obs, scenario_id = self._extract_scenario(state)
+        policy_obs = self._policy_observation(base_obs, scenario_id)
         actions, log_probs, values = self.policies[scenario_id].predict(
-            base_obs, deterministic=deterministic,
+            policy_obs, deterministic=deterministic,
         )
         return actions[0], log_probs.item(), values.item()
+
+    def _policy_observation(self, observations: np.ndarray, policy_id: int) -> np.ndarray:
+        """
+        Adapt a base observation to a policy's expected input width.
+
+        A frozen path-following policy (towing tank) was trained on the
+        PySimTowingTankEnv observation, which the COLAV observation starts with
+        (env attribute path_following_obs_dim); it gets exactly that part. Any
+        other width mismatch is refused, so a policy trained on another
+        observation layout is never fed a silently cut observation.
+
+        Raises:
+            ValueError: The policy's input width matches neither the observation
+                nor (for a frozen policy) the env's path_following_obs_dim.
+        """
+
+        observations = np.asarray(observations)
+        expected_dim = self.policies[policy_id].input_dim
+        actual_dim = observations.shape[-1]
+        if actual_dim == expected_dim:
+            return observations
+        base_dim = getattr(self.env, "path_following_obs_dim", None)
+        if policy_id in self.frozen_pids and base_dim is not None and expected_dim == base_dim < actual_dim:
+            return observations[..., :expected_dim]
+        raise ValueError(
+            f"Policy '{self.policy_labels[policy_id]}' expects {expected_dim} observation features, "
+            f"got {actual_dim} (path-following part of the env: {base_dim}). Was it trained on "
+            f"another observation layout?"
+        )
 
     def _predict(self, states, deterministic=False):
         """
@@ -380,8 +413,10 @@ class MultiPolicySingleAgent(BasePPOAgent):
 
         for pid in np.unique(scenario_ids):
             mask = scenario_ids == pid
-            a, raw, lp, v = self.policies[int(pid)].predict_with_raw(
-                base_obs_all[mask], deterministic=deterministic,
+            policy_id = int(pid)
+            policy_obs = self._policy_observation(base_obs_all[mask], policy_id)
+            a, raw, lp, v = self.policies[policy_id].predict_with_raw(
+                policy_obs, deterministic=deterministic,
             )
             actions[mask] = a
             raw_actions[mask] = raw
@@ -396,7 +431,7 @@ class MultiPolicySingleAgent(BasePPOAgent):
         """
 
         base_obs, scenario_id = self._extract_scenario(next_state)
-        return float(self.policies[scenario_id].predict_value(base_obs)[0])
+        return float(self.policies[scenario_id].predict_value(self._policy_observation(base_obs, scenario_id))[0])
 
     # ------------------------------------------------------------------
     # Vectorized environments (as in SinglePPOAgent)
@@ -559,12 +594,14 @@ class MultiPolicySingleAgent(BasePPOAgent):
                     # Truncated: bootstrap from the state after the segment
                     next_state = episode["next_states"][end - 1]
                     base_next = next_state[:-self.num_policies]
-                    next_value = float(self.policies[policy_id].predict_value(base_next)[0])
+                    next_value = float(self.policies[policy_id].predict_value(
+                        self._policy_observation(base_next, policy_id))[0])
             else:
                 # Scenario switch: outgoing policy's value of the next segment's first state
                 boundary_state = episode["states"][end]
                 base_boundary = boundary_state[:-self.num_policies]
-                next_value = float(self.policies[policy_id].predict_value(base_boundary)[0])
+                next_value = float(self.policies[policy_id].predict_value(
+                    self._policy_observation(base_boundary, policy_id))[0])
 
             advantages = self.compute_gae(
                 seg_rewards,
@@ -921,6 +958,8 @@ class MultiPolicySingleAgent(BasePPOAgent):
                     last_save_index = iteration
                     break
 
+            self._assert_frozen_policy_integrity()
+
             # Final checkpoint and metrics, only after a normal end.
             self.save_policy(
                 f"multi_policy_checkpoint_"
@@ -1014,8 +1053,7 @@ class MultiPolicySingleAgent(BasePPOAgent):
                     saved = torch.load(agent_path, map_location=self.device, weights_only=False)
                     policy = PPOPolicy.build_policy_from_state(saved, self.device,
                                                                rollout_device=getattr(self, "rollout_device", None))
-                    require_policy_dims(policy, self.policy_obs_dim, self.output_dim,
-                                        f"{policy_file_name}:policy_{i}.pth")
+                    self._require_slot_policy_dims(policy, f"{policy_file_name}:policy_{i}.pth")
                     policies.append(policy)
 
                 # All policies share one env, so they must have been trained with one yaw-rate scale.
@@ -1028,6 +1066,13 @@ class MultiPolicySingleAgent(BasePPOAgent):
                     apply_policy_yaw_rate_obs_scale(policy, self.env, f"{policy_file_name}:policy_{i}.pth")
 
                 self.policies[:] = policies
+                # Frozen slots now hold the archive's networks: re-freeze them and
+                # checksum what was loaded.
+                for policy_id in getattr(self, "frozen_pids", ()):
+                    for parameter in self.policies[policy_id].network.parameters():
+                        parameter.requires_grad_(False)
+                    self.policies[policy_id].network.eval()
+                    self._frozen_policy_checksums[policy_id] = self._policy_checksum(self.policies[policy_id])
                 self.optimizers = [
                     optim.Adam(p.network.parameters(), lr=self.learning_rate)
                     for p in self.policies
@@ -1079,7 +1124,7 @@ class MultiPolicySingleAgent(BasePPOAgent):
             )
 
         loaded = PPOPolicy.load(policy_file_name, str(self.device), rollout_device=getattr(self, "rollout_device", None))
-        require_policy_dims(loaded, self.policy_obs_dim, self.output_dim, policy_file_name)
+        self._require_slot_policy_dims(loaded, policy_file_name)
         env_scale, policy_scale = env_yaw_rate_obs_scale(self.env), policy_yaw_rate_obs_scale(loaded, self.env)
         if env_scale is not None and policy_scale != env_scale:
             raise ValueError(f"Policy '{policy_file_name}' was trained with yaw-rate observation scale "
@@ -1092,8 +1137,58 @@ class MultiPolicySingleAgent(BasePPOAgent):
 
         if frozen:
             self.frozen_pids.add(policy_id)
+            for parameter in loaded.network.parameters():
+                parameter.requires_grad_(False)
+            loaded.network.eval()
+            self._frozen_policy_checksums[policy_id] = self._policy_checksum(loaded)
         else:
             self.frozen_pids.discard(policy_id)
+            self._frozen_policy_checksums.pop(policy_id, None)
+            for parameter in loaded.network.parameters():
+                parameter.requires_grad_(True)
+
+    def _require_slot_policy_dims(self, policy: PPOPolicy, name: str) -> None:
+        """
+        require_policy_dims for one slot. Exception (towing tank only): an env with
+        a path_following_obs_dim accepts a policy taking just that leading part of
+        the observation (the frozen path-following slot, see _policy_observation).
+        Envs without path_following_obs_dim get main's check unchanged.
+
+        Raises:
+            ValueError: The policy's input/output size fits neither.
+        """
+
+        path_following_dim = getattr(self.env, "path_following_obs_dim", None)
+        if (path_following_dim is not None and policy.output_dim == self.output_dim
+                and policy.input_dim == path_following_dim < self.policy_obs_dim):
+            return
+        require_policy_dims(policy, self.policy_obs_dim, self.output_dim, name)
+
+    @staticmethod
+    def _policy_checksum(policy: PPOPolicy) -> str:
+        """
+        Stable checksum of all policy parameters and buffers.
+        """
+
+        digest = hashlib.sha256()
+        for name, tensor in sorted(policy.network.state_dict().items()):
+            digest.update(name.encode("utf-8"))
+            digest.update(str(tensor.dtype).encode("ascii"))
+            digest.update(str(tuple(tensor.shape)).encode("ascii"))
+            digest.update(tensor.detach().cpu().contiguous().numpy().tobytes())
+        return digest.hexdigest()
+
+    def _assert_frozen_policy_integrity(self) -> None:
+        """
+        Fail loudly if a frozen policy changed during training.
+        """
+
+        for policy_id, expected in getattr(self, "_frozen_policy_checksums", {}).items():
+            actual = self._policy_checksum(self.policies[policy_id])
+            if actual != expected:
+                raise AssertionError(
+                    f"Frozen policy '{self.policy_labels[policy_id]}' changed during training."
+                )
 
     def load_pretrained_policies(
         self,

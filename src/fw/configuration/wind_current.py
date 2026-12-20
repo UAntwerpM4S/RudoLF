@@ -58,7 +58,9 @@ EXAMPLE = ("'wind_current': {'observe_wind': 'actual', 'observe_current': 'actua
 
 # Environments (env_factory names) by wind/current support.
 SUPPORTED_ENVS = frozenset({"PySimEnv", "FhSimEnv", "FhSimSyncEnv"})
-UNSUPPORTED_ENVS = frozenset({"MultiSimEnv", "PySimColavEnv", "MultiPolicyColavEnv"})
+UNSUPPORTED_ENVS = frozenset({"MultiSimEnv", "PySimColavEnv", "MultiPolicyColavEnv",
+                              # Towing tank: wind and current are not used there.
+                              "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv"})
 SIM_SYNC_ENV = "FhSimSyncEnv"
 
 FH_WIND_SOURCES = (NONE, EXERCISE, RANDOM)

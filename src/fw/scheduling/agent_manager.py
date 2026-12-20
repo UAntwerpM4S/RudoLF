@@ -27,6 +27,22 @@ from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, MULTI_PPO
 
 logger = logging.getLogger(__name__)
 
+# Frozen path-following policy (slot 0) of the towing-tank COLAV agent, in src/models.
+TOWING_TANK_PATH_POLICY_FILE = "PySimTowingTankEnv_PPO_policy.zip"
+
+
+def _is_towing_tank_multiagent(env) -> bool:
+    """
+    True if env (or the gym env it wraps) is a PySimTowingTankMultiAgentEnv.
+    """
+
+    from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+
+    for candidate in (env, getattr(env, "gym_env", None), getattr(env, "env", None)):
+        if isinstance(candidate, PySimTowingTankMultiAgentEnv):
+            return True
+    return False
+
 
 class AgentManager:
     """
@@ -171,6 +187,15 @@ class AgentManager:
             #2: {"file": "pretrained_ot", "frozen": True},
             #3: {"file": "pretrained_cr", "frozen": True},
         }
+        if _is_towing_tank_multiagent(target_env):
+            # Towing tank only: frozen PySimTowingTankEnv path-following policy in slot 0.
+            pretrained_path_policy = Path(__file__).resolve().parents[2] / "models" / TOWING_TANK_PATH_POLICY_FILE
+            if not pretrained_path_policy.is_file():
+                raise FileNotFoundError(
+                    f"Frozen path-following policy for the towing-tank COLAV env not found: "
+                    f"{pretrained_path_policy}"
+                )
+            pretrained_specs = {0: {"file": str(pretrained_path_policy), "frozen": True}}
         agent.load_pretrained_policies(pretrained_dir, pretrained_specs)
 
         return agent

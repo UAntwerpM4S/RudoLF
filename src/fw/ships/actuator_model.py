@@ -42,7 +42,7 @@ class ActuatorModel:
 
         return np.array([self._rudder, self._thrust], dtype=np.float32)
 
-    def reset(self, thrust: Optional[float] = None) -> None:
+    def reset(self, thrust: Optional[float] = None, rudder: float = 0.0) -> None:
         """
         Reset the rudder to zero and the thrust to its episode start value.
 
@@ -58,7 +58,9 @@ class ActuatorModel:
             thrust = self.specifications.min_thrust
         self.require_start_thrust(thrust, self.specifications)
 
-        self._rudder = 0.0
+        if not -self.specifications.max_rudder_angle <= rudder <= self.specifications.max_rudder_angle:
+            raise ValueError(f"Start rudder angle {rudder} rad is outside +-{self.specifications.max_rudder_angle}.")
+        self._rudder = float(rudder)
         self._thrust = float(thrust)
 
     @staticmethod

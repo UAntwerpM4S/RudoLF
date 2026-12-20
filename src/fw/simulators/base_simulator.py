@@ -68,7 +68,8 @@ class BaseSimulator(ABC):
 
         return self._actuators
 
-    def reset(self, state: VesselState, initial_thrust: Optional[float] = None) -> None:
+    def reset(self, state: VesselState, initial_thrust: Optional[float] = None,
+              initial_rudder: float = 0.0) -> None:
         """
         Reset the simulator to a specific vessel state.
 
@@ -83,7 +84,7 @@ class BaseSimulator(ABC):
         """
 
         self._state = state
-        self._actuators.reset(initial_thrust)
+        self._actuators.reset(initial_thrust, initial_rudder)
 
     @abstractmethod
     def step(self, action: np.ndarray, enable_smoothing: bool = False, enable_rudder_angle_scaling: bool = False) -> None:

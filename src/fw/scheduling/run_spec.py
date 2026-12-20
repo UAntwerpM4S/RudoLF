@@ -42,7 +42,8 @@ class TransferSpec:
 
 # Block keys overriding the config.py entry of the same name for that block
 # (pipeline_env.merge_config_override): merged over config.py's dict key by key.
-BLOCK_CONFIG_KEYS = ("wind_current", "ua_surrogate_config", "ugent_surrogate_config", "ugent_b01_surrogate_config")
+BLOCK_CONFIG_KEYS = ("wind_current", "ua_surrogate_config", "ugent_surrogate_config", "ugent_b01_surrogate_config",
+                     "towing_tank_config", "ros_sync_config")
 
 # Accepted keys of a reward_configs entry (Trainer.evaluate_reward).
 REWARD_CONFIG_KEYS = frozenset({"type", "reward_name", "reward_weights"})

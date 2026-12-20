@@ -22,6 +22,8 @@ from fw.configuration.env_factory import (
     WIND_CURRENT_ENVS,
     ENVIRONMENT_CLASSES,
     ENVIRONMENT_CONFIG_BUILDERS,
+    TOWING_TANK_ENVS,
+    ros_sync_env_name,
 )
 
 
@@ -35,6 +37,12 @@ SURROGATE_CONFIG_MODEL = {
     "ua_surrogate_config": Model.UANTWERP,
     "ugent_surrogate_config": Model.UGENT_SURROGATE,
     "ugent_b01_surrogate_config": Model.UGENT_B01_SURROGATE,
+}
+
+# Towing-tank config sections and the environments that read them.
+TOWING_TANK_CONFIG_ENVS = {
+    "towing_tank_config": TOWING_TANK_ENVS,
+    "ros_sync_config": frozenset({ros_sync_env_name}),
 }
 
 
@@ -117,6 +125,9 @@ def describe_block_config(block: PipelineBlock, framework_config: Dict[str, Any]
                 if dynamics_model != Model.FH_TABULAR:
                     settings.pop("fh_scenario", None)     # only FH reads it
                 used[key] = settings
+        elif key in TOWING_TANK_CONFIG_ENVS:
+            if canonical_name in TOWING_TANK_CONFIG_ENVS[key]:
+                used[key] = framework_config.get(key)
         elif dynamics_model == SURROGATE_CONFIG_MODEL[key] and (key != "ua_surrogate_config"
                                                                or canonical_name in UA_SURROGATE_ENVS):
             used[key] = framework_config.get(key)
@@ -200,6 +211,11 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
     canonical_name = resolve_environment_name(block.env_type)
     if model.dynamics_model == Model.UANTWERP and canonical_name in COLAV_ENVS:
         raise ValueError(f"Block '{block.name}': dynamics model UANTWERP is not supported on {canonical_name}.")
+
+    for key, envs in TOWING_TANK_CONFIG_ENVS.items():
+        if key in block.config_overrides and canonical_name not in envs:
+            raise ValueError(f"Block '{block.name}': '{key}' is only read by {sorted(envs)}, "
+                             f"but this block uses {canonical_name}.")
 
     for key, dynamics_model in SURROGATE_CONFIG_MODEL.items():
         if key in block.config_overrides and model.dynamics_model != dynamics_model:

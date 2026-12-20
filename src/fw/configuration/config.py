@@ -168,6 +168,27 @@ LUNAR_LANDER_HYPERPARAMETER_OVERRIDES = {
     },
 }
 
+# Towing-tank COLAV (PySimTowingTankMultiAgentEnv): the multi-policy hyperparameters
+# the tank multi-agent policies were tuned with on the Towing_tank_COLAV branch
+# (Marco), applied on top of DEFAULT_HYPERPARAMETERS for that env only; the Western
+# Scheldt MultiPolicyColavEnv keeps the defaults.
+TOWING_TANK_MULTIAGENT_ENV_NAME = "PySimTowingTankMultiAgentEnv"
+TOWING_TANK_HYPERPARAMETER_OVERRIDES = {
+    MULTI_POLICY_SINGLE_NAME: {
+        'learning_rate': 1e-4,
+        'gamma': 0.95,
+        'entropy_coef': 0.01,
+        'value_loss_coef': 0.5,
+        'clip_range': 0.05,
+        'eval_frequency': 100,
+        'num_envs': 4,
+        'num_epochs': 10,
+        'steps_per_policy_update': 4096,
+        'max_nbr_iterations': 200000,
+        'batch_size': 64,
+    },
+}
+
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander".
@@ -218,6 +239,48 @@ CONFIG_PARAMETERS = {
     # outside). Optional: "n_max_rpm", "min_bank_clearance", "max_bank_clearance";
     # see fw.dynamics.ugent_b01_surrogate.
     'ugent_b01_surrogate_config': {"ukc_percent": 379},
+    # Towing tank (env_type "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv",
+    # "FhRosSyncEnv"; select ship and dynamics with a profile, e.g.
+    # "ugent_b01_surrogate_profile" or "b01_towing_tank_rossync_profile"). These keys
+    # replace start_pos, target_pos, trajectory, overall_contour and depth_contour above
+    # for the towing-tank envs only; the Western Scheldt envs keep those.
+    #   route: "bell" (default), "straight", "step" or "training" (Marco's training
+    #          route, simulation only: the tank refuses it, it leaves the control
+    #          limits); sets trajectory, start_pos and target_pos together (see
+    #          fw.common.default_positions.TOWING_TANK_ROUTES).
+    # Dynamics models: Fossen, Nomoto, UGent B01 surrogate, and Model.ROS_SYNC (FhRosSyncEnv).
+    # Wind and current are not used in the towing tank.
+    'towing_tank_config': {
+        "route": "bell",
+        "overall_contour": "env_towing_tank.csv",
+        "depth_contour": "env_towing_tank_depth.csv",
+    },
+    # Towing tank through RosSync (env_type "FhRosSyncEnv", Model.ROS_SYNC). Needs the
+    # ROSSYNC_DLL environment variable (full path of ManagedRosSync.dll). Connection:
+    # RosSync server host/port; control_timeout [s]: maximum wait at every episode
+    # start for the tank to give control (the ACS positions the ship first, which
+    # can take minutes); step_timeout_per_tick [s]: maximum wait per message.
+    # Required (None is refused); the values below are for the FastTime B01 server,
+    # check them for the real tank:
+    #   rudder_sign:  +1.0 if a positive RosSync rudder angle turns the ship to port, else -1.0
+    #                 (IShip convention: positive turns to starboard, so -1.0; measured with
+    #                 diagnose_ros_sync against the FastTimeOstend release of 2026-12-04).
+    #   tank_max_rpm: propeller rate [rpm] the tank maps RosSync value 1.0 to
+    #                 (FastTime B01 model: RNMAX1 = 28.333 rps = 1700 rpm since the
+    #                 FastTimeOstend release of 2026-12-14; 27.5 rps = 1650 rpm before).
+    # Thrust is sent as thrust * n_max_rpm / tank_max_rpm, n_max_rpm from
+    # 'ugent_b01_surrogate_config' (default 1700 rpm).
+    'ros_sync_config': {
+        "remote_ip": "127.0.0.1",
+        "remote_port": 5000,
+        "control_timeout": 900.0,
+        "step_timeout_per_tick": 1.0,
+        "rudder_sign": -1.0,
+        "tank_max_rpm": 1700.0,
+        # Largest RosSync propeller value sent (fraction of tank_max_rpm), in (0, 1];
+        # lower it to keep the propeller below the tank's maximum (agree with FH).
+        "max_propeller_value": 1.0,
+    },
     'ship_model': ShipModel.MYZAKO_37,
     'dynamics_model': Model.FOSSEN,
     'live_animation': False,
@@ -255,8 +318,9 @@ CONFIG_PARAMETERS = {
 def get_hyperparameters(agent_name, env_name=None):
     """
     Return a copy of DEFAULT_HYPERPARAMETERS[agent_name]; for "AirSimEnv" the
-    AIRSIM_HYPERPARAMETER_OVERRIDES and for "LunarLander" the
-    LUNAR_LANDER_HYPERPARAMETER_OVERRIDES are applied on top.
+    AIRSIM_HYPERPARAMETER_OVERRIDES, for "LunarLander" the
+    LUNAR_LANDER_HYPERPARAMETER_OVERRIDES and for "PySimTowingTankMultiAgentEnv"
+    the TOWING_TANK_HYPERPARAMETER_OVERRIDES are applied on top.
 
     Raises:
         ValueError: For an unknown agent name.
@@ -268,6 +332,8 @@ def get_hyperparameters(agent_name, env_name=None):
             params.update(AIRSIM_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
         elif env_name == LUNAR_LANDER_ENV_NAME:
             params.update(LUNAR_LANDER_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
+        elif env_name == TOWING_TANK_MULTIAGENT_ENV_NAME:
+            params.update(TOWING_TANK_HYPERPARAMETER_OVERRIDES.get(agent_name, {}))
         return params
     except KeyError:
         raise ValueError(f"Unknown agent type: {agent_name}")

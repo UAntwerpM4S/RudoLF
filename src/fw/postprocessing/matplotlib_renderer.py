@@ -6,6 +6,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
+from matplotlib.path import Path
+from matplotlib.ticker import FuncFormatter
+from shapely.geometry.polygon import orient
 from shapely import Polygon, MultiPolygon
 from fw.postprocessing.ship_episode_data import ShipData
 from fw.postprocessing.metrics_computer import ShipMetrics
@@ -104,10 +107,11 @@ class MatplotlibRenderer:
                     )
                 else:
                     # Add hatched pattern to first subplot
-                    difference_coords = cls.create_hashed_area(ship_env.obstacles, ship_env.overall)
-                    for i, coords in enumerate(difference_coords):
-                        ax_traj.add_patch(patches.Polygon(
-                            coords,
+                    difference_paths = cls.create_hashed_area(ship_env.obstacles, ship_env.overall,
+                                                              getattr(ship_env, "islands", ()))
+                    for i, path in enumerate(difference_paths):
+                        ax_traj.add_patch(patches.PathPatch(
+                            path,
                             facecolor='none',
                             edgecolor='gray',
                             hatch='///',
@@ -141,14 +145,17 @@ class MatplotlibRenderer:
                 ax_ukc    = axes[2][col]
                 ax_vel    = axes[3][col]
                 ax_thrust = axes[4][col]
+                # Towing tank: no titles / x labels on the stacked panels (Marco).
+                titled = getattr(cls._get_ship_env(env, ship_id), "SIGNAL_PLOT_TITLES", True)
 
                 # Cross-track error
                 cls._plot_signal(
                     ax_error, episodes, colors,
                     signal_attr="cross_errors",
+                    titled=titled,
                     title=f"Cross-track error - {ship_id}",
                     ylabel="Cross-track error",
-                    ylim=(0, 45),
+                    ylim=getattr(cls._get_ship_env(env, ship_id), "CROSS_TRACK_PLOT_YLIM", (0, 45)),
                 )
 
                 # Rudder
@@ -158,6 +165,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_ukc, episodes, colors,
                     signal_attr="ukc_measurements",
+                    titled=titled,
                     title=f"UKC - {ship_id}",
                     ylabel="UKC",
                     ylim=(0, 45),
@@ -167,6 +175,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_vel, episodes, colors,
                     signal_attr="velocities",
+                    titled=titled,
                     title=f"Surge velocity - {ship_id}",
                     ylabel="Velocity",
                     ylim=None,
@@ -176,6 +185,7 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_thrust, episodes, colors,
                     signal_attr="thrust_actions",
+                    titled=titled,
                     title=f"Thrust - {ship_id}",
                     ylabel="Thrust",
                     ylim=None,
@@ -216,31 +226,37 @@ class MatplotlibRenderer:
     # ------------------------------------------------------------------
 
     @classmethod
-    def create_hashed_area(cls, obstacles, overall) -> list[np.ndarray]:
+    def create_hashed_area(cls, obstacles, overall, islands=()) -> list[Path]:
         """
-        Return the area between the overall boundary and the navigable
-        polygon (set difference), for hatching.
+        Return the area between the overall boundary and the navigable polygon
+        (set difference, dry islands included), for hatching.
 
         Args:
             obstacles: Sequence of (x, y) coordinates defining the navigable boundary.
             overall: Sequence of (x, y) coordinates defining the outer boundary
                 (e.g., Western Scheldt).
+            islands: Sequences of (x, y) coordinates of dry islands inside the
+                navigable boundary.
 
         Returns:
-            Exterior rings of the difference area, each of shape (N, 2);
-            empty if the difference is empty.
+            One matplotlib Path per polygon of the difference, holes included
+            (e.g. the ring around a closed towing tank); empty if the difference is empty.
         """
 
-        obstacle_poly = Polygon(obstacles)
-        overall_poly = Polygon(overall)
-        difference = overall_poly.difference(obstacle_poly)
+        water_poly = Polygon(obstacles, holes=[np.asarray(island) for island in islands])
+        difference = Polygon(overall).difference(water_poly)
 
         if difference.is_empty:
             return []
 
-        if isinstance(difference, MultiPolygon):
-            return [np.array(poly.exterior.coords) for poly in difference.geoms]
-        return [np.array(difference.exterior.coords)]
+        polygons = difference.geoms if isinstance(difference, MultiPolygon) else [difference]
+        paths = []
+        for poly in polygons:
+            # Exterior counter-clockwise, holes clockwise, so the holes stay unhatched.
+            poly = orient(poly, 1.0)
+            rings = [poly.exterior, *poly.interiors]
+            paths.append(Path.make_compound_path(*(Path(np.asarray(r.coords), closed=True) for r in rings)))
+        return paths
 
     @classmethod
     def _plot_trajectory(cls, ax, episodes, colors, env, ship_id, metrics) -> None:
@@ -269,7 +285,13 @@ class MatplotlibRenderer:
             if hasattr(env, "overall"):
                 ax.add_patch(patches.Polygon(
                     env.overall, closed=True,
-                    edgecolor="brown", facecolor="none", lw=2, label="Western Scheldt",
+                    edgecolor="brown", facecolor="none", lw=2,
+                    label=getattr(env, "OVERALL_CONTOUR_LABEL", "Western Scheldt"),
+                ))
+            for i, island in enumerate(getattr(env, "islands", ())):
+                ax.add_patch(patches.Polygon(
+                    island, closed=True, edgecolor="r", facecolor="lightgray", lw=2,
+                    label="Island" if i == 0 else None,
                 ))
 
             if hasattr(env, "checkpoints"):
@@ -277,7 +299,8 @@ class MatplotlibRenderer:
                 ax.plot(cp_pos[:, 0], cp_pos[:, 1], "g--", alpha=0.5, label="Ideal path")
                 for cp in env.checkpoints:
                     ax.add_patch(plt.Circle(
-                        cp["pos"], radius=10, color="gray", alpha=0.5, fill=True,
+                        cp["pos"], radius=getattr(env, "CHECKPOINT_PLOT_RADIUS", 10),
+                        color="gray", alpha=0.5, fill=True,
                     ))
 
         for i, ep in enumerate(episodes):
@@ -317,6 +340,12 @@ class MatplotlibRenderer:
         )
         ax.set_xlabel("X position")
         ax.set_ylabel("Y position")
+        if env is not None and getattr(env, "PLOT_IN_TANK_FRAME", False):
+            # Towing tank: draw as seen in the tank (and in FastTime / the tank's
+            # software): the framework's y (positive to port) points up and the
+            # axis is labelled in the tank frame, y_tank = -y (positive to starboard).
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _pos: f"{-value + 0.0:g}"))
+            ax.set_ylabel("Y position (tank frame, starboard +)")
         ax.legend(loc="upper left", fontsize=7)
         ax.grid(True)
         ax.axis("equal")
@@ -331,6 +360,7 @@ class MatplotlibRenderer:
         title: str,
         ylabel: str,
         ylim: tuple[float, float] | None = None,
+        titled: bool = True,
     ) -> None:
         """
         Plot a time-series signal per episode, plus the average after
@@ -344,6 +374,8 @@ class MatplotlibRenderer:
             title: Plot title.
             ylabel: Label for the y-axis.
             ylim: Optional tuple specifying y-axis limits.
+            titled: Set the title and x label (False for the towing tank: the
+                y label names the metric and the stacked panels stay readable).
 
         The x-axis is episode progress [0, 100] %; the average is drawn only if
         at least one episode has data.
@@ -367,8 +399,9 @@ class MatplotlibRenderer:
             t_common = cls.COMMON_TIME * 100.0
             ax.plot(t_common, avg, color="black", alpha=0.7, lw=1.5, label="Average")
 
-        ax.set_title(title)
-        ax.set_xlabel("Episode progress [%]")
+        if titled:
+            ax.set_title(title)
+            ax.set_xlabel("Episode progress [%]")
         ax.set_ylabel(ylabel)
         if ylim is not None:
             ax.set_ylim(*ylim)
