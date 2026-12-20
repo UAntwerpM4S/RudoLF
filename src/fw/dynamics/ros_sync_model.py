@@ -84,9 +84,11 @@ class RosSyncModel(DynamicsBase):
     Dynamics of the towing-tank model, driven through RosSyncBridge.
 
     step() sends the rudder angle and propeller rate, waits dt seconds of tank time
-    and reads the body-fixed velocities back; ShipSimulator then takes the position
-    and heading from read_pose(). RosSync reports in the IShip convention, the
-    framework's frame, at model scale (see ros_to_env_pose / ros_to_env_velocity).
+    and reads one message back: its body-fixed velocities are returned and its
+    position and heading are kept for ShipSimulator (last_step_pose()), so pose and
+    velocities of a step come from the same message. RosSync reports in the IShip
+    convention, the framework's frame, at model scale (see ros_to_env_pose /
+    ros_to_env_velocity).
     When the tank takes control back during a step, step() returns at once with
     the last state (see RosSyncBridge.control_ended).
 
@@ -144,6 +146,8 @@ class RosSyncModel(DynamicsBase):
         self.tank_max_rpm = float(tank_max_rpm)
         self.max_propeller_value = float(max_propeller_value)
         self._warned_propeller_clip = False
+        # (x, y, heading) of the message step() last read (last_step_pose()).
+        self._last_step_pose: Optional[Tuple[float, float, float]] = None
 
     def propeller_command(self, thrust: float) -> float:
         """
@@ -188,12 +192,26 @@ class RosSyncModel(DynamicsBase):
             enable_rudder_angle_scaling: Unused: the angle is sent in degrees.
 
         Returns:
-            (u [m/s], v [m/s], r [rad/s]) measured after the step.
+            (u [m/s], v [m/s], r [rad/s]) measured after the step; the same message's
+            pose is kept for last_step_pose().
         """
 
         self.send_commands(rudder_angle, thrust)
         self._engine.math_model.simulateSeconds(dt)
-        return self.read_state()[3:]
+        x, y, heading, u, v, r = self.read_state()
+        self._last_step_pose = (x, y, heading)
+        return u, v, r
+
+    def last_step_pose(self) -> Tuple[float, float, float]:
+        """
+        (x [m], y [m], heading [rad]) of the message the last step() read, so it
+        matches the velocities step() returned; the latest message's pose
+        (read_pose()) before the first step.
+        """
+
+        if self._last_step_pose is None:
+            return self.read_pose()
+        return self._last_step_pose
 
     def send_commands(self, rudder_angle: float, thrust: float) -> None:
         """

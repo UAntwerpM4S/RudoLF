@@ -176,7 +176,8 @@ class ShipSimulator(BaseSimulator):
                 r=s.r,
             )
         elif isinstance(self._dynamics, RosSyncModel):
-            x, y, heading = self._dynamics.read_pose()
+            # Pose of the same message as the velocities step() returned.
+            x, y, heading = self._dynamics.last_step_pose()
             s = self._state
             self._state = VesselState(terminated=s.terminated, truncated=s.truncated,
                                       x=x, y=y, heading=heading, u=s.u, v=s.v, r=s.r)

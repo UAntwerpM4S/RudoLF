@@ -1750,3 +1750,82 @@ def test_max_propeller_value_must_be_in_0_1(cap):
 
     with pytest.raises(ValueError, match="max_propeller_value"):
         RosSyncModel(None, None, rudder_sign=-1.0, n_max_rpm=1700.0, tank_max_rpm=1700.0, max_propeller_value=cap)
+
+
+class _AdvancingEngine:
+    """
+    Fake RosSync engine whose latest message changes on every read, as when the
+    tank's message handler replaces it between two reads. Message k: x = k,
+    y = -k, heading 0 deg, u = k, v = 0, yaw rate 0.
+    """
+
+    class _Control:
+        """
+        Fake rudder/propeller control that ignores commands.
+        """
+
+        def setDesiredAngle(self, _value):
+            """
+            Ignore the rudder command.
+            """
+
+        def setDesiredRPS(self, _value):
+            """
+            Ignore the propeller command.
+            """
+
+    def __init__(self):
+        """
+        No messages read yet; one control of each kind; simulateSeconds is a no-op.
+        """
+
+        self.reads = 0
+        controls = [self._Control()]
+        self.ship_interface = type("Ship", (), {"getRudderControls": lambda _s: controls,
+                                                 "getPropellerControls": lambda _s: controls})()
+        self.math_model = type("MathModel", (), {"simulateSeconds": lambda _s, _dt: None})()
+
+    def latest_sample(self):
+        """
+        Message k = number of reads so far (a new one on every read).
+        """
+
+        self.reads += 1
+        k = float(self.reads)
+        return ros_sync_bridge.RosSyncSample(k, k, -k, 0.0, k, 0.0, 0.0)
+
+
+def test_step_pose_and_velocities_come_from_one_message():
+    """
+    step() reads one message: the pose ShipSimulator takes (last_step_pose) is
+    that message's, even when a newer message has arrived since (read_pose).
+    """
+
+    engine = _AdvancingEngine()
+    model = _model(engine)
+    u, v, r = model.step(None, 0.0, 0.5, 0.1)
+    assert (u, v, r) == (1.0, 0.0, 0.0)                       # message 1
+    assert model.last_step_pose() == (1.0, -1.0, 0.0)         # message 1 as well
+    assert model.read_pose()[:2] == (2.0, -2.0)               # the latest message has moved on
+    assert model.last_step_pose() == (1.0, -1.0, 0.0)
+
+
+def test_ship_simulator_takes_the_pose_of_the_step_s_message():
+    """
+    After a ShipSimulator step with Model.ROS_SYNC, position and velocities in the
+    state come from the same RosSync message (the last sub-step's).
+    """
+
+    from fw.simulators.ship_simulator import ShipSimulator
+    from fw.ships.vessel_state import VesselState
+
+    engine = _AdvancingEngine()
+    model = _model(engine)
+    sim = ShipSimulator(create_ship(ShipModel.B01).specifications, model, 0.5)
+    sim.reset(VesselState(terminated=False, truncated=False, x=0.0, y=0.0, heading=0.0, u=0.0, v=0.0, r=0.0))
+    sim.step(np.array([0.0, 0.0], dtype=np.float32))
+    sub_steps = sim._n_sub_steps + (1 if sim._dt_remainder > 0.0 else 0)
+    # One message per sub-step and no extra read for the pose: the pose is the
+    # last sub-step's message (k = sub_steps: x = k, y = -k).
+    assert engine.reads == sub_steps
+    assert (sim.state.x, sim.state.y) == (float(sub_steps), -float(sub_steps))
