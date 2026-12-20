@@ -3,11 +3,10 @@ Base environment for collision avoidance scenarios: scenario construction,
 entity advancement along checkpoints and collision detection. Subclasses add
 observations (e.g. polar rangefinder, replanner) and reward shaping.
 
-Class hierarchy:
-    PySimBaseEnv (path following; independent of PySimEnv, not kept in sync)
-      -> PySimColavBaseEnv (scenario + entity management)
-          -> PySimColavPolarEnv (rangefinder approach)
-          -> PySimColavPlannerEnv (replanner approach)
+Class hierarchy (towing tank):
+    PySimTowingTankEnv (path following in the tank)
+      -> PySimTowingTankColavBaseEnv (scenario + entity management)
+          -> PySimTowingTankMultiAgentEnv (polar rangefinder approach)
 """
 
 import math
@@ -26,7 +25,6 @@ from shapely.geometry import Point
 from typing import Optional, Tuple, Dict
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
-from fw.environments.py_sim_base_env import PySimBaseEnv
 from fw.collision_avoidance.scenario_builder import ScenarioBuilder
 from fw.collision_avoidance.towing_tank_scenario_classifier import ScenarioClassifier
 
@@ -58,7 +56,7 @@ EPSILON = 1e-9
 
 class PySimTowingTankColavBaseEnv(PySimTowingTankEnv):
     """
-    Base collision avoidance environment. Extends PySimBaseEnv with scenario
+    Base collision avoidance environment. Extends PySimTowingTankEnv with scenario
     generation (obstacles, TS encounters), entity advancement along checkpoints,
     bank and entity collision detection, scenario classification with COLREG
     tracking, and CRI (Collision Risk Index) computation.
@@ -98,8 +96,8 @@ class PySimTowingTankColavBaseEnv(PySimTowingTankEnv):
             overall_contour: Optional[str] = None,
             depth_contour: Optional[str] = None,
             trajectory: Optional[str] = None,
-            dynamics_model: Optional[Model] = Model.FOSSEN,
-            ship_model: Optional[ShipModel] = ShipModel.MYZAKO_DEFAULT,
+            dynamics_model: Optional[Model] = Model.UGENT_B01_SURROGATE,
+            ship_model: Optional[ShipModel] = ShipModel.B01,
             wind: bool = False,
             current: bool = False,
             minimal_path_render: bool = False,

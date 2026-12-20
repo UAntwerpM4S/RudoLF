@@ -90,7 +90,8 @@ def test_tank_spawn_rules_come_from_the_env():
     from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 
     trajectory, start, target = TOWING_TANK_ROUTES["bell"]
-    env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+    env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
+                                       ugent_b01_surrogate_config={"ukc_percent": 379},
                                        start_pos=np.array(start), target_pos=np.array(target),
                                        trajectory=trajectory, **_TANK_FILES)
     assert (env.dynamic_spawn_skip_first_segments, env.dynamic_spawn_skip_last_segments) == (10, 0)
@@ -115,22 +116,10 @@ def test_western_scheldt_colav_uses_main_s_classifier():
 
 def test_tank_dynamics_models():
     """
-    The tank supports Fossen, Nomoto, the B01 surrogate and ROS_SYNC only.
+    The tank supports the model-scale B01 surrogate and the real tank (ROS_SYNC) only.
     """
 
-    assert TANK_DYNAMICS_MODELS == {Model.FOSSEN, Model.NOMOTO, Model.UGENT_B01_SURROGATE, Model.ROS_SYNC}
-
-
-@pytest.mark.parametrize("model", [Model.FOSSEN, Model.NOMOTO])
-def test_fossen_and_nomoto_run_in_the_tank(model):
-    """
-    Fossen and Nomoto (full-scale hull coefficients) build and step in the tank.
-    """
-
-    env = _bell_env(dynamics_model=model, ship_model=ShipModel.MYZAKO_37, ugent_b01_surrogate_config={})
-    env.reset(seed=0)
-    obs, *_ = env.step(np.zeros(env.action_space.shape, dtype=np.float32))
-    assert np.all(np.isfinite(obs))
+    assert TANK_DYNAMICS_MODELS == {Model.UGENT_B01_SURROGATE, Model.ROS_SYNC}
 
 
 def test_b01_runs_in_the_tank():
@@ -144,14 +133,40 @@ def test_b01_runs_in_the_tank():
     assert np.all(np.isfinite(obs))
 
 
-@pytest.mark.parametrize("model", [Model.UANTWERP, Model.UGENT_SURROGATE])
-def test_full_scale_surrogates_are_refused_in_the_tank(model):
+@pytest.mark.parametrize("model", [Model.FOSSEN, Model.FOSSEN_SWAY_FLIP, Model.NOMOTO, Model.UANTWERP,
+                                   Model.UGENT_SURROGATE, Model.FH_TABULAR])
+def test_full_scale_dynamics_models_are_refused_in_the_tank(model):
     """
-    UAntwerp and UGent (Tripoli) are Western Scheldt models.
+    Fossen, Nomoto, UAntwerp, UGent (Tripoli) and FH are full-scale models: refused
+    in the model-scale towing tank, also with the B01 ship.
     """
 
     with pytest.raises(ValueError, match="supports"):
-        _bell_env(dynamics_model=model, ship_model=ShipModel.MYZAKO_37)
+        _bell_env(dynamics_model=model)
+
+
+@pytest.mark.parametrize("ship", [ShipModel.MYZAKO_37, ShipModel.TRIPOLI_38])
+def test_full_scale_ships_are_refused_in_the_tank(ship):
+    """
+    The towing tank is model scale: full-scale ship presets are refused.
+    """
+
+    with pytest.raises(ValueError, match="full-scale"):
+        _bell_env(ship_model=ship)
+
+
+def test_tank_defaults_are_model_scale():
+    """
+    Without dynamics/ship arguments the tank envs use the B01 surrogate and ship.
+    """
+
+    from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
+
+    trajectory, start, target = TOWING_TANK_ROUTES["bell"]
+    for cls in (PySimTowingTankEnv, PySimTowingTankMultiAgentEnv):
+        env = cls(trajectory=trajectory, start_pos=np.array(start), target_pos=np.array(target),
+                  ugent_b01_surrogate_config={"ukc_percent": 379}, **_TANK_FILES)
+        assert (env.dynamics_model, env.ship_model) == (Model.UGENT_B01_SURROGATE, ShipModel.B01)
 
 
 @pytest.mark.parametrize("flags", [dict(wind=True), dict(current=True)])
@@ -171,7 +186,7 @@ def test_tank_wrapper_refuses_wind_current_settings():
 
     config = get_config_parameters()
     config["wind_current"] = dict(config["wind_current"], observe_wind="actual", wind="random")
-    with pytest.raises(ValueError, match="does not support wind and current"):
+    with pytest.raises(ValueError, match="towing tank\\) does not use wind and current"):
         env_factory.PySimTowingTankEnvironment(env_factory.py_sim_env_towingtank_name,
                                                env_factory.build_towing_tank_config(config))
 
@@ -291,7 +306,7 @@ def test_tank_multi_agent_env_builds_from_config():
     config carries no legacy wind/current keys.
     """
 
-    config = dict(get_config_parameters(), dynamics_model=Model.FOSSEN)
+    config = dict(get_config_parameters(), dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01)
     env_cfg = env_factory.build_towing_tank_multiagent_config(config)
     assert "wind" not in env_cfg and "current" not in env_cfg
     wrapper = env_factory.build_default_environment(env_factory.py_sim_towingtank_multiagent_name, config)
@@ -305,7 +320,7 @@ def test_pipeline_builds_a_tank_multi_agent_block(tmp_path):
     """
 
     block = load_pipeline_spec(_spec(tmp_path, env_type="PySimTowingTankMultiAgentEnv",
-                                     profile="default_profile")).blocks[0]
+                                     profile="ugent_b01_surrogate_profile")).blocks[0]
     cfg = pipeline_env.block_framework_config(block, pipeline_env.resolve_block_profile(block))
     _, name = pipeline_env.build_block_environment(block, cfg)
     assert name == env_factory.py_sim_towingtank_multiagent_name
@@ -322,7 +337,7 @@ def test_main_pipeline_refuses_the_tank_multi_agent_env(tmp_path):
     from pathlib import Path
 
     src = Path(env_factory.__file__).resolve().parents[2]
-    spec = _spec(tmp_path, env_type="PySimTowingTankMultiAgentEnv", profile="default_profile")
+    spec = _spec(tmp_path, env_type="PySimTowingTankMultiAgentEnv", profile="ugent_b01_surrogate_profile")
     before = {p for d in ("logs", "run_archives") for p in (src / d).glob("spec_*")}
     result = subprocess.run([sys.executable, "-m", "fw.main_pipeline", "--spec", spec], cwd=src,
                             capture_output=True, text=True, timeout=300,
@@ -360,7 +375,7 @@ def test_tank_multi_agent_checkpoint_with_frozen_slot_reloads(tmp_path, monkeypa
     from fw.policies.ppo_policy import PPOPolicy
     from fw.scheduling import agent_manager as am
 
-    config = dict(get_config_parameters(), dynamics_model=Model.FOSSEN)
+    config = dict(get_config_parameters(), dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01)
     env = env_factory.build_default_environment(env_factory.py_sim_towingtank_multiagent_name, config).gym_env
     path_policy = tmp_path / "path_following.zip"
     PPOPolicy(env.path_following_obs_dim, 2, "cpu").save(str(path_policy))
@@ -368,7 +383,7 @@ def test_tank_multi_agent_checkpoint_with_frozen_slot_reloads(tmp_path, monkeypa
 
     hp = dict(get_hyperparameters(MULTI_POLICY_SINGLE_NAME, env_name="PySimTowingTankMultiAgentEnv"),
               model_dir=str(tmp_path / "models"))
-    agent = am.AgentManager(MULTI_POLICY_SINGLE_NAME, ProfileRegistry.get("default_profile"),
+    agent = am.AgentManager(MULTI_POLICY_SINGLE_NAME, ProfileRegistry.get("ugent_b01_surrogate_profile"),
                             hp)._build_multi_policy_single_agent(env)
     assert 0 in agent.frozen_pids
     assert agent.policies[0].input_dim == env.path_following_obs_dim < agent.policy_obs_dim
@@ -394,3 +409,110 @@ def test_western_scheldt_multi_policy_load_keeps_main_s_size_check(tmp_path):
     agent = SimpleNamespace(env=SimpleNamespace(), policy_obs_dim=20, output_dim=2)
     with pytest.raises(ValueError, match="observation/action size"):
         MultiPolicySingleAgent._require_slot_policy_dims(agent, PPOPolicy(11, 2, "cpu"), "narrow")
+
+
+# ---- Second review follow-ups -----------------------------------------------------
+
+def test_reward_evaluation_refuses_the_tank_colav_env():
+    """
+    evaluate_reward does not support the tank COLAV env (it needs MPSA with the
+    frozen slot); the single-agent tank env is still supported.
+    """
+
+    from fw.scheduling.trainer import Trainer
+
+    config = dict(get_config_parameters(), dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01)
+    for build in (lambda name: Trainer._build_eval_config(name, config, "default", None),
+                  lambda name: Trainer._build_eval_environment(name, {})):
+        with pytest.raises(ValueError, match="reward evaluation does not support it"):
+            build("PySimTowingTankMultiAgentEnv")
+    cfg = Trainer._build_eval_config("PySimTowingTankEnv", config, "default", None)
+    assert cfg["trajectory"] == TOWING_TANK_ROUTES["bell"][0]
+
+
+def test_ros_sync_block_may_override_and_log_the_b01_config(tmp_path):
+    """
+    An FhRosSyncEnv block may set ugent_b01_surrogate_config (n_max_rpm) and the
+    run record logs it; other non-B01 blocks are still refused.
+    """
+
+    spec = _spec(tmp_path, env_type="FhRosSyncEnv", profile="b01_towing_tank_rossync_profile", action="visualize",
+                 ugent_b01_surrogate_config={"n_max_rpm": 1650})
+    block = load_pipeline_spec(spec).blocks[0]
+    cfg = pipeline_env.block_framework_config(block, pipeline_env.resolve_block_profile(block))
+    described = pipeline_env.describe_block_config(block, cfg)
+    assert described["ugent_b01_surrogate_config"]["n_max_rpm"] == 1650
+    assert "ros_sync_config" in described and "towing_tank_config" in described
+    with pytest.raises(PipelineSpecError, match="only read by dynamics model ROS_SYNC or UGENT_B01_SURROGATE"):
+        load_pipeline_spec(_spec(tmp_path, env_type="PySimEnv", profile="ugent_surrogate_profile",
+                                 ugent_b01_surrogate_config={"n_max_rpm": 1650}))
+
+
+def test_pipeline_checks_the_tank_route_at_load(tmp_path):
+    """
+    An unknown route is refused when the spec loads, and so is a route that cannot
+    be sailed in the tank on an FhRosSyncEnv block.
+    """
+
+    with pytest.raises(PipelineSpecError, match="unknown route"):
+        load_pipeline_spec(_spec(tmp_path, towing_tank_config={"route": "belll"}))
+    with pytest.raises(PipelineSpecError, match="cannot be sailed in the towing tank"):
+        load_pipeline_spec(_spec(tmp_path, env_type="FhRosSyncEnv", profile="b01_towing_tank_rossync_profile",
+                                 action="visualize", towing_tank_config={"route": "training"}))
+    load_pipeline_spec(_spec(tmp_path, towing_tank_config={"route": "training"}))    # simulation: fine
+
+
+def _render_one_episode(env, tmp_path):
+    """
+    Render a short synthetic episode of *env* with MatplotlibRenderer.
+    """
+
+    import matplotlib.pyplot as plt
+    from fw.postprocessing.matplotlib_renderer import MatplotlibRenderer
+    from fw.postprocessing.metrics_computer import MetricsComputer
+    from fw.postprocessing.ship_episode_data import ShipEpisodeData
+
+    n = 20
+    start = np.asarray(env.checkpoints[0]["pos"], dtype=float)
+    episode = ShipEpisodeData(ship_id="ship", episode=0, path=start + np.outer(np.arange(n), [1.0, 0.0]),
+                              cross_errors=np.zeros(n), rudder_actions=np.zeros(n), rudder_changes=np.zeros(n),
+                              thrust_actions=np.zeros(n), thrust_changes=np.zeros(n), heading_errors=np.zeros(n),
+                              velocities=np.ones(n), ukc_measurements=np.ones(n), reward=0.0)
+    data = {"ship": [episode]}
+    metrics = {"ship": MetricsComputer._compute_ship("ship", [episode])}
+    MatplotlibRenderer.render(data, metrics, env, save_path=str(tmp_path / "image.png"), show_plots=False)
+    plt.close("all")
+
+
+def test_western_scheldt_hatching_uses_main_s_code(monkeypatch, tmp_path):
+    """
+    Western Scheldt trajectory plots draw the hatched area with main's
+    create_hashed_area; only the towing tank uses create_hatched_area_paths.
+    """
+
+    from fw.environments.py_sim_env import PySimEnv
+    from fw.postprocessing.matplotlib_renderer import MatplotlibRenderer
+
+    calls = []
+    for name in ("create_hashed_area", "create_hatched_area_paths"):
+        original = getattr(MatplotlibRenderer, name).__func__
+        monkeypatch.setattr(MatplotlibRenderer, name, classmethod(
+            lambda cls, *a, _n=name, _f=original, **k: calls.append(_n) or _f(cls, *a, **k)))
+    _render_one_episode(PySimEnv(), tmp_path)
+    assert calls == ["create_hashed_area"]
+    calls.clear()
+    _render_one_episode(_bell_env(), tmp_path)
+    assert calls == ["create_hatched_area_paths"]
+
+
+def test_surrogate_config_check_uses_config_py_model_when_profile_has_none(tmp_path):
+    """
+    A block whose profile sets no dynamics model (default_profile) is checked
+    against config.py's model: a surrogate config for another model gives a
+    PipelineSpecError, not an AttributeError.
+    """
+
+    config_model = get_config_parameters()["dynamics_model"]
+    with pytest.raises(PipelineSpecError, match=f"but this block uses {config_model.name}"):
+        load_pipeline_spec(_spec(tmp_path, env_type="PySimEnv", profile="default_profile",
+                                 ugent_b01_surrogate_config={"n_max_rpm": 1650}))

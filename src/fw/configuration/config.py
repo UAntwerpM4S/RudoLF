@@ -191,7 +191,9 @@ TOWING_TANK_HYPERPARAMETER_OVERRIDES = {
 
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
-    # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander".
+    # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander"; towing tank:
+    # "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv"
+    # (see 'towing_tank_config' below).
     'env_type': ["PySimEnv"],
     'profile': "default_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"

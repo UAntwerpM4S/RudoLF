@@ -26,7 +26,8 @@ from fw.scheduling.run_spec import PipelineBlock, PipelineSpec, StopConditionSpe
 from fw.configuration.wind_current import EXAMPLE as WIND_CURRENT_EXAMPLE, LEGACY_KEYS as WIND_CURRENT_LEGACY_KEYS
 from fw.configuration.wind_current import check_partial_config as check_wind_current_config
 from fw.configuration.env_factory import (resolve_environment_name, EnvironmentRegistryError,
-                                          require_ros_sync_visualize_only)
+                                          require_ros_sync_visualize_only, ros_sync_env_name)
+from fw.common.default_positions import TOWING_TANK_ROUTES, TOWING_TANK_TANK_ROUTES, TOWING_TANK_DEFAULT_ROUTE
 from fw.dynamics.ros_sync_model import ROS_SYNC_MODEL_KEYS, ROS_SYNC_MODEL_OPTIONAL_KEYS
 from fw.simulators.ros_sync_bridge import ROS_SYNC_BRIDGE_KEYS
 
@@ -336,6 +337,9 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
     If the block's profile cannot be resolved, the rest is left to the block
     itself (as PipelineScheduler._preflight does).
 
+    Also checks a block's towing_tank_config route, and that an FhRosSyncEnv
+    block's route can be sailed in the tank (TOWING_TANK_TANK_ROUTES).
+
     Raises:
         PipelineSpecError: For any of these problems.
     """
@@ -350,11 +354,22 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
         except ValueError as exc:
             raise PipelineSpecError(f"{where} ('{block.name}'): ua_surrogate_config: {exc}") from exc
 
+    route = block.config_overrides.get("towing_tank_config", {}).get("route")
+    if route is not None and route not in TOWING_TANK_ROUTES:
+        raise PipelineSpecError(f"{where} ('{block.name}'): towing_tank_config: unknown route {route!r}; "
+                                f"valid: {sorted(TOWING_TANK_ROUTES)}.")
+
     try:
         profile = pipeline_env.resolve_block_profile(block)
         framework_config = pipeline_env.block_framework_config(block, profile)
     except Exception:
         return
+
+    if resolve_environment_name(block.env_type) == ros_sync_env_name:
+        tank_route = (framework_config.get("towing_tank_config") or {}).get("route", TOWING_TANK_DEFAULT_ROUTE)
+        if tank_route not in TOWING_TANK_TANK_ROUTES:
+            raise PipelineSpecError(f"{where} ('{block.name}'): towing_tank_config route {tank_route!r} cannot be "
+                                    f"sailed in the towing tank; use one of {list(TOWING_TANK_TANK_ROUTES)}.")
 
     if ("fh_scenario" in block.config_overrides.get("wind_current", {})
             and framework_config.get("dynamics_model") != Model.FH_TABULAR):

@@ -16,23 +16,17 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
 from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
-from fw.ships.ship_factory import (create_ship, require_full_scale_ship, require_hull_coefficients, ShipModel,
-                                   MODEL_SCALE_SHIP_MODELS)
+from fw.ships.ship_factory import create_ship, ShipModel, MODEL_SCALE_SHIP_MODELS
 from fw.ships.vessel_state import VesselState
 from fw.environments.base_env import BaseEnv
 from fw.reward.reward import Reward
 
-from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
-from fw.dynamics.fh_tabular_model import FhTabularModel
 from fw.dynamics.ros_sync_model import RosSyncModel, ros_sync_model_kwargs
 from fw.dynamics.ugent_b01_surrogate import DEFAULT_N_MAX_RPM
 from fw.simulators.ros_sync_bridge import RosSyncBridge
 from fw.simulators.ship_simulator import ShipSimulator
-from fw.dynamics.ugent_surrogate import UGentSurrogate
 from fw.dynamics.ugent_b01_surrogate import UGentB01Surrogate
 from fw.dynamics.dynamics_model import Model
-from fw.dynamics.fossen import Fossen
-from fw.dynamics.nomoto import Nomoto
 
 logger = logging.getLogger(__name__)
 
@@ -234,10 +228,11 @@ def circle_crossings(polyline: np.ndarray, arc: np.ndarray, centre: np.ndarray,
 
 
 
-TANK_DYNAMICS_MODELS = frozenset({Model.FOSSEN, Model.NOMOTO, Model.UGENT_B01_SURROGATE, Model.ROS_SYNC})
+TANK_DYNAMICS_MODELS = frozenset({Model.UGENT_B01_SURROGATE, Model.ROS_SYNC})
 """
-Dynamics models the towing-tank envs support. UAntwerp, UGent (Tripoli) and FH tabular
-are full-scale Western Scheldt models and are refused.
+Dynamics models the towing-tank envs support: the model-scale UGent B01 surrogate
+and the real towing tank. The full-scale models (Fossen, Nomoto, UAntwerp, UGent
+Tripoli, FH tabular) are refused.
 """
 
 
@@ -246,9 +241,9 @@ class PySimTowingTankEnv(BaseEnv):
     Ship navigation environment in the towing tank (model scale, FH database
     geometry: walls as banks, the lock as a dry island).
 
-    Supports TANK_DYNAMICS_MODELS: Fossen, Nomoto, the UGent B01 surrogate and the
-    real towing tank (Model.ROS_SYNC); UAntwerp, UGent (Tripoli) and FH tabular are
-    refused, and so are wind and current. Model.ROS_SYNC drives the towing tank through a
+    Supports TANK_DYNAMICS_MODELS: the UGent B01 surrogate and the real towing tank
+    (Model.ROS_SYNC), with a model-scale ship (MODEL_SCALE_SHIP_MODELS); full-scale
+    dynamics models and ships are refused, and so are wind and current. Model.ROS_SYNC drives the towing tank through a
     RosSyncBridge, also stored as self._fh_sim: the tank cannot rewind, so every
     episode is one control period of the tank and starts from its actual state; the
     episode is truncated when the tank takes control back, and terminated when the
@@ -259,8 +254,8 @@ class PySimTowingTankEnv(BaseEnv):
 
     SUPPORTS_MODEL_SCALE_SHIPS: bool = True
     """
-    False: the env runs require_full_scale_ship at construction. That check is
-    disabled and accepts every preset, also ShipModel.B01.
+    The towing tank is model scale: it accepts only MODEL_SCALE_SHIP_MODELS
+    (the full-scale envs set this False and refuse them).
     """
 
     OVERALL_CONTOUR_LABEL: str = "Overall contour"
@@ -303,8 +298,8 @@ class PySimTowingTankEnv(BaseEnv):
             overall_contour: Optional[str] = None,
             depth_contour: Optional[str] = None,
             trajectory: Optional[str] = None,
-            dynamics_model: Optional[Model] = Model.FOSSEN,
-            ship_model: Optional[ShipModel] = ShipModel.MYZAKO_DEFAULT,
+            dynamics_model: Optional[Model] = Model.UGENT_B01_SURROGATE,
+            ship_model: Optional[ShipModel] = ShipModel.B01,
             wind: bool = False,
             current: bool = False,
             ua_surrogate_config: Optional[Dict] = None,
@@ -315,7 +310,7 @@ class PySimTowingTankEnv(BaseEnv):
             #Reward configuration
             reward_name: str = "default",
             reward_weights: Optional[Dict[str, float]] = None,
-            # FH Simulator configuration (only used when dynamics_model == Model.FH_TABULAR)
+            # Kept for the shared env interface (record-keeping only)
             scenario: Optional[str] = "DDShip_scenario1_nowindnocurrent",
             fh_bridge: Optional[object] = None,
             # Towing tank configuration (only used when dynamics_model == Model.ROS_SYNC)
@@ -335,21 +330,19 @@ class PySimTowingTankEnv(BaseEnv):
             overall_contour, depth_contour, trajectory: Map CSV file names (defaults:
                 env_Sche_no_scale.csv, env_Sche_250cm_no_scale.csv,
                 trajectory_points_no_scale.csv).
-            dynamics_model: Dynamics model; Model.FH_TABULAR uses the FH Simulator.
-            ship_model: Ship model (must be full scale).
-            wind: Enable wind effects.
-            current: Enable current effects.
-            ua_surrogate_config: Model.UANTWERP configuration, e.g.
-                {"preset": "tripoli_confined"} (see fw.surrogate.presets).
-            ugent_surrogate_config: UGent surrogate configuration, e.g. {"ukc_percent": 363}.
-            ugent_b01_surrogate_config: UGent B01 configuration, e.g. {"ukc_percent": 379}.
+            dynamics_model: Model.UGENT_B01_SURROGATE (simulation) or Model.ROS_SYNC
+                (the real towing tank); others are refused (TANK_DYNAMICS_MODELS).
+            ship_model: Ship model; must be model scale (MODEL_SCALE_SHIP_MODELS).
+            wind, current: Must be False (not used in the towing tank).
+            ua_surrogate_config, ugent_surrogate_config: Ignored (shared env interface).
+            ugent_b01_surrogate_config: UGent B01 configuration, e.g. {"ukc_percent": 379};
+                with Model.ROS_SYNC only its "n_max_rpm" is read.
             enable_bank_collision_check: Terminate on bank collision.
             enable_ukc_check: Terminate on insufficient UKC.
             reward_name: Reward profile name.
             reward_weights: Optional per-component reward weights.
-            scenario: FH scenario name, stored for record-keeping only.
-            fh_bridge: FH engine bridge, required for Model.FH_TABULAR (FH bridge) and
-                Model.ROS_SYNC (RosSyncBridge), ignored otherwise.
+            scenario: Scenario name, stored for record-keeping only.
+            fh_bridge: RosSyncBridge, required for Model.ROS_SYNC, ignored otherwise.
             ros_sync_config: Model.ROS_SYNC configuration: "rudder_sign",
                 "tank_max_rpm" and optionally "max_propeller_value" (see
                 RosSyncModel); the connection keys are used by the RosSyncBridge's
@@ -358,12 +351,26 @@ class PySimTowingTankEnv(BaseEnv):
                 increasing. Sets the observation size. Default: OBSERVATION_CIRCLE_RADII_M.
 
         Raises:
-            RuntimeError: Model.FH_TABULAR or Model.ROS_SYNC without fh_bridge.
-            TypeError: A RosSyncBridge with Model.FH_TABULAR, or another bridge with Model.ROS_SYNC.
-            ValueError: Model.ROS_SYNC with a full-scale ship.
+            ValueError: A dynamics model outside TANK_DYNAMICS_MODELS, a full-scale ship,
+                or wind/current enabled.
+            RuntimeError: Model.ROS_SYNC without fh_bridge.
+            TypeError: Model.ROS_SYNC with a bridge other than a RosSyncBridge.
         """
 
-        # FH bridge check first, so a missing bridge fails before expensive setup.
+        dynamics_model = dynamics_model if dynamics_model is not None else Model.UGENT_B01_SURROGATE
+        ship_model = ship_model if ship_model is not None else ShipModel.B01
+        if dynamics_model not in TANK_DYNAMICS_MODELS:
+            raise ValueError(f"{type(self).__name__} supports "
+                             f"{sorted(m.name for m in TANK_DYNAMICS_MODELS)}, got {dynamics_model}.")
+        if ship_model not in MODEL_SCALE_SHIP_MODELS:
+            raise ValueError(f"{type(self).__name__} is model scale (towing tank); got the full-scale "
+                             f"ShipModel {ship_model}. Use one of "
+                             f"{sorted(m.name for m in MODEL_SCALE_SHIP_MODELS)}.")
+        if wind or current:
+            raise ValueError(f"{type(self).__name__}: wind and current are not used in the towing tank "
+                             f"(got wind={wind}, current={current}).")
+
+        # Bridge check before expensive setup.
         self._fh_sim = None
         if dynamics_model == Model.ROS_SYNC:
             if fh_bridge is None:
@@ -372,31 +379,7 @@ class PySimTowingTankEnv(BaseEnv):
             if not isinstance(fh_bridge, RosSyncBridge):
                 raise TypeError(f"Model.ROS_SYNC requires a RosSyncBridge as `fh_bridge`, "
                                 f"got {type(fh_bridge).__name__}.")
-            if ship_model not in MODEL_SCALE_SHIP_MODELS:
-                raise ValueError(f"Model.ROS_SYNC drives the model-scale towing tank; got the "
-                                 f"full-scale ShipModel {ship_model}.")
             self._fh_sim = fh_bridge
-        elif dynamics_model == Model.FH_TABULAR:
-            if isinstance(fh_bridge, RosSyncBridge):
-                raise TypeError("A RosSyncBridge (towing tank) needs Model.ROS_SYNC, not Model.FH_TABULAR.")
-            if fh_bridge is None:
-                raise RuntimeError(
-                    "Model.FH_TABULAR requires an externally constructed FH engine "
-                    "bridge passed via `fh_bridge`. Construct one via "
-                    "fw.simulators.fh_sim_bridge.FhSimBridge(...) (local math model) "
-                    "or fw.simulators.sync_sim_bridge.SimSyncBridge(...) (realtime "
-                    "simSync connection) before creating PySimEnv, or use a "
-                    "non-FH_TABULAR dynamics_model for pure-Python simulation "
-                    "without external dependencies."
-                )
-            self._fh_sim = fh_bridge
-
-        if dynamics_model not in TANK_DYNAMICS_MODELS:
-            raise ValueError(f"{type(self).__name__} supports "
-                             f"{sorted(m.name for m in TANK_DYNAMICS_MODELS)}, got {dynamics_model}.")
-        if wind or current:
-            raise ValueError(f"{type(self).__name__}: wind and current are not used in the towing tank "
-                             f"(got wind={wind}, current={current}).")
 
         super().__init__(render_mode)
 
@@ -408,14 +391,12 @@ class PySimTowingTankEnv(BaseEnv):
         self.depth_contour = depth_contour if depth_contour is not None else "env_Sche_250cm_no_scale.csv"
         self.trajectory = trajectory if trajectory is not None else "trajectory_points_no_scale.csv"
         self.observation_circle_radii = self._validated_circle_radii(observation_circle_radii)
-        self.ship_model: ShipModel = ship_model if ship_model is not None else ShipModel.MYZAKO_DEFAULT
-        if not self.SUPPORTS_MODEL_SCALE_SHIPS:
-            require_full_scale_ship(self.ship_model, type(self).__name__)
+        self.ship_model: ShipModel = ship_model
         self.enable_bank_collision_check = bool(enable_bank_collision_check)
         self.enable_ukc_check = bool(enable_ukc_check)
         self.max_steps = int(max_steps)
         self.time_step = float(time_step)
-        self.dynamics_model: Model = dynamics_model if dynamics_model is not None else Model.FOSSEN
+        self.dynamics_model: Model = dynamics_model
         self.scenario = scenario
         self.ros_sync_config = dict(ros_sync_config) if ros_sync_config is not None else {}
         self.verbose = bool(verbose) if verbose is not None else False
@@ -585,16 +566,10 @@ class PySimTowingTankEnv(BaseEnv):
 
         Raises:
             ValueError: Ship model not supported by the selected dynamics model.
-            RuntimeError: Unknown dynamics model, or FH_TABULAR without a bridge.
+            RuntimeError: Unknown dynamics model, or ROS_SYNC without a bridge.
         """
 
-        if self.dynamics_model == Model.FOSSEN:
-            require_hull_coefficients(self.ship_model, f"{type(self).__name__} with Model.FOSSEN")
-            self.dynamics = Fossen(self.ship.specifications)
-        elif self.dynamics_model == Model.NOMOTO:
-            require_hull_coefficients(self.ship_model, f"{type(self).__name__} with Model.NOMOTO")
-            self.dynamics = Nomoto(self.ship.specifications)
-        elif self.dynamics_model == Model.UGENT_B01_SURROGATE:
+        if self.dynamics_model == Model.UGENT_B01_SURROGATE:
             # The B01 coefficients are identified for the model-scale B01 only.
             if self.ship_model != ShipModel.B01:
                 raise ValueError(
@@ -640,7 +615,7 @@ class PySimTowingTankEnv(BaseEnv):
     @property
     def fh_sim(self):
         """
-        The bridge passed as `fh_bridge` (Model.FH_TABULAR or Model.ROS_SYNC), else None.
+        The RosSyncBridge passed as `fh_bridge` (Model.ROS_SYNC), else None.
         """
 
         return self._fh_sim
@@ -1019,17 +994,12 @@ class PySimTowingTankEnv(BaseEnv):
         """
         Under-keel clearance [m] at `pos`.
 
-        From the FH Simulator (pos ignored) or the UA/UGent surrogates; 0.0 for models
-        without UKC (also the towing tank, Model.ROS_SYNC).
+        From the UGent B01 surrogate; 0.0 for the towing tank (Model.ROS_SYNC, no UKC).
         """
 
-        if self._fh_sim is not None and self.dynamics_model == Model.FH_TABULAR:
-            # noinspection PyUnresolvedReferences
-            return self._fh_sim.ship_interface.getKeelClearance()
-        elif isinstance(self.dynamics, (UAntwerpSurrogate, UGentSurrogate, UGentB01Surrogate)):
+        if isinstance(self.dynamics, UGentB01Surrogate):
             return self.dynamics.get_ukc(pos)
-        else:
-            return 0.0
+        return 0.0
 
     def ray_cast_distance(
             self,
@@ -1165,14 +1135,9 @@ class PySimTowingTankEnv(BaseEnv):
 
     def _has_enough_keel_clearance(self, depth_threshold: float = 0.5) -> bool:
         """
-        True if the FH Simulator reports keel clearance >= depth_threshold [m].
-
-        Always True for the Python dynamics models and the towing tank (no check).
+        Keel-clearance check of the shared env interface: always True in the towing
+        tank (the B01 surrogate's UKC is not checked here, as on the branch).
         """
-
-        if self._fh_sim is not None and self.dynamics_model == Model.FH_TABULAR:
-            # noinspection PyUnresolvedReferences
-            return self._fh_sim.ship_interface.getKeelClearance() >= depth_threshold
 
         return True
 
@@ -1726,8 +1691,6 @@ class PySimTowingTankEnv(BaseEnv):
             np.asarray(parallel_errors, dtype=np.float64) / np.pi,  # Parallel error per segment pair
         ])
 
-        #print(obs)
-
         return obs.astype(np.float32)
 
     # -----------------------
@@ -1944,8 +1907,6 @@ class PySimTowingTankEnv(BaseEnv):
 
         # Passed perpendicular guidance line
         elif self._is_near_perpendicular_line(current_checkpoint):
-            # if self.checkpoint_index == len(self.checkpoints) - 1:
-            #     print(f"Target passed at distance {checkpoint_distance:.2f}")
             self.checkpoint_index += 1
             self.step_count = 0
 
@@ -2200,7 +2161,7 @@ class PySimTowingTankEnv(BaseEnv):
             backend = plt.get_backend()
             if manager is not None:
                 if backend in {'TkAgg'} and hasattr(manager, 'window'):
-                    manager.window.wm_geometry(f"+0+0")
+                    manager.window.wm_geometry("+0+0")
                 elif backend in {'QtAgg', 'Qt5Agg'} and hasattr(manager, 'window'):
                     manager.window.setGeometry(0, 0, fig_width, fig_height)
                 elif backend == 'GTK3Agg' and hasattr(manager, 'window'):

@@ -1,13 +1,12 @@
 """
 Polar rangefinder collision avoidance environment.
 
-Extends PySimColavBaseEnv with a polar rangefinder observation and
+Extends PySimTowingTankColavBaseEnv with a polar rangefinder observation and
 COLREG-aware reward shaping for the polar/rangefinder approach.
 """
 
 import math
 import logging
-import matplotlib
 import numpy as np
 import gymnasium as gym
 
@@ -15,13 +14,11 @@ from typing import Optional, Tuple
 from fw.environments.py_sim_towing_tank_colav_base import PySimTowingTankColavBaseEnv
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
-from fw.environments.py_sim_colav_base import PySimColavBaseEnv
 from fw.collision_avoidance.towing_tank_scenario_classifier import NUM_SCENARIOS
 
 logger = logging.getLogger(__name__)
 
 # Set to True to print the detailed head-on reward breakdown every step (debugging).
-_DEBUG_REWARD_PRINTS = False
 
 EPSILON = 1e-9
 
@@ -51,8 +48,8 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
             overall_contour: Optional[str] = None,
             depth_contour: Optional[str] = None,
             trajectory: Optional[str] = None,
-            dynamics_model: Optional[Model] = Model.FOSSEN,
-            ship_model: Optional[ShipModel] = ShipModel.MYZAKO_37,
+            dynamics_model: Optional[Model] = Model.UGENT_B01_SURROGATE,
+            ship_model: Optional[ShipModel] = ShipModel.B01,
             wind: bool = False,
             current: bool = False,
             ugent_surrogate_config: Optional[dict] = None,
@@ -658,7 +655,6 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
                 )
 
                 _step_polar = polar_weight * ramp_penalty
-                #print(f"Polar penalty: {ramp_penalty:.5f}, weighted: {_step_polar:.5f}, total_penalty:  {_step_polar:.5f} min_dist: {min_dist:.3f} m, max_close: {max_close:.5f}")
                 reward -= _step_polar
 
         _headon_term = 0.0
@@ -758,68 +754,6 @@ class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
 
             reward += compensation
 
-        # ============================================================
-        # DEBUG PRINTS: HEAD-ON ONLY
-        # ============================================================
-        if _DEBUG_REWARD_PRINTS:
-
-            print("\n" + "=" * 65)
-            print("                 HEAD-ON REWARD DEBUG")
-            print("=" * 65)
-
-            print("\n[SCENARIO]")
-            print(f"Scenario             : {clf.label}")
-            print(f"Tracked target index : {self.ts_idx}")
-            print(f"Number of entities   : {len(self.collision_entities)}")
-
-            if self.ts_idx is None or self.ts_idx >= len(self.collision_entities):
-
-                print("\n[WARNING]")
-                print("Head-on scenario detected, but no valid target ship is tracked.")
-                print("Scenario-based head-on reward was NOT calculated.")
-
-                print("\n[REWARD COMPONENTS]")
-                print(f"Base reward          : {base_reward:.5f}")
-                print(f"Polar penalty        : {_step_polar:.5f}")
-                print(f"Head-on contribution : {_headon_term:.5f}")
-                print(f"Compensation         : {compensation:.5f}")
-                print(f"Final reward         : {reward:.5f}")
-
-            else:
-                print("\n[COLLISION RISK]")
-                print(f"CRI                  : {cri:.5f}")
-                print(f"TCPA                 : {tcpa:.3f} s")
-                print(f"g_TCPA               : {g_tcpa:.5f}")
-
-                print("\n[BEARING]")
-                print(f"Relative bearing     : {beta:.5f} rad")
-                print(f"Relative bearing     : {beta_deg:.3f} deg")
-
-                print("\n[HEAD-ON REWARD]")
-                print(f"Head-on weight       : {headon_weight:.5f}")
-                print(f"tanh(beta)           : {math.tanh(beta):.5f}")
-                print(f"CRI amplification   : {2.0 - cri:.5f}")
-                print(f"TCPA weighting       : {g_tcpa:.5f}")
-                print(f"Head-on contribution : {_headon_term:.5f}")
-
-                print("\n[POLAR DISTANCE PENALTY]")
-                print(f"Estimated distance   : {min_dist:.3f} m" if min_dist is not None else "Estimated distance: N/A")
-                print(f"Polar penalty        : {_step_polar:.5f}")
-
-                print("\n[POST-CPA COMPENSATION]")
-                print(f"Base reward peak     : {base_peak:.5f}")
-                print(f"Phase-2 multiplier   : {phase2_multiplier:.5f}")
-                print(f"Compensation         : {compensation:.5f}")
-
-                print("\n[FINAL REWARD]")
-                print(f"Base reward          : {base_reward:.5f}")
-                print(f"- Polar penalty      : {-_step_polar:.5f}")
-                print(f"+ Head-on contribution: {_headon_term:.5f}")
-                print(f"+ Compensation       : {compensation:.5f}")
-                print(f"FINAL REWARD         : {reward:.5f}")
-
-            print(f"Done                 : {done}")
-            print("=" * 65 + "\n")
         return reward, done
 
     # -----------------------

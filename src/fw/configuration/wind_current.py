@@ -58,9 +58,9 @@ EXAMPLE = ("'wind_current': {'observe_wind': 'actual', 'observe_current': 'actua
 
 # Environments (env_factory names) by wind/current support.
 SUPPORTED_ENVS = frozenset({"PySimEnv", "FhSimEnv", "FhSimSyncEnv"})
-UNSUPPORTED_ENVS = frozenset({"MultiSimEnv", "PySimColavEnv", "MultiPolicyColavEnv",
-                              # Towing tank: wind and current are not used there.
-                              "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv"})
+# Towing tank: wind and current are never used there (not a missing feature).
+TOWING_TANK_ENVS = frozenset({"PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv"})
+UNSUPPORTED_ENVS = frozenset({"MultiSimEnv", "PySimColavEnv", "MultiPolicyColavEnv"}) | TOWING_TANK_ENVS
 SIM_SYNC_ENV = "FhSimSyncEnv"
 
 FH_WIND_SOURCES = (NONE, EXERCISE, RANDOM)
@@ -210,6 +210,9 @@ def resolve_wind_current(config: Mapping, env_name: str, *, warn: bool = True) -
     spec = WindCurrentSpec.from_config(config[CONFIG_KEY])
 
     if env_name in UNSUPPORTED_ENVS:
+        if not spec.all_off and env_name in TOWING_TANK_ENVS:
+            raise ValueError(f"{env_name} (towing tank) does not use wind and current: set observe_wind and "
+                             f"observe_current to '{OFF}' and wind and current to '{NONE}' (got {spec.as_dict()}).")
         if not spec.all_off:
             raise ValueError(f"{env_name} does not support wind and current yet: set observe_wind and "
                              f"observe_current to '{OFF}' and wind and current to '{NONE}' (got {spec.as_dict()}).")

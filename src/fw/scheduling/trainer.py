@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 # Environments reward evaluation can build (_build_eval_config, _build_eval_environment).
 _EVAL_ENVS = frozenset({py_sim_env_name, fh_sim_env_name, sync_sim_env_name, airsim_env_name, lunar_env_name,
-                        py_sim_env_towingtank_name, py_sim_towingtank_multiagent_name})
+                        py_sim_env_towingtank_name})
 
 
 class FilenameStyle(Enum):
@@ -385,6 +385,9 @@ class Trainer:
 
         if canonical_name == ros_sync_env_name:
             raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
+        if canonical_name == py_sim_towingtank_multiagent_name:
+            raise ValueError(f"{py_sim_towingtank_multiagent_name} (towing-tank COLAV) needs the multi-policy "
+                             f"agent with its frozen path-following slot; reward evaluation does not support it.")
         if canonical_name not in _EVAL_ENVS:
             raise ValueError(f"Unsupported environment '{canonical_name}' for reward evaluation")
         cfg = ENVIRONMENT_CONFIG_BUILDERS[canonical_name](framework_config)
@@ -404,6 +407,9 @@ class Trainer:
 
         if canonical_name == ros_sync_env_name:
             raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
+        if canonical_name == py_sim_towingtank_multiagent_name:
+            raise ValueError(f"{py_sim_towingtank_multiagent_name} (towing-tank COLAV) needs the multi-policy "
+                             f"agent with its frozen path-following slot; reward evaluation does not support it.")
         if canonical_name not in _EVAL_ENVS:
             raise ValueError(f"Unsupported environment '{canonical_name}' for reward evaluation")
         return ENVIRONMENT_CLASSES[canonical_name](canonical_name, config)

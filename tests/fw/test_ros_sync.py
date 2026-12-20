@@ -1112,12 +1112,16 @@ def test_ros_sync_refuses_wrong_bridges_ships_and_wind():
         _ros_env(object())
     with pytest.raises(ValueError, match="full-scale"):
         _ros_env(RosSyncBridge(ShipModel.B01), ship_model=ShipModel.MYZAKO_37)
+    # The ship-scale check comes first, also without a bridge.
+    with pytest.raises(ValueError, match="full-scale"):
+        _ros_env(None, ship_model=ShipModel.MYZAKO_37)
     with pytest.raises(ValueError, match="wind"):
         _ros_env(RosSyncBridge(ShipModel.B01), wind=True)
     with pytest.raises(ValueError, match="tank_max_rpm"):
         _ros_env(RosSyncBridge(ShipModel.B01), ros_sync_config={"rudder_sign": 1.0})
-    with pytest.raises(TypeError, match="ROS_SYNC"):
-        PySimTowingTankEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.MYZAKO_37,
+    # FH tabular (full scale) is not a towing-tank dynamics model, whatever the bridge.
+    with pytest.raises(ValueError, match="supports"):
+        PySimTowingTankEnv(dynamics_model=Model.FH_TABULAR, ship_model=ShipModel.B01,
                            fh_bridge=RosSyncBridge(ShipModel.B01), **_TANK_FILES)
 
 
@@ -1346,7 +1350,8 @@ def test_multi_agent_env_has_the_same_lock():
 
     from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 
-    env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+    env = PySimTowingTankMultiAgentEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
+                                       ugent_b01_surrogate_config={"ukc_percent": 379},
                                        target_pos=np.array(TOWING_TANK_TARGET_POS), **_TANK_FILES)
     assert env.polygon_shape.area == pytest.approx(_b01_tank_env().polygon_shape.area)
     assert not env.ship_in_open_water(np.array([133.0, -6.5]))
@@ -1373,7 +1378,7 @@ def test_hatched_area_is_the_ring_around_the_tank_plus_the_island():
     from fw.postprocessing.matplotlib_renderer import MatplotlibRenderer
 
     env = _b01_tank_env()
-    paths = MatplotlibRenderer.create_hashed_area(env.obstacles, env.overall, env.islands)
+    paths = MatplotlibRenderer.create_hatched_area_paths(env.obstacles, env.overall, env.islands)
     hatched = [Polygon(rings[0], holes=rings[1:]) for rings in (p.to_polygons() for p in paths)]
     assert sum(p.area for p in hatched) == pytest.approx(Polygon(env.overall).area - env.polygon_shape.area)
     assert any(p.contains(Point(-7.5, 0.0)) for p in hatched)

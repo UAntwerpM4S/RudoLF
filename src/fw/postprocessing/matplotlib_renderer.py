@@ -107,17 +107,30 @@ class MatplotlibRenderer:
                     )
                 else:
                     # Add hatched pattern to first subplot
-                    difference_paths = cls.create_hashed_area(ship_env.obstacles, ship_env.overall,
-                                                              getattr(ship_env, "islands", ()))
-                    for i, path in enumerate(difference_paths):
-                        ax_traj.add_patch(patches.PathPatch(
-                            path,
-                            facecolor='none',
-                            edgecolor='gray',
-                            hatch='///',
-                            alpha=0.3,
-                            label='Low water level area' if i == 0 else "",
-                        ))
+                    if getattr(ship_env, "PLOT_IN_TANK_FRAME", False):
+                        # Towing tank: holes (closed tank ring) and dry islands stay unhatched.
+                        difference_paths = cls.create_hatched_area_paths(ship_env.obstacles, ship_env.overall,
+                                                                         getattr(ship_env, "islands", ()))
+                        for i, path in enumerate(difference_paths):
+                            ax_traj.add_patch(patches.PathPatch(
+                                path,
+                                facecolor='none',
+                                edgecolor='gray',
+                                hatch='///',
+                                alpha=0.3,
+                                label='Low water level area' if i == 0 else "",
+                            ))
+                    else:
+                        difference_coords = cls.create_hashed_area(ship_env.obstacles, ship_env.overall)
+                        for i, coords in enumerate(difference_coords):
+                            ax_traj.add_patch(patches.Polygon(
+                                coords,
+                                facecolor='none',
+                                edgecolor='gray',
+                                hatch='///',
+                                alpha=0.3,
+                                label='Low water level area' if i == 0 else "",
+                            ))
 
                 cls._plot_trajectory(ax_traj, episodes, colors, ship_env, ship_id, m)
 
@@ -226,10 +239,37 @@ class MatplotlibRenderer:
     # ------------------------------------------------------------------
 
     @classmethod
-    def create_hashed_area(cls, obstacles, overall, islands=()) -> list[Path]:
+    def create_hashed_area(cls, obstacles, overall) -> list[np.ndarray]:
         """
-        Return the area between the overall boundary and the navigable polygon
-        (set difference, dry islands included), for hatching.
+        Return the area between the overall boundary and the navigable
+        polygon (set difference), for hatching.
+
+        Args:
+            obstacles: Sequence of (x, y) coordinates defining the navigable boundary.
+            overall: Sequence of (x, y) coordinates defining the outer boundary
+                (e.g., Western Scheldt).
+
+        Returns:
+            Exterior rings of the difference area, each of shape (N, 2);
+            empty if the difference is empty.
+        """
+
+        obstacle_poly = Polygon(obstacles)
+        overall_poly = Polygon(overall)
+        difference = overall_poly.difference(obstacle_poly)
+
+        if difference.is_empty:
+            return []
+
+        if isinstance(difference, MultiPolygon):
+            return [np.array(poly.exterior.coords) for poly in difference.geoms]
+        return [np.array(difference.exterior.coords)]
+
+    @classmethod
+    def create_hatched_area_paths(cls, obstacles, overall, islands=()) -> list[Path]:
+        """
+        Towing tank: return the area between the overall boundary and the navigable
+        polygon (set difference, dry islands included), for hatching.
 
         Args:
             obstacles: Sequence of (x, y) coordinates defining the navigable boundary.

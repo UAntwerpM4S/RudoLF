@@ -84,7 +84,8 @@ def test_frozen_path_policy_warm_start_is_for_the_towing_tank_only():
     from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 
     trajectory, start, target = TOWING_TANK_ROUTES["bell"]
-    colav = PySimTowingTankMultiAgentEnv(dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37,
+    colav = PySimTowingTankMultiAgentEnv(dynamics_model=Model.UGENT_B01_SURROGATE, ship_model=ShipModel.B01,
+                                         ugent_b01_surrogate_config={"ukc_percent": 379},
                                          start_pos=np.array(start), target_pos=np.array(target),
                                          overall_contour="env_towing_tank.csv",
                                          depth_contour="env_towing_tank_depth.csv",
