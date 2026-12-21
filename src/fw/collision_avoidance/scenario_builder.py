@@ -292,10 +292,13 @@ class ScenarioBuilder:
         env._seg_normals = np.asarray(seg_normals, dtype=np.float32)
         env._seg_cp_end_indices = np.asarray(seg_cp_end_indices, dtype=np.int32)
 
-        # Dynamic TS never spawn on the first 2 or last 5 segments.
+        # Dynamic TS never spawn on the first `skip_first` or last `skip_last` segments
+        # (default 2 and 5; the towing-tank COLAV envs override them via env attributes).
         n = len(env._seg_lengths)
+        skip_first = int(getattr(env, "dynamic_spawn_skip_first_segments", 2))
+        skip_last = int(getattr(env, "dynamic_spawn_skip_last_segments", 5))
         if n > 5:
-            env._eligible_dynamic_seg_indices = np.arange(2, n - 5, dtype=np.int32)
+            env._eligible_dynamic_seg_indices = np.arange(skip_first, n - skip_last, dtype=np.int32)
         else:
             env._eligible_dynamic_seg_indices = np.arange(n, dtype=np.int32)
 

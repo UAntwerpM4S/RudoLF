@@ -227,9 +227,10 @@ _HEURISTIC_HULLS = {
 # Model-scale presets: hull data plus an actuator/kinematic envelope (hydrodynamics
 # live in UGentB01Surrogate; the Fossen coefficients are unused placeholders).
 # Envelope = full-scale defaults Froude-scaled with sqrt(lambda) = 5: velocities
-# divided (surge 5 to 1.0 m/s, sway 2 to 0.4 m/s), rudder/thrust/yaw rates
-# multiplied. Assumption: derived, not from the DDSHIP report. Jitter thresholds
-# and max_thrust are scale-free; min_thrust is B01_MIN_THRUST.
+# divided (sway 2 to 0.4 m/s; surge capped at 0.8 m/s, Marco), thrust and yaw rates
+# multiplied. Assumption: derived, not from the DDSHIP report. Rudder rate
+# 28.8 deg/s; jitter thresholds and max_thrust are scale-free; min_thrust is
+# B01_MIN_THRUST.
 _SQRT_LAMBDA = B01_MODEL_SCALE ** 0.5
 _MODEL_SCALE_HULLS = {
     # B01 (Myzako model), Table 1 of the DDSHIP WP2.2 SI report.
@@ -238,9 +239,9 @@ _MODEL_SCALE_HULLS = {
         max_rudder_angle_deg=B01_MAX_RUDDER_ANGLE_DEG,
         actuator_envelope=dict(
             min_thrust=B01_MIN_THRUST,
-            max_rudder_rate=np.radians(6.0) * _SQRT_LAMBDA,
+            max_rudder_rate=np.radians(28.8),
             max_thrust_rate=0.07 * _SQRT_LAMBDA,
-            surge_limits=(0.0, 5.0 / _SQRT_LAMBDA),
+            surge_limits=(0.0, 0.8),
             sway_limits=(-2.0 / _SQRT_LAMBDA, 2.0 / _SQRT_LAMBDA),
             yaw_rate_limits=(-0.5 * _SQRT_LAMBDA, 0.5 * _SQRT_LAMBDA),
         ),

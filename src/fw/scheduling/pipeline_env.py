@@ -22,6 +22,8 @@ from fw.configuration.env_factory import (
     WIND_CURRENT_ENVS,
     ENVIRONMENT_CLASSES,
     ENVIRONMENT_CONFIG_BUILDERS,
+    TOWING_TANK_ENVS,
+    ros_sync_env_name,
 )
 
 
@@ -35,6 +37,18 @@ SURROGATE_CONFIG_MODEL = {
     "ua_surrogate_config": Model.UANTWERP,
     "ugent_surrogate_config": Model.UGENT_SURROGATE,
     "ugent_b01_surrogate_config": Model.UGENT_B01_SURROGATE,
+}
+
+# Dynamics models that read each surrogate config section: its own model, plus
+# the towing tank (Model.ROS_SYNC) for 'ugent_b01_surrogate_config' (n_max_rpm,
+# the thrust scale the B01-trained policy uses).
+SURROGATE_CONFIG_READERS = {key: frozenset({model}) for key, model in SURROGATE_CONFIG_MODEL.items()}
+SURROGATE_CONFIG_READERS["ugent_b01_surrogate_config"] = frozenset({Model.UGENT_B01_SURROGATE, Model.ROS_SYNC})
+
+# Towing-tank config sections and the environments that read them.
+TOWING_TANK_CONFIG_ENVS = {
+    "towing_tank_config": TOWING_TANK_ENVS,
+    "ros_sync_config": frozenset({ros_sync_env_name}),
 }
 
 
@@ -117,7 +131,10 @@ def describe_block_config(block: PipelineBlock, framework_config: Dict[str, Any]
                 if dynamics_model != Model.FH_TABULAR:
                     settings.pop("fh_scenario", None)     # only FH reads it
                 used[key] = settings
-        elif dynamics_model == SURROGATE_CONFIG_MODEL[key] and (key != "ua_surrogate_config"
+        elif key in TOWING_TANK_CONFIG_ENVS:
+            if canonical_name in TOWING_TANK_CONFIG_ENVS[key]:
+                used[key] = framework_config.get(key)
+        elif dynamics_model in SURROGATE_CONFIG_READERS[key] and (key != "ua_surrogate_config"
                                                                or canonical_name in UA_SURROGATE_ENVS):
             used[key] = framework_config.get(key)
     return used
@@ -191,22 +208,33 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
     Args:
         block: The block.
         framework_config: Its resolved framework config (block_framework_config).
-        model: Its resolved ship and dynamics model (profile.model).
+        model: Its resolved ship and dynamics model (profile.model); where the
+            profile leaves one unset (None), framework_config's is used.
 
     Raises:
         ValueError: For any of these problems.
     """
 
     canonical_name = resolve_environment_name(block.env_type)
-    if model.dynamics_model == Model.UANTWERP and canonical_name in COLAV_ENVS:
+    # A profile without a ship or dynamics model (e.g. default_profile) leaves it to
+    # config.py: use the resolved framework config then.
+    dynamics_model = model.dynamics_model if model.dynamics_model is not None else framework_config.get("dynamics_model")
+    ship_model = model.ship_model if model.ship_model is not None else framework_config.get("ship_model")
+    if dynamics_model == Model.UANTWERP and canonical_name in COLAV_ENVS:
         raise ValueError(f"Block '{block.name}': dynamics model UANTWERP is not supported on {canonical_name}.")
 
-    for key, dynamics_model in SURROGATE_CONFIG_MODEL.items():
-        if key in block.config_overrides and model.dynamics_model != dynamics_model:
-            raise ValueError(f"Block '{block.name}': '{key}' is only read by dynamics model {dynamics_model.name}, "
-                             f"but this block uses {model.dynamics_model.name}.")
+    for key, envs in TOWING_TANK_CONFIG_ENVS.items():
+        if key in block.config_overrides and canonical_name not in envs:
+            raise ValueError(f"Block '{block.name}': '{key}' is only read by {sorted(envs)}, "
+                             f"but this block uses {canonical_name}.")
 
-    if model.dynamics_model != Model.UANTWERP or canonical_name not in UA_SURROGATE_ENVS:
+    for key, readers in SURROGATE_CONFIG_READERS.items():
+        if key in block.config_overrides and dynamics_model not in readers:
+            names = " or ".join(sorted(m.name for m in readers))
+            raise ValueError(f"Block '{block.name}': '{key}' is only read by dynamics model {names}, "
+                             f"but this block uses {getattr(dynamics_model, 'name', dynamics_model)}.")
+
+    if dynamics_model != Model.UANTWERP or canonical_name not in UA_SURROGATE_ENVS:
         return
     preset_name = (framework_config.get("ua_surrogate_config") or {}).get("preset")
     if preset_name is None:
@@ -215,9 +243,9 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
         preset = get_preset(preset_name)
     except ValueError:
         return
-    if preset.ship_model != model.ship_model:
+    if preset.ship_model != ship_model:
         raise ValueError(f"Block '{block.name}': ua_surrogate_config preset '{preset.name}' is for "
-                         f"{preset.ship_model.name}, but this block uses {model.ship_model.name}.")
+                         f"{preset.ship_model.name}, but this block uses {getattr(ship_model, 'name', ship_model)}.")
 
 
 def build_block_environment(block: PipelineBlock, framework_config: Dict[str, Any]):

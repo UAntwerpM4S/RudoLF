@@ -16,6 +16,9 @@ from fw.configuration.env_factory import (
     airsim_env_name,
     lunar_env_name,
     sync_sim_env_name,
+    py_sim_env_towingtank_name,
+    py_sim_towingtank_multiagent_name,
+    ros_sync_env_name,
     ENVIRONMENT_CLASSES,
     ENVIRONMENT_CONFIG_BUILDERS,
 )
@@ -24,11 +27,13 @@ from fw.scheduling.agent_manager_simple import AgentManagerSimple
 from fw.scheduling.run_spec import COMMENT_KEY_PREFIX, REWARD_CONFIG_KEYS
 from fw.configuration.config import get_config_parameters, get_hyperparameters, VisualizationMode, PolicyStrategy
 from fw.configuration.config_profile import VesselProfile
+from fw.dynamics.dynamics_model import Model
 
 logger = logging.getLogger(__name__)
 
 # Environments reward evaluation can build (_build_eval_config, _build_eval_environment).
-_EVAL_ENVS = frozenset({py_sim_env_name, fh_sim_env_name, sync_sim_env_name, airsim_env_name, lunar_env_name})
+_EVAL_ENVS = frozenset({py_sim_env_name, fh_sim_env_name, sync_sim_env_name, airsim_env_name, lunar_env_name,
+                        py_sim_env_towingtank_name})
 
 
 class FilenameStyle(Enum):
@@ -306,6 +311,13 @@ class Trainer:
                         require_policy=True,
                     )
                     policy_loaded = True
+                    if (self._config["live_animation"]
+                            and getattr(gym_env, "dynamics_model", None) == Model.ROS_SYNC):
+                        logger.warning(
+                            "live_animation is on for the towing tank: drawing between steps lengthens "
+                            "every step beyond the trained %s s (the tank runs in real time). Turn it off "
+                            "for tank runs, or check the step-grid warnings in FastTime first.",
+                            getattr(gym_env, "time_step", "?"))
 
                     env_summary = self._agent_mgr.visualize_trained_agent(
                         num_episodes=1,
@@ -371,6 +383,11 @@ class Trainer:
             ValueError: For an environment reward evaluation does not support.
         """
 
+        if canonical_name == ros_sync_env_name:
+            raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
+        if canonical_name == py_sim_towingtank_multiagent_name:
+            raise ValueError(f"{py_sim_towingtank_multiagent_name} (towing-tank COLAV) needs the multi-policy "
+                             f"agent with its frozen path-following slot; reward evaluation does not support it.")
         if canonical_name not in _EVAL_ENVS:
             raise ValueError(f"Unsupported environment '{canonical_name}' for reward evaluation")
         cfg = ENVIRONMENT_CONFIG_BUILDERS[canonical_name](framework_config)
@@ -388,6 +405,11 @@ class Trainer:
         Bypasses the factory cache so each reward configuration is isolated.
         """
 
+        if canonical_name == ros_sync_env_name:
+            raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
+        if canonical_name == py_sim_towingtank_multiagent_name:
+            raise ValueError(f"{py_sim_towingtank_multiagent_name} (towing-tank COLAV) needs the multi-policy "
+                             f"agent with its frozen path-following slot; reward evaluation does not support it.")
         if canonical_name not in _EVAL_ENVS:
             raise ValueError(f"Unsupported environment '{canonical_name}' for reward evaluation")
         return ENVIRONMENT_CLASSES[canonical_name](canonical_name, config)

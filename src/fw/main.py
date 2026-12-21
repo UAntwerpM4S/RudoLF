@@ -52,6 +52,7 @@ if __name__ == "__main__" or __name__ == "fw.main":
     from fw.configuration.config import PPO_POLICY_NAME, PPO2_POLICY_NAME, MULTI_PPO_POLICY_NAME, MULTI_POLICY_SINGLE_NAME
     from fw.configuration.env_factory import (
         build_default_environment,
+        EnvironmentRegistryError,
         resolve_environment_name,
         py_sim_env_name,
         fh_sim_env_name,
@@ -61,6 +62,9 @@ if __name__ == "__main__" or __name__ == "fw.main":
         multi_sim_env_name,
         py_sim_colav_env_name,
         multi_policy_colav_env_name,
+        py_sim_env_towingtank_name,
+        py_sim_towingtank_multiagent_name,
+        require_ros_sync_visualize_only,
         resolve_environment_names,
         initialize_all_environments
     )
@@ -183,7 +187,37 @@ if __name__ == "__main__" or __name__ == "fw.main":
             patience=4,
             max_time_steps=1150
         ),
+        py_sim_towingtank_multiagent_name: StopCondition(
+            stop_criterion=Criterion.TARGET_REWARD,
+            target_reward=0.99,
+            patience=4,
+            max_time_steps=3000,
+        ),
+        py_sim_env_towingtank_name: StopCondition(
+            stop_criterion=Criterion.TARGET_REWARD,
+            target_reward=0.99,
+            patience=4,
+            max_time_steps=5000,
+        ),
     }
+
+    # The towing tank only runs trained policies: no training (also not via evaluate_reward).
+    # Entries that are not dicts or whose type does not resolve are left to
+    # Trainer.evaluate_reward, which reports them per entry as before.
+    used_env_names = set(configured_env_names)
+    if action == "evaluate_reward":
+        for reward_config in reward_configs or []:
+            if not isinstance(reward_config, dict):
+                continue
+            try:
+                used_env_names.add(resolve_environment_name(reward_config.get("type", py_sim_env_name)))
+            except EnvironmentRegistryError:
+                continue
+    try:
+        require_ros_sync_visualize_only(action, used_env_names)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(1)
 
     if action != "evaluate_reward" and not configured_env_names:
         logger.error("No environments configured for %s. Exiting.", action)

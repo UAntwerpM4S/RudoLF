@@ -626,12 +626,29 @@ ProfileRegistry.register(VesselProfile(
         ship_model=ShipModel.B01,
         dynamics_model=Model.UGENT_B01_SURROGATE,
     ),
-    # Model-scale start speed [m/s], below the B01 surge limit of 1.0 m/s (steady
-    # speed at full thrust drops from ~0.93 m/s at 379 % UKC to ~0.41 at 35 %).
-    # Refused by the full-scale PySim environments (SUPPORTS_MODEL_SCALE_SHIPS).
+    # Model-scale start speed [m/s], at the B01 surge cap of 0.8 m/s. Steady speed at
+    # full thrust: ~0.96 m/s at 379 % UKC, ~0.94 at 153 %, ~0.80 at 100 %, ~0.43 at 35 %
+    # (lower it for shallow water). 0.4 m/s can be held at every tested UKC. No
+    # initial_thrust: episodes start at the thrust that holds this speed. Only the
+    # towing-tank environments accept it (SUPPORTS_MODEL_SCALE_SHIPS).
     scenario=ScenarioConfig(initial_speed=0.8),
     actuator=ActuatorConfig(max_rudder_angle_deg=35.0, enable_smoothing=True),
-    thrust=ThrustConfig(mode=ThrustMode.FIXED, fixed_value=1.0),
+    thrust=ThrustConfig(mode=ThrustMode.FREE),
+))
+
+ProfileRegistry.register(VesselProfile(
+    name="b01_towing_tank_rossync_profile",
+    description=(
+        "Run a B01-surrogate-trained policy in the towing tank (FhRosSyncEnv, Model.ROS_SYNC). "
+        "Same actuator settings as ugent_b01_surrogate_profile."
+    ),
+    run_mode=RunMode.INFERENCE,
+    model=ModelConfig(
+        ship_model=ShipModel.B01,
+        dynamics_model=Model.ROS_SYNC,
+    ),
+    actuator=ActuatorConfig(max_rudder_angle_deg=35.0, enable_smoothing=True),
+    thrust=ThrustConfig(mode=ThrustMode.FREE),
 ))
 
 ProfileRegistry.register(VesselProfile(

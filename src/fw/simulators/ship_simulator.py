@@ -9,6 +9,7 @@ from fw.dynamics.dynamics_model import DynamicsBase
 from fw.simulators.base_simulator import BaseSimulator
 from fw.dynamics.fh_tabular_model import FhTabularModel
 from fw.dynamics.uantwerp_surrogate import UAntwerpSurrogate
+from fw.dynamics.ros_sync_model import RosSyncModel
 
 
 class ShipSimulator(BaseSimulator):
@@ -79,14 +80,14 @@ class ShipSimulator(BaseSimulator):
         self._mapper = ActionMapper()
 
     def reset(self, state: VesselState, rng: Optional[np.random.Generator] = None, *,
-              initial_thrust: Optional[float] = None) -> None:
+              initial_thrust: Optional[float] = None, initial_rudder: float = 0.0) -> None:
         """
         Reset to `state` with the actuators at `initial_thrust` (see
         BaseSimulator.reset) and start a new episode of the dynamics model
         (DynamicsBase.reset_episode, with `rng`).
         """
 
-        super().reset(state, initial_thrust)
+        super().reset(state, initial_thrust, initial_rudder)
         self._dynamics.reset_episode(rng)
 
     def integrate(self, actuator,
@@ -174,3 +175,9 @@ class ShipSimulator(BaseSimulator):
                 v=s.v,
                 r=s.r,
             )
+        elif isinstance(self._dynamics, RosSyncModel):
+            # Pose of the same message as the velocities step() returned.
+            x, y, heading = self._dynamics.last_step_pose()
+            s = self._state
+            self._state = VesselState(terminated=s.terminated, truncated=s.truncated,
+                                      x=x, y=y, heading=heading, u=s.u, v=s.v, r=s.r)

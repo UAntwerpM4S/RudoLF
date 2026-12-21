@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import os
 import csv
+import logging
 import numpy as np
 import matplotlib.pyplot as plt
 
 from scipy.stats import gaussian_kde
 from fw.collision_avoidance.scenario_classifier import EXTENDED_SCENARIO_LABELS
+
+logger = logging.getLogger(__name__)
 
 
 def plot_min_distance_stats(
@@ -124,9 +127,16 @@ def _plot_min_distance_pdf(
     ax.hist(distances, bins=n_bins, density=True, alpha=0.6, color="steelblue",
             edgecolor="white", label="Histogram (density)")
 
-    kde = gaussian_kde(distances)
-    x_grid = np.linspace(max(0, distances.min() - 5), distances.max() + 10, 300)
-    ax.plot(x_grid, kde(x_grid), color="darkblue", linewidth=2, label="KDE")
+    # The KDE needs at least two distinct distances (gaussian_kde fails on a
+    # singular covariance, e.g. one encounter or identical distances).
+    if len(distances) >= 2 and np.ptp(distances) > 0.0:
+        try:
+            kde = gaussian_kde(distances)
+        except (np.linalg.LinAlgError, ValueError) as exc:
+            logger.debug("Minimum-distance KDE skipped: %s", exc)
+        else:
+            x_grid = np.linspace(max(0, distances.min() - 5), distances.max() + 10, 300)
+            ax.plot(x_grid, kde(x_grid), color="darkblue", linewidth=2, label="KDE")
 
     arrow_coords = ("data", "axes fraction")
     arrow_kwargs = dict(arrowstyle="<->", lw=1.5)

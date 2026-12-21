@@ -25,17 +25,24 @@ from fw.scheduling.run_spec import BLOCK_CONFIG_KEYS, COMMENT_KEY_PREFIX, REWARD
 from fw.scheduling.run_spec import PipelineBlock, PipelineSpec, StopConditionSpec, TransferSpec
 from fw.configuration.wind_current import EXAMPLE as WIND_CURRENT_EXAMPLE, LEGACY_KEYS as WIND_CURRENT_LEGACY_KEYS
 from fw.configuration.wind_current import check_partial_config as check_wind_current_config
-from fw.configuration.env_factory import resolve_environment_name, EnvironmentRegistryError
+from fw.configuration.env_factory import (resolve_environment_name, EnvironmentRegistryError,
+                                          require_ros_sync_visualize_only, ros_sync_env_name)
+from fw.common.default_positions import TOWING_TANK_ROUTES, TOWING_TANK_TANK_ROUTES, TOWING_TANK_DEFAULT_ROUTE
+from fw.dynamics.ros_sync_model import ROS_SYNC_MODEL_KEYS, ROS_SYNC_MODEL_OPTIONAL_KEYS
+from fw.simulators.ros_sync_bridge import ROS_SYNC_BRIDGE_KEYS
 
 logger = logging.getLogger(__name__)
 
 _VALID_ACTIONS = {"train", "visualize", "evaluate_reward"}
 
-# Accepted keys of each surrogate config (BLOCK_CONFIG_KEYS).
+# Accepted keys of each block config section other than wind_current (BLOCK_CONFIG_KEYS).
 _SURROGATE_CONFIG_KEYS = {
     "ua_surrogate_config": frozenset(UA_CONFIG_KEYS),
     "ugent_surrogate_config": UGENT_CONFIG_KEYS,
     "ugent_b01_surrogate_config": UGENT_B01_CONFIG_KEYS,
+    # Towing-tank sections (config.py).
+    "towing_tank_config": frozenset({"route", "overall_contour", "depth_contour"}),
+    "ros_sync_config": ROS_SYNC_MODEL_KEYS | ROS_SYNC_MODEL_OPTIONAL_KEYS | ROS_SYNC_BRIDGE_KEYS,
 }
 
 _KNOWN_SPEC_KEYS = {"on_block_failure", "log_level", "blocks"}
@@ -200,6 +207,11 @@ def _parse_block(raw_block: Dict[str, Any], index: int, seen_names: Set[str], so
 
     action = raw_block.get("action", "train")
     _validate_choice("action", action, _VALID_ACTIONS, f"{where} ('{name}')")
+    # The towing tank (FhRosSyncEnv) only runs trained policies, as in main.py.
+    try:
+        require_ros_sync_visualize_only(action, {resolve_environment_name(env_type)})
+    except ValueError as exc:
+        raise PipelineSpecError(f"{where} ('{name}'): {exc}") from exc
     reward_configs = raw_block.get("reward_configs")
     if action == "evaluate_reward" and not reward_configs:
         raise PipelineSpecError(
@@ -325,6 +337,9 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
     If the block's profile cannot be resolved, the rest is left to the block
     itself (as PipelineScheduler._preflight does).
 
+    Also checks a block's towing_tank_config route, and that an FhRosSyncEnv
+    block's route can be sailed in the tank (TOWING_TANK_TANK_ROUTES).
+
     Raises:
         PipelineSpecError: For any of these problems.
     """
@@ -339,11 +354,22 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
         except ValueError as exc:
             raise PipelineSpecError(f"{where} ('{block.name}'): ua_surrogate_config: {exc}") from exc
 
+    route = block.config_overrides.get("towing_tank_config", {}).get("route")
+    if route is not None and route not in TOWING_TANK_ROUTES:
+        raise PipelineSpecError(f"{where} ('{block.name}'): towing_tank_config: unknown route {route!r}; "
+                                f"valid: {sorted(TOWING_TANK_ROUTES)}.")
+
     try:
         profile = pipeline_env.resolve_block_profile(block)
         framework_config = pipeline_env.block_framework_config(block, profile)
     except Exception:
         return
+
+    if resolve_environment_name(block.env_type) == ros_sync_env_name:
+        tank_route = (framework_config.get("towing_tank_config") or {}).get("route", TOWING_TANK_DEFAULT_ROUTE)
+        if tank_route not in TOWING_TANK_TANK_ROUTES:
+            raise PipelineSpecError(f"{where} ('{block.name}'): towing_tank_config route {tank_route!r} cannot be "
+                                    f"sailed in the towing tank; use one of {list(TOWING_TANK_TANK_ROUTES)}.")
 
     if ("fh_scenario" in block.config_overrides.get("wind_current", {})
             and framework_config.get("dynamics_model") != Model.FH_TABULAR):
