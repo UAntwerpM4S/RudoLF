@@ -11,25 +11,23 @@ Class hierarchy (towing tank):
 
 import math
 import logging
-from collections import deque
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import numpy as np
 
-from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
-
 matplotlib.rcParams['figure.raise_window'] = False
 
+from collections import deque
 from shapely.geometry import Point
 from typing import Optional, Tuple, Dict
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
 from fw.collision_avoidance.scenario_builder import ScenarioBuilder
 from fw.collision_avoidance.towing_tank_scenario_classifier import ScenarioClassifier
 
 logger = logging.getLogger(__name__)
-
 
 # -----------------------
 # Module-level constants
@@ -51,7 +49,6 @@ PERPENDICULAR_LINE_PROXIMITY = 2.0
 HEADING_CHANGE_THRESHOLD = np.pi / 2.0
 CROSS_TRACK_TERMINATION_MULTIPLIER = 2.0
 EPSILON = 1e-9
-
 
 
 class PySimTowingTankColavBaseEnv(PySimTowingTankEnv):

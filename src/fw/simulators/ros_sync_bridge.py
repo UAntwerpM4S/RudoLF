@@ -1,7 +1,7 @@
 import os
+import time
 import math
 import numbers
-import time
 import logging
 import threading
 

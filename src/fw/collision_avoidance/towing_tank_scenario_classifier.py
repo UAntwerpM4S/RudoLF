@@ -25,10 +25,9 @@ universal nautical limits.
 from __future__ import annotations
 
 import math
-from typing import Optional, Sequence, Tuple
-
 import numpy as np
 
+from typing import Optional, Sequence, Tuple
 
 SCENARIO_LABELS = ["path-following", "head-on", "overtaking", "crossing-right"]
 NUM_SCENARIOS = len(SCENARIO_LABELS)

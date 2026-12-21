@@ -6,20 +6,19 @@ dynamics models, wind/current) and that the Western Scheldt envs keep main's.
 
 import json
 import math
-from types import SimpleNamespace
-
-import numpy as np
 import pytest
+import numpy as np
 
-from fw.collision_avoidance.scenario_builder import ScenarioBuilder
-from fw.common.default_positions import DEFAULT_FRAMEWORK_SHIP_POS, TOWING_TANK_ROUTES
-from fw.configuration.config import get_config_parameters
+from types import SimpleNamespace
+from fw.scheduling import pipeline_env
 from fw.configuration import env_factory
 from fw.dynamics.dynamics_model import Model
-from fw.environments.py_sim_towing_tank import PySimTowingTankEnv, TANK_DYNAMICS_MODELS
-from fw.scheduling import pipeline_env
-from fw.scheduling.run_loader import PipelineSpecError, load_pipeline_spec
 from fw.ships.ship_factory import ShipModel, create_ship
+from fw.configuration.config import get_config_parameters
+from fw.collision_avoidance.scenario_builder import ScenarioBuilder
+from fw.scheduling.run_loader import PipelineSpecError, load_pipeline_spec
+from fw.common.default_positions import DEFAULT_FRAMEWORK_SHIP_POS, TOWING_TANK_ROUTES
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv, TANK_DYNAMICS_MODELS
 
 _TANK_FILES = dict(overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv")
 

@@ -6,21 +6,19 @@ start, and the tank-scale observation constants.
 """
 
 import math
-
-import numpy as np
 import pytest
+import numpy as np
 
 from pathlib import Path
-
 from fw.common.default_positions import (TOWING_TANK_DEFAULT_ROUTE, TOWING_TANK_ROUTES, TOWING_TANK_SHIP_POS,
                                          TOWING_TANK_TANK_ROUTES, TOWING_TANK_TARGET_POS)
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
 from fw.configuration.config_profile import ProfileRegistry
 from fw.configuration.profile_applier import apply_profile
-from fw.dynamics.dynamics_model import Model
-from fw.environments import py_sim_env
 from fw.environments import py_sim_towing_tank as tank
-from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
+from fw.dynamics.dynamics_model import Model
 from fw.ships.ship_factory import ShipModel
+from fw.environments import py_sim_env
 
 _CONTOURS = dict(overall_contour="env_towing_tank.csv", depth_contour="env_towing_tank_depth.csv")
 

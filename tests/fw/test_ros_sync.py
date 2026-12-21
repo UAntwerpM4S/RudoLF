@@ -12,21 +12,20 @@ convention (the framework frame; a positive rudder angle turns to starboard).
 Reply timeouts are modelled as dropped replies and a reconnect gap.
 """
 
-import math
 import re
-import threading
+import math
 import time
-import logging
-
-import numpy as np
 import pytest
+import logging
+import threading
+import numpy as np
 
-from fw.ships.ship_factory import ShipModel, create_ship
+from fw.simulators import ros_sync_bridge
 from fw.dynamics.dynamics_model import Model
+from fw.ships.ship_factory import ShipModel, create_ship
 from fw.dynamics.ros_sync_model import (
     RosSyncModel, ros_sync_model_kwargs, ros_to_env_pose, ros_to_env_velocity,
 )
-from fw.simulators import ros_sync_bridge
 from fw.simulators.ros_sync_bridge import RosSyncBridge, ros_sync_bridge_kwargs
 from fw.common.default_positions import TOWING_TANK_SHIP_POS, TOWING_TANK_TARGET_POS
 

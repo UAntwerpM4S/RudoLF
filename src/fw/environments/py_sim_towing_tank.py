@@ -13,19 +13,18 @@ matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely import LineString
 from typing import Dict, List, Optional, Sequence, Tuple
-from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
+from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
 from fw.ships.ship_factory import create_ship, ShipModel, MODEL_SCALE_SHIP_MODELS
 from fw.ships.vessel_state import VesselState
 from fw.environments.base_env import BaseEnv
 from fw.reward.reward import Reward
 
+from fw.dynamics.ugent_b01_surrogate import UGentB01Surrogate, DEFAULT_N_MAX_RPM
 from fw.dynamics.ros_sync_model import RosSyncModel, ros_sync_model_kwargs
-from fw.dynamics.ugent_b01_surrogate import DEFAULT_N_MAX_RPM
 from fw.simulators.ros_sync_bridge import RosSyncBridge
 from fw.simulators.ship_simulator import ShipSimulator
-from fw.dynamics.ugent_b01_surrogate import UGentB01Surrogate
 from fw.dynamics.dynamics_model import Model
 
 logger = logging.getLogger(__name__)

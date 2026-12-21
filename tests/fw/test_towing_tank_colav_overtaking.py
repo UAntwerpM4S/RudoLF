@@ -3,13 +3,13 @@ Overtaking scenario of the towing-tank COLAV env: the target ship (TS) is slower
 than the own ship (OS), so the env can be built and an overtaking TS spawns.
 """
 
-import numpy as np
 import pytest
+import numpy as np
 
-from fw.common.default_positions import TOWING_TANK_ROUTES
-from fw.dynamics.dynamics_model import Model
-from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 from fw.ships.ship_factory import ShipModel
+from fw.dynamics.dynamics_model import Model
+from fw.common.default_positions import TOWING_TANK_ROUTES
+from fw.environments.py_sim_towing_tank_multiagent import PySimTowingTankMultiAgentEnv
 
 
 def _overtaking_env(route="training"):

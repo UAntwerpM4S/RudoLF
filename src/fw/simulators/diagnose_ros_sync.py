@@ -27,11 +27,11 @@ Usage (ROSSYNC_DLL set):
         --propeller 0.6 --rudder-deg 20 --straight 10 --turn 10 --settle 8 --control-timeout 900
 """
 
-import argparse
-import logging
-import math
 import sys
 import time
+import math
+import logging
+import argparse
 import traceback
 
 from fw.ships.ship_factory import ShipModel

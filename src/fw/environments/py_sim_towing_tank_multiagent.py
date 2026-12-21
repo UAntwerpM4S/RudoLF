@@ -11,17 +11,16 @@ import numpy as np
 import gymnasium as gym
 
 from typing import Optional, Tuple
-from fw.environments.py_sim_towing_tank_colav_base import PySimTowingTankColavBaseEnv
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.collision_avoidance.towing_tank_scenario_classifier import NUM_SCENARIOS
+from fw.environments.py_sim_towing_tank_colav_base import PySimTowingTankColavBaseEnv
 
 logger = logging.getLogger(__name__)
 
 # Set to True to print the detailed head-on reward breakdown every step (debugging).
 
 EPSILON = 1e-9
-
 
 
 class PySimTowingTankMultiAgentEnv(PySimTowingTankColavBaseEnv):
