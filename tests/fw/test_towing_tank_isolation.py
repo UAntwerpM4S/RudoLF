@@ -1,10 +1,9 @@
 """
 Towing-tank settings stay with the towing-tank envs: reward defaults, the frozen
-path-following warm start and its observation width, and the cross-track plot
-range. Other envs (Western Scheldt) keep their own. The multi-policy
-hyperparameters are shared by all envs (Marco's values).
+path-following warm start and its observation width, the cross-track plot range
+and the multi-policy hyperparameters (Marco's values, tank COLAV env only).
+Other envs (Western Scheldt) keep their own.
 """
-
 
 import pytest
 import numpy as np
