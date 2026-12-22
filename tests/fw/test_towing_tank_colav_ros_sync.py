@@ -7,8 +7,8 @@ back as PySimTowingTankEnv.step() does. Uses the fake RosSync server of test_ros
 import pytest
 import numpy as np
 
-from fw.dynamics.dynamics_model import Model
 from fw.ships.ship_factory import ShipModel
+from fw.dynamics.dynamics_model import Model
 from fw.simulators.ros_sync_bridge import RosSyncBridge
 from fw.common.default_positions import TOWING_TANK_SHIP_POS, TOWING_TANK_TARGET_POS
 # noinspection PyUnresolvedReferences

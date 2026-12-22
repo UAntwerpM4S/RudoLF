@@ -10,15 +10,15 @@ import numpy as np
 
 matplotlib.rcParams['figure.raise_window'] = False
 
-from typing import Dict, List, Optional, Sequence, Tuple
 from shapely.geometry import Polygon
-from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
+from typing import Dict, List, Optional, Sequence, Tuple
 from fw.ships.ship_factory import create_ship, ShipModel, MODEL_SCALE_SHIP_MODELS
+from fw.environments.tools import create_checkpoints_from_simple_path, contour_islands
+from fw.environments.core.observations import CircleObs, ObservationStrategy, validated_circle_radii
+from fw.environments.core.world import TOWING_TANK, WorldConfig
 from fw.ships.vessel_state import VesselState
 from fw.environments.nav_env import ShipNavEnv
 from fw.environments.core import geometry
-from fw.environments.core.observations import CircleObs, ObservationStrategy, validated_circle_radii
-from fw.environments.core.world import TOWING_TANK, WorldConfig
 from fw.reward.reward import Reward
 
 from fw.dynamics.ugent_b01_surrogate import UGentB01Surrogate, DEFAULT_N_MAX_RPM

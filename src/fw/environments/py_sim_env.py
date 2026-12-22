@@ -9,20 +9,20 @@ import numpy as np
 
 matplotlib.rcParams['figure.raise_window'] = False
 
+from shapely.geometry import Polygon
 from typing import Dict, List, Mapping, Optional, Tuple, Union, cast
 from fw.environments.tools import create_checkpoints_from_simple_path
-from shapely.geometry import Polygon
 from fw.configuration.wind_current import ACTUAL, OFF, WindCurrentSpec, check_against_dynamics, spec_or_default
 from fw.ships.ship_factory import (UGENT_SHIP_MODELS, create_ship, require_full_scale_ship,
                                    require_hull_coefficients, ShipModel)
+from fw.environments.core.observations import CheckpointObs, ObservationStrategy
 from fw.environments.wind_current_obs import normalize_wind_current
+from fw.environments.core.world import WESTERN_SCHELDT, WorldConfig
 from fw.simulators.ship_simulator import ShipSimulator
 from fw.ships.actuator_model import ActuatorModel
 from fw.ships.vessel_state import VesselState
 from fw.environments.nav_env import ShipNavEnv
 from fw.environments.core import geometry
-from fw.environments.core.observations import CheckpointObs, ObservationStrategy
-from fw.environments.core.world import WESTERN_SCHELDT, WorldConfig
 from fw.reward.reward import Reward
 
 from fw.dynamics.nomoto import Nomoto

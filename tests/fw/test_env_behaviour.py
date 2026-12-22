@@ -13,9 +13,9 @@ import pytest
 import dataclasses
 import numpy as np
 
-from fw.dynamics.dynamics_model import Model
-from fw.ships.ship_factory import ShipModel
 from fw.environments.core import geometry
+from fw.ships.ship_factory import ShipModel
+from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_env import PySimEnv
 from fw.environments.colav.colav_mixin import ColavMixin
 from fw.environments.py_sim_towing_tank import PySimTowingTankEnv

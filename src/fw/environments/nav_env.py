@@ -18,20 +18,19 @@ import shapely
 import logging
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 import gymnasium as gym
+import numpy as np
 
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely import LineString
+from fw.environments.core import geometry
+from fw.environments.base_env import BaseEnv
+from fw.environments.core.world import WorldConfig
+from fw.environments.core.observations import ObservationStrategy
+from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, MultiPoint, GeometryCollection
 from typing import Dict, List, Optional, Tuple
-
-from fw.environments.base_env import BaseEnv
-from fw.environments.core import geometry
-from fw.environments.core.observations import ObservationStrategy
-from fw.environments.core.world import WorldConfig
-from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from fw.ships.vessel_state import VesselState
 
 logger = logging.getLogger(__name__)

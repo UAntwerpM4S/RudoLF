@@ -19,7 +19,6 @@ import gymnasium as gym
 
 from dataclasses import dataclass
 from typing import Optional, Tuple
-
 from fw.collision_avoidance.scenario_classifier import NUM_SCENARIOS
 
 logger = logging.getLogger(__name__)

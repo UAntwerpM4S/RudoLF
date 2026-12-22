@@ -9,10 +9,10 @@ import copy
 import pytest
 import numpy as np
 
-from fw.dynamics.dynamics_model import Model
 from fw.ships.ship_factory import ShipModel
-from fw.environments.py_sim_colav_env import PySimColavLegacyPolarEnv, PySimColavPolarEnv
+from fw.dynamics.dynamics_model import Model
 from fw.scheduling.run_loader import PipelineSpecError, load_pipeline_spec
+from fw.environments.py_sim_colav_env import PySimColavLegacyPolarEnv, PySimColavPolarEnv
 
 START = np.array([2245.0, -47.0], dtype=np.float32)
 TARGET = np.array([-1559.0, 11990.0], dtype=np.float32)
