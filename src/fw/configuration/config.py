@@ -221,7 +221,7 @@ CONFIG_PARAMETERS = {
     #   "legacy":  needed for COLAV policies trained before this key existed (12 path
     #              features, 10 km distance range).
     # A policy only fits the profile it was trained with.
-    'colav_profile': "legacy",
+    'colav_profile': "default",
     'enable_ukc_check': True,
     'enable_bank_collision_check': True,
     'visualize_best_trained': False,
