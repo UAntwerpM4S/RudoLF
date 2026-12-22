@@ -2,12 +2,12 @@
 fw.environments.core.world: each env class reads its world's numbers from WORLD.
 """
 
+import pytest
 import dataclasses
 import numpy as np
-import pytest
 
-from fw.dynamics.dynamics_model import Model
 from fw.ships.ship_factory import ShipModel
+from fw.dynamics.dynamics_model import Model
 from fw.environments.core.world import TOWING_TANK, WESTERN_SCHELDT, WESTERN_SCHELDT_LEGACY_COLAV
 
 

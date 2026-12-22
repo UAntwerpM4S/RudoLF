@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from fw.collision_avoidance import colav_statistics
 from fw.common.default_positions import TOWING_TANK_ROUTES
 from fw.configuration.config import DEFAULT_HYPERPARAMETERS, MULTI_POLICY_SINGLE_NAME, get_hyperparameters
-from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
 from fw.policies.multi_policy_single_agent import MultiPolicySingleAgent
 from fw.scheduling.agent_manager import _is_towing_tank_multiagent
+from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
 from fw.environments import py_sim_towing_tank as tank
 from fw.dynamics.dynamics_model import Model
 from fw.ships.ship_factory import ShipModel

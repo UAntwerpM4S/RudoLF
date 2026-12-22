@@ -28,9 +28,9 @@ from fw.configuration.wind_current import check_partial_config as check_wind_cur
 from fw.configuration.env_factory import (resolve_environment_name, EnvironmentRegistryError,
                                           require_ros_sync_visualize_only, ROS_SYNC_ENVS)
 from fw.common.default_positions import TOWING_TANK_ROUTES, TOWING_TANK_TANK_ROUTES, TOWING_TANK_DEFAULT_ROUTE
-from fw.environments.py_sim_colav_env import colav_env_class
 from fw.dynamics.ros_sync_model import ROS_SYNC_MODEL_KEYS, ROS_SYNC_MODEL_OPTIONAL_KEYS
 from fw.simulators.ros_sync_bridge import ROS_SYNC_BRIDGE_KEYS
+from fw.environments.py_sim_colav_env import colav_env_class
 
 logger = logging.getLogger(__name__)
 

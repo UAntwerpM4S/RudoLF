@@ -28,7 +28,6 @@ from collections import deque
 from dataclasses import dataclass
 from shapely.geometry import Point
 from typing import Dict, Optional, Tuple
-
 from fw.collision_avoidance.scenario_builder import ScenarioBuilder
 
 logger = logging.getLogger(__name__)

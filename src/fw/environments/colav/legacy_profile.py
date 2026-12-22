@@ -14,10 +14,9 @@ was trained on a mix of both profiles.
 import numpy as np
 
 from typing import Optional
-
 from fw.environments.core import geometry
-from fw.environments.core.observations import LegacyColavObs, ObservationStrategy
 from fw.environments.core.world import WESTERN_SCHELDT_LEGACY_COLAV, WorldConfig
+from fw.environments.core.observations import LegacyColavObs, ObservationStrategy
 
 
 class LegacyColavProfile:
