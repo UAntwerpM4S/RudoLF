@@ -23,7 +23,7 @@ from fw.configuration.env_factory import (
     ENVIRONMENT_CLASSES,
     ENVIRONMENT_CONFIG_BUILDERS,
     TOWING_TANK_ENVS,
-    ros_sync_env_name,
+    ROS_SYNC_ENVS,
 )
 
 
@@ -48,7 +48,7 @@ SURROGATE_CONFIG_READERS["ugent_b01_surrogate_config"] = frozenset({Model.UGENT_
 # Towing-tank config sections and the environments that read them.
 TOWING_TANK_CONFIG_ENVS = {
     "towing_tank_config": TOWING_TANK_ENVS,
-    "ros_sync_config": frozenset({ros_sync_env_name}),
+    "ros_sync_config": ROS_SYNC_ENVS,
 }
 
 
@@ -131,6 +131,9 @@ def describe_block_config(block: PipelineBlock, framework_config: Dict[str, Any]
                 if dynamics_model != Model.FH_TABULAR:
                     settings.pop("fh_scenario", None)     # only FH reads it
                 used[key] = settings
+        elif key == "colav_profile":
+            if canonical_name in COLAV_ENVS:
+                used[key] = framework_config.get(key, "default")
         elif key in TOWING_TANK_CONFIG_ENVS:
             if canonical_name in TOWING_TANK_CONFIG_ENVS[key]:
                 used[key] = framework_config.get(key)
@@ -222,6 +225,10 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
     ship_model = model.ship_model if model.ship_model is not None else framework_config.get("ship_model")
     if dynamics_model == Model.UANTWERP and canonical_name in COLAV_ENVS:
         raise ValueError(f"Block '{block.name}': dynamics model UANTWERP is not supported on {canonical_name}.")
+
+    if "colav_profile" in block.config_overrides and canonical_name not in COLAV_ENVS:
+        raise ValueError(f"Block '{block.name}': 'colav_profile' is only read by {sorted(COLAV_ENVS)}, "
+                         f"but this block uses {canonical_name}.")
 
     for key, envs in TOWING_TANK_CONFIG_ENVS.items():
         if key in block.config_overrides and canonical_name not in envs:

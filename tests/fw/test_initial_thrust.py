@@ -90,16 +90,31 @@ def test_start_thrust_for_other_python_models(model, ship, config):
     assert float(env.performed_action[1]) == pytest.approx(env.ship.specifications.max_thrust)
 
 
-def test_colav_env_starts_at_the_start_thrust():
+def test_default_colav_env_starts_at_the_initial_speed():
     """
-    The COLAV envs (PySimBaseEnv) start at 0 m/s, so at min_thrust whatever
-    initial_speed is, or at initial_thrust.
+    The default COLAV profile starts at initial_speed, with the thrust that holds it (as PySimEnv).
     """
 
     from fw.environments.py_sim_colav_env import PySimColavEnv
 
     env = PySimColavEnv(time_step=1.0, max_steps=20, ship_pos=START, target_pos=TARGET,
                         dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37)
+    env.initial_speed = 3.0
+    env.reset(seed=0)
+    assert env.phys_sim.state.u == 3.0
+    assert float(env.performed_action[1]) > env.ship.specifications.min_thrust
+
+
+def test_legacy_colav_env_starts_at_the_start_thrust():
+    """
+    The legacy COLAV profile starts at 0 m/s, so at min_thrust whatever
+    initial_speed is, or at initial_thrust.
+    """
+
+    from fw.environments.py_sim_colav_env import PySimColavLegacyPolarEnv
+
+    env = PySimColavLegacyPolarEnv(time_step=1.0, max_steps=20, ship_pos=START, target_pos=TARGET,
+                                   dynamics_model=Model.FOSSEN, ship_model=ShipModel.MYZAKO_37)
     env.initial_speed = 3.0
     env.reset(seed=0)
     assert env.phys_sim.state.u == 0.0

@@ -26,8 +26,9 @@ from fw.scheduling.run_spec import PipelineBlock, PipelineSpec, StopConditionSpe
 from fw.configuration.wind_current import EXAMPLE as WIND_CURRENT_EXAMPLE, LEGACY_KEYS as WIND_CURRENT_LEGACY_KEYS
 from fw.configuration.wind_current import check_partial_config as check_wind_current_config
 from fw.configuration.env_factory import (resolve_environment_name, EnvironmentRegistryError,
-                                          require_ros_sync_visualize_only, ros_sync_env_name)
+                                          require_ros_sync_visualize_only, ROS_SYNC_ENVS)
 from fw.common.default_positions import TOWING_TANK_ROUTES, TOWING_TANK_TANK_ROUTES, TOWING_TANK_DEFAULT_ROUTE
+from fw.environments.py_sim_colav_env import colav_env_class
 from fw.dynamics.ros_sync_model import ROS_SYNC_MODEL_KEYS, ROS_SYNC_MODEL_OPTIONAL_KEYS
 from fw.simulators.ros_sync_bridge import ROS_SYNC_BRIDGE_KEYS
 
@@ -207,7 +208,7 @@ def _parse_block(raw_block: Dict[str, Any], index: int, seen_names: Set[str], so
 
     action = raw_block.get("action", "train")
     _validate_choice("action", action, _VALID_ACTIONS, f"{where} ('{name}')")
-    # The towing tank (FhRosSyncEnv) only runs trained policies, as in main.py.
+    # The towing tank (ROS_SYNC_ENVS) only runs trained policies, as in main.py.
     try:
         require_ros_sync_visualize_only(action, {resolve_environment_name(env_type)})
     except ValueError as exc:
@@ -300,7 +301,7 @@ def _parse_config_overrides(raw_block: Dict[str, Any], where: str, name: str) ->
     (checked against the resolved block by _check_block_config).
 
     Raises:
-        PipelineSpecError: A non-dict entry, an unknown key in a surrogate
+        PipelineSpecError: An unknown colav_profile, another non-dict entry, an unknown key in a surrogate
             config, or an unknown key or invalid value in wind_current.
     """
 
@@ -309,6 +310,13 @@ def _parse_config_overrides(raw_block: Dict[str, Any], where: str, name: str) ->
         if key not in raw_block:
             continue
         value = raw_block[key]
+        if key == "colav_profile":
+            try:
+                colav_env_class(value)
+            except ValueError as exc:
+                raise PipelineSpecError(f"{where} ('{name}'): {exc}") from exc
+            overrides[key] = value
+            continue
         if not isinstance(value, dict):
             raise PipelineSpecError(f"{where} ('{name}'): '{key}' must be an object, got {type(value).__name__}.")
         cleaned = {k: v for k, v in value.items() if not str(k).startswith(COMMENT_KEY_PREFIX)}
@@ -337,8 +345,8 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
     If the block's profile cannot be resolved, the rest is left to the block
     itself (as PipelineScheduler._preflight does).
 
-    Also checks a block's towing_tank_config route, and that an FhRosSyncEnv
-    block's route can be sailed in the tank (TOWING_TANK_TANK_ROUTES).
+    Also checks a block's towing_tank_config route, and that a towing-tank
+    (ROS_SYNC_ENVS) block's route can be sailed in the tank (TOWING_TANK_TANK_ROUTES).
 
     Raises:
         PipelineSpecError: For any of these problems.
@@ -365,7 +373,7 @@ def _check_block_config(block: PipelineBlock, where: str) -> None:
     except Exception:
         return
 
-    if resolve_environment_name(block.env_type) == ros_sync_env_name:
+    if resolve_environment_name(block.env_type) in ROS_SYNC_ENVS:
         tank_route = (framework_config.get("towing_tank_config") or {}).get("route", TOWING_TANK_DEFAULT_ROUTE)
         if tank_route not in TOWING_TANK_TANK_ROUTES:
             raise PipelineSpecError(f"{where} ('{block.name}'): towing_tank_config route {tank_route!r} cannot be "

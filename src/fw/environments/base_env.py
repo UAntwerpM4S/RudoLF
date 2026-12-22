@@ -22,7 +22,7 @@ class BaseEnv(gym.Env):
         self._render_mode = render_mode
         self._smoothing_enabled = False
         self._rudder_angle_scaling_enabled = False
-        self._env_name = type(self).__name__
+        self._env_name = self.type_name
         self._sub_environments = {}
         self._training_name = None
 

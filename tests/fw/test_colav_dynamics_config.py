@@ -1,5 +1,5 @@
 """
-The COLAV environments (built on PySimBaseEnv) pass the UGent surrogate
+The COLAV environments (built on PySimEnv) pass the UGent surrogate
 configuration to the dynamics model, refuse UGent for ships other than the
 Tripoli, and avoid np.cross on 2-D vectors (deprecated in NumPy 2.0, an error
 in 2.5).

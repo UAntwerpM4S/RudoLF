@@ -4,12 +4,13 @@ from typing import Optional, Tuple
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_colav_base import PySimColavBaseEnv
+from fw.environments.colav.legacy_profile import LegacyColavProfile
 
 
-class PySimColavPlannerEnv(PySimColavBaseEnv):
+class PySimColavPlannerEnv(LegacyColavProfile, PySimColavBaseEnv):
     """
     Collision avoidance environment for replanning approaches: PySimColavBaseEnv
-    with obstacles regenerated every step by default.
+    with the legacy path-following part and obstacles regenerated every step by default.
     """
 
     def __init__(

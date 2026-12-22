@@ -192,8 +192,8 @@ TOWING_TANK_HYPERPARAMETER_OVERRIDES = {
 CONFIG_PARAMETERS = {
     # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander"; towing tank:
-    # "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv"
-    # (see 'towing_tank_config' below).
+    # "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv",
+    # "FhRosSyncColavEnv" (see 'towing_tank_config' below).
     'env_type': ["PySimEnv"],
     'profile': "default_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"
@@ -216,6 +216,12 @@ CONFIG_PARAMETERS = {
         'current': "none",
         'fh_scenario': "nowindnocurrent",
     },
+    # Western Scheldt COLAV (env_type "PySimColavEnv" or "MultiPolicyColavEnv" only):
+    #   "default": PySimEnv's observation, reward, start speed and UGent bank forces.
+    #   "legacy":  needed for COLAV policies trained before this key existed (12 path
+    #              features, 10 km distance range).
+    # A policy only fits the profile it was trained with.
+    'colav_profile': "default",
     'enable_ukc_check': True,
     'enable_bank_collision_check': True,
     'visualize_best_trained': False,
@@ -242,7 +248,7 @@ CONFIG_PARAMETERS = {
     # see fw.dynamics.ugent_b01_surrogate.
     'ugent_b01_surrogate_config': {"ukc_percent": 379},
     # Towing tank (env_type "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv",
-    # "FhRosSyncEnv"; select ship and dynamics with a profile, e.g.
+    # "FhRosSyncEnv", "FhRosSyncColavEnv"; select ship and dynamics with a profile, e.g.
     # "ugent_b01_surrogate_profile" or "b01_towing_tank_rossync_profile"). These keys
     # replace start_pos, target_pos, trajectory, overall_contour and depth_contour above
     # for the towing-tank envs only; the Western Scheldt envs keep those.
@@ -250,14 +256,15 @@ CONFIG_PARAMETERS = {
     #          route, simulation only: the tank refuses it, it leaves the control
     #          limits); sets trajectory, start_pos and target_pos together (see
     #          fw.common.default_positions.TOWING_TANK_ROUTES).
-    # Dynamics models: Fossen, Nomoto, UGent B01 surrogate, and Model.ROS_SYNC (FhRosSyncEnv).
+    # Dynamics models: UGent B01 surrogate, and Model.ROS_SYNC (FhRosSyncEnv, FhRosSyncColavEnv).
     # Wind and current are not used in the towing tank.
     'towing_tank_config': {
         "route": "bell",
         "overall_contour": "env_towing_tank.csv",
         "depth_contour": "env_towing_tank_depth.csv",
     },
-    # Towing tank through RosSync (env_type "FhRosSyncEnv", Model.ROS_SYNC). Needs the
+    # Towing tank through RosSync (env_type "FhRosSyncEnv" or "FhRosSyncColavEnv",
+    # Model.ROS_SYNC; visualize only). Needs the
     # ROSSYNC_DLL environment variable (full path of ManagedRosSync.dll). Connection:
     # RosSync server host/port; control_timeout [s]: maximum wait at every episode
     # start for the tank to give control (the ACS positions the ship first, which
