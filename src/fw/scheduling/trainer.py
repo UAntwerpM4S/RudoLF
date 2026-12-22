@@ -18,7 +18,7 @@ from fw.configuration.env_factory import (
     sync_sim_env_name,
     py_sim_env_towingtank_name,
     py_sim_towingtank_multiagent_name,
-    ros_sync_env_name,
+    ROS_SYNC_ENVS,
     ENVIRONMENT_CLASSES,
     ENVIRONMENT_CONFIG_BUILDERS,
 )
@@ -383,8 +383,8 @@ class Trainer:
             ValueError: For an environment reward evaluation does not support.
         """
 
-        if canonical_name == ros_sync_env_name:
-            raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
+        if canonical_name in ROS_SYNC_ENVS:
+            raise ValueError(f"{canonical_name} (towing tank) is not used for training or reward evaluation.")
         if canonical_name == py_sim_towingtank_multiagent_name:
             raise ValueError(f"{py_sim_towingtank_multiagent_name} (towing-tank COLAV) needs the multi-policy "
                              f"agent with its frozen path-following slot; reward evaluation does not support it.")
@@ -405,8 +405,8 @@ class Trainer:
         Bypasses the factory cache so each reward configuration is isolated.
         """
 
-        if canonical_name == ros_sync_env_name:
-            raise ValueError(f"{ros_sync_env_name} (towing tank) is not used for training or reward evaluation.")
+        if canonical_name in ROS_SYNC_ENVS:
+            raise ValueError(f"{canonical_name} (towing tank) is not used for training or reward evaluation.")
         if canonical_name == py_sim_towingtank_multiagent_name:
             raise ValueError(f"{py_sim_towingtank_multiagent_name} (towing-tank COLAV) needs the multi-policy "
                              f"agent with its frozen path-following slot; reward evaluation does not support it.")

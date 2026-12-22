@@ -61,7 +61,8 @@ def _yaw_scale_envs(env) -> list:
     """
     The (unwrapped) envs whose observed yaw-rate scale follows a policy: the
     sub-environments of a multi-ship env, else the env itself; envs without
-    set_yaw_rate_obs_scale are left out.
+    set_yaw_rate_obs_scale, or whose observation does not use the scale
+    (ObservationStrategy.USES_YAW_RATE_OBS_SCALE), are left out.
     """
 
     if env is None:
@@ -69,7 +70,8 @@ def _yaw_scale_envs(env) -> list:
     subs = getattr(env, "sub_environments", None)
     candidates = list(subs.values() if isinstance(subs, dict) else subs) if subs else [env]
     envs = [getattr(e, "unwrapped", e) for e in candidates]
-    return [e for e in envs if hasattr(e, "set_yaw_rate_obs_scale")]
+    return [e for e in envs if hasattr(e, "set_yaw_rate_obs_scale")
+            and getattr(getattr(e, "OBSERVATION", None), "USES_YAW_RATE_OBS_SCALE", True)]
 
 
 def env_yaw_rate_obs_scale(env) -> Optional[float]:

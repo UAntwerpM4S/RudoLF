@@ -639,7 +639,7 @@ ProfileRegistry.register(VesselProfile(
 ProfileRegistry.register(VesselProfile(
     name="b01_towing_tank_rossync_profile",
     description=(
-        "Run a B01-surrogate-trained policy in the towing tank (FhRosSyncEnv, Model.ROS_SYNC). "
+        "Run a B01-surrogate-trained policy in the towing tank (FhRosSyncEnv or FhRosSyncColavEnv, Model.ROS_SYNC). "
         "Same actuator settings as ugent_b01_surrogate_profile."
     ),
     run_mode=RunMode.INFERENCE,

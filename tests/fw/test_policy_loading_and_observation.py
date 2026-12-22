@@ -446,44 +446,44 @@ def test_ugent_yaw_scale_follows_the_ukc():
 
 
 @pytest.mark.parametrize("ship_model", [ShipModel.MYZAKO_37, ShipModel.TRIPOLI])
-def test_colav_observes_the_previous_rudder_angle_and_no_thrust(ship_model):
+def test_legacy_colav_observes_the_previous_rudder_angle_and_no_thrust(ship_model):
     """
-    COLAV envs: 12 base features; feature 10 is the previous rudder angle [rad]
+    Legacy COLAV profile: 12 base features; feature 10 is the previous rudder angle [rad]
     and there is no thrust feature.
     """
 
-    from fw.environments.py_sim_colav_env import PySimColavEnv
-    from fw.environments.py_sim_base_env import PySimBaseEnv
+    from fw.environments.py_sim_colav_env import PySimColavLegacyPolarEnv
 
-    env = PySimColavEnv(time_step=1.0, max_steps=200, ship_pos=START, target_pos=TARGET,
-                        dynamics_model=Model.FOSSEN, ship_model=ship_model)
+    env = PySimColavLegacyPolarEnv(time_step=1.0, max_steps=200, ship_pos=START, target_pos=TARGET,
+                                   dynamics_model=Model.FOSSEN, ship_model=ship_model)
     env.enable_smoothing = False
     obs, _ = env.reset(seed=0)
-    assert PySimBaseEnv._get_obs(env).shape == (12,)
+    assert env.OBSERVATION.observe(env).shape == (12,)
     assert env.observation_space.contains(obs)
     for rudder in (1.0, -1.0):
         env.step(np.array([rudder, 0.5], dtype=np.float32))
-        base = PySimBaseEnv._get_obs(env)
+        base = env.OBSERVATION.observe(env)
         assert base[10] == pytest.approx(rudder * env.ship.specifications.max_rudder_angle, abs=1e-6)
 
 
-def test_colav_yaw_rate_is_scaled_by_the_ship_limit():
+def test_legacy_colav_yaw_rate_is_scaled_by_the_ship_limit():
     """
-    COLAV envs have no yaw-rate scale of their own: the observed yaw rate is
-    divided by the ship's yaw-rate limit.
+    Legacy COLAV profile: the observed yaw rate is divided by the ship's yaw-rate
+    limit; the default profile uses PySimEnv's scale of the dynamics model.
     """
 
-    import fw.environments.py_sim_base_env as colav_base
-    from fw.environments.py_sim_colav_env import PySimColavEnv
+    from fw.environments.py_sim_colav_env import PySimColavEnv, PySimColavLegacyPolarEnv
+    from fw.environments.py_sim_env import YAW_RATE_OBS_SCALES
 
-    assert not hasattr(colav_base, "YAW_RATE_OBS_SCALES")
-    env = PySimColavEnv(time_step=1.0, max_steps=5, ship_pos=START, target_pos=TARGET,
-                        dynamics_model=Model.NOMOTO, ship_model=ShipModel.MYZAKO_37)
-    assert not hasattr(env, "set_yaw_rate_obs_scale")
-    env.reset(seed=0)
-    obs, *_ = env.step(np.array([1.0, 1.0], dtype=np.float32))
-    limit = env.ship.specifications.yaw_rate_limits[1]
-    assert obs[2] == pytest.approx(np.clip(env.phys_sim.state.r / limit, -1, 1), abs=1e-6)
+    for cls in (PySimColavEnv, PySimColavLegacyPolarEnv):
+        env = cls(time_step=1.0, max_steps=5, ship_pos=START, target_pos=TARGET,
+                  dynamics_model=Model.NOMOTO, ship_model=ShipModel.MYZAKO_37)
+        env.reset(seed=0)
+        obs, *_ = env.step(np.array([1.0, 1.0], dtype=np.float32))
+        scale = (YAW_RATE_OBS_SCALES[Model.NOMOTO] if cls is PySimColavEnv
+                 else env.ship.specifications.yaw_rate_limits[1])
+        assert float(obs[2]) == pytest.approx(float(np.clip(env.phys_sim.state.r / scale, -1, 1)))
+        assert float(obs[2]) != 0.0
 
 
 def _saved_scale(path):
@@ -584,23 +584,23 @@ def test_policy_file_without_a_scale_gets_0_04_in_pysimenv(tmp_path, caplog):
     assert _saved_scale(tmp_path / "resaved_policy.zip") == 0.04
 
 
-def test_policy_file_without_a_scale_loads_in_colav(tmp_path):
+def test_policy_file_without_a_scale_loads_in_legacy_colav(tmp_path):
     """
-    COLAV envs have no yaw-rate scale: a policy file without a stored scale
+    The legacy COLAV observation has no yaw-rate scale: a policy file without a stored scale
     loads, and no scale is applied to the env or stored with the policy.
     """
 
-    from fw.environments.py_sim_colav_env import PySimColavEnv
+    from fw.environments.py_sim_colav_env import PySimColavLegacyPolarEnv
     from fw.policies.ppo_policy import PPOPolicy
     from fw.policies.single_ppo_agent import SinglePPOAgent
 
-    env = PySimColavEnv(time_step=1.0, max_steps=5, ship_pos=START, target_pos=TARGET,
-                        dynamics_model=Model.NOMOTO, ship_model=ShipModel.MYZAKO_37)
+    env = PySimColavLegacyPolarEnv(time_step=1.0, max_steps=5, ship_pos=START, target_pos=TARGET,
+                                   dynamics_model=Model.NOMOTO, ship_model=ShipModel.MYZAKO_37)
     dim = env.observation_space.shape[0]
     PPOPolicy(dim, 2, "cpu").save(str(tmp_path / "unstored_colav_policy"))
     agent = SinglePPOAgent(environment=env, model_dir=str(tmp_path))
     agent.load_policy("unstored_colav_policy")
-    assert not hasattr(env, "yaw_rate_obs_scale")
+    assert env.yaw_rate_obs_scale == env.own_yaw_rate_obs_scale
     assert agent.policy.yaw_rate_obs_scale is None
 
 
