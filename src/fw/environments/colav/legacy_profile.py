@@ -58,7 +58,7 @@ class LegacyColavProfile:
         runs reproduce exactly.
         """
 
-        rudder_angle = self.performed_action[0]     # float32, as in the recorded legacy runs
+        rudder_angle = self.performed_action[0]     # float32, as before the profiles: reproduces legacy rewards exactly
         r_forward = - 1.25 * abs(target_velocity - velocity) / target_velocity
         r_heading_alignment = - 0.5 * abs(heading_error)
         r_cte = - 0.05 * cross_track_error

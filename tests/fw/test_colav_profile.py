@@ -30,13 +30,13 @@ def _env(cls, **kwargs):
 
 def _framework_config(**overrides):
     """
-    config.py's settings on Fossen Myzako, with overrides.
+    config.py's settings on Fossen Myzako and the default COLAV profile, with overrides.
     """
 
     from fw.configuration.config import load_config_parameters
 
     config = load_config_parameters()
-    config.update(ship_model=ShipModel.MYZAKO_37, dynamics_model=Model.FOSSEN)
+    config.update(ship_model=ShipModel.MYZAKO_37, dynamics_model=Model.FOSSEN, colav_profile="default")
     config.update(overrides)
     return config
 

@@ -110,10 +110,3 @@ copy the trained file in `src/models` first:
   `COLAV_CONFIG`; add `PolarRangefinderMixin` and `POLAR_CONFIG` for the polar scan.
 - **Using it from `config.py`:** add a wrapper, a config builder, a name and an alias in
   `configuration/env_factory.py`.
-- **Guarding it:** add a case to `tests/fw/reference_runs/reference_cases.py` and record only that case:
-  `PYTHONPATH=src python -m tests.fw.reference_runs.record_reference_runs <case>`
-
-## Reference runs
-
-`tests/fw/reference_runs` replays stored runs and compares every step. Re-record only for an intended
-behaviour change, and commit the new data with it. The legacy COLAV cases must never change.
