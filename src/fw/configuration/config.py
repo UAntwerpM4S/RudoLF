@@ -194,10 +194,10 @@ CONFIG_PARAMETERS = {
     # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander"; towing tank:
     # "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv",
     # "FhRosSyncColavEnv" (see 'towing_tank_config' below).
-    'env_type': ["MultiPolicyColavEnv"],
-    'profile': "multi_policy_colav_profile",       # see ProfileRegistry, e.g.
+    'env_type': ["PySimEnv"],
+    'profile': "default_profile",       # see ProfileRegistry, e.g.
                                         # "myzako_pysim_to_fhsim_transfer_profile"
-    'action': "visualize",  # Valid action values: "train", "visualize", "evaluate_reward"
+    'action': "train",  # Valid action values: "train", "visualize", "evaluate_reward"
     'log_level': "INFO",  # Valid: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
     # Wind and current (fw.configuration.wind_current), three independent settings:
     #   observe_wind/observe_current: "off" (no slots), "zeros" (2 slots, always 0),
@@ -259,7 +259,7 @@ CONFIG_PARAMETERS = {
     # Dynamics models: UGent B01 surrogate, and Model.ROS_SYNC (FhRosSyncEnv, FhRosSyncColavEnv).
     # Wind and current are not used in the towing tank.
     'towing_tank_config': {
-        "route": "step",
+        "route": "bell",
         "overall_contour": "env_towing_tank.csv",
         "depth_contour": "env_towing_tank_depth.csv",
     },
@@ -292,7 +292,7 @@ CONFIG_PARAMETERS = {
     },
     'ship_model': ShipModel.MYZAKO_37,
     'dynamics_model': Model.FOSSEN,
-    'live_animation': True,
+    'live_animation': False,
 
     # Evaluate reward configurations
     'reward_configs': [
