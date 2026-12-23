@@ -10,8 +10,8 @@ import numpy as np
 from typing import Optional
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
-from fw.environments.py_sim_towing_tank_colav_base import PySimTowingTankColavBaseEnv
 from fw.environments.colav.polar_mixin import PolarConfig, PolarRangefinderMixin
+from fw.environments.py_sim_towing_tank_colav_base import PySimTowingTankColavBaseEnv
 
 logger = logging.getLogger(__name__)
 

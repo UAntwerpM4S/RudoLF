@@ -206,8 +206,8 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
     an environment that does not read it, a block surrogate config for a
     dynamics model the block does not use, and for Model.UANTWERP the preset in
     effect (config.py merged with the block's override) against the block's ship.
-    An unknown preset is left to the block (as in check_block_wind_current); run_loader checks the
-    block's own preset name.
+    An unknown preset is left to the block (as in check_block_wind_current);
+    run_loader checks the block's own preset name.
 
     Args:
         block: The block.

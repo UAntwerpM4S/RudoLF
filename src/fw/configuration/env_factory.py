@@ -1152,7 +1152,8 @@ def build_colav_config(framework_config: dict, extra: dict | None = None) -> dic
         "ugent_b01_surrogate_config": framework_config.get("ugent_b01_surrogate_config", {}),
         "colav_profile":       colav_profile,
     }
-    # The legacy profile always checks bank and UKC, and has its own fixed reward.
+    # The legacy profile always checks the bank and has its own fixed reward (the UKC
+    # check has no effect in the COLAV environments).
     if colav_profile != "legacy":
         cfg.update({
             "enable_bank_collision_check": get_validated_bool(framework_config, "enable_bank_collision_check", True),

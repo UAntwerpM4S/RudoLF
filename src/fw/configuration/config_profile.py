@@ -94,8 +94,8 @@ class ScenarioConfig:
         initial_thrust: Thrust the actuators start an episode with, in thrust
             units ([min_thrust, max_thrust] of the ship, checked at reset). None:
             the fixed thrust in ThrustMode.FIXED, else the thrust that holds
-            initial_speed (Fossen, Nomoto, UGent and B01 surrogates; calm water),
-            else min_thrust.
+            initial_speed (Fossen, FossenSwayFlip, Nomoto, UGent and B01
+            surrogates; calm water), else min_thrust.
     """
 
     initial_speed: Optional[float] = None

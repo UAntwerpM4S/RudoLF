@@ -4,7 +4,8 @@ from typing import Callable, Dict, Optional
 class Reward:
     """
     Configurable reward calculator of the ship navigation environments: a profile
-    selects the components, the reward is their weighted sum. Weights can be overridden per instance.
+    selects the components, the reward is their weighted sum. Weights can be
+    overridden per instance.
     """
 
     # Default per-component weights (negative values act as penalties).

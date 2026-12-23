@@ -58,14 +58,15 @@ VIEWPORT_H = 400
 
 class ContactDetector(contactListener):
     """
-    Box2D contact listener: sets env.game_over when the lander body touches
-    something, and each leg's ground_contact.
+    ContactDetector.
     """
 
     def __init__(self, env):
         """
+        Initialize the instance.
+
         Args:
-            env: LunarLander whose contacts are tracked.
+            env: Description.
         """
 
         contactListener.__init__(self)
@@ -73,10 +74,10 @@ class ContactDetector(contactListener):
 
     def BeginContact(self, contact):
         """
-        Lander body: game over; leg: ground_contact = True.
+        BeginContact.
 
         Args:
-            contact: Box2D contact that starts.
+            contact: Description.
         """
 
         if (
@@ -90,10 +91,10 @@ class ContactDetector(contactListener):
 
     def EndContact(self, contact):
         """
-        Leg: ground_contact = False.
+        EndContact.
 
         Args:
-            contact: Box2D contact that ends.
+            contact: Description.
         """
 
         for i in range(2):
@@ -245,16 +246,16 @@ class LunarLander(BaseEnv, EzPickle):
         turbulence_power: float = 1.5,
     ):
         """
-        Args:
-            render_mode: "human", "rgb_array" or None.
-            continuous: Box(2) action [main, lateral] instead of Discrete(4).
-            gravity: Gravitational constant, between -12 and 0 (exclusive).
-            enable_wind: Apply wind to the lander while neither leg touches the ground.
-            wind_power: Maximum linear wind force (recommended 0 to 20).
-            turbulence_power: Maximum rotational wind (recommended 0 to 2).
+        Initialize the instance.
 
-        Raises:
-            AssertionError: If gravity is outside its range.
+        Args:
+            render_mode: Description.
+            continuous: Description.
+            gravity: Description.
+            enable_wind: Description.
+            wind_power: Description.
+            turbulence_power: Description.
+            ,: Description.
         """
 
         BaseEnv.__init__(self, render_mode)
@@ -352,7 +353,7 @@ class LunarLander(BaseEnv, EzPickle):
 
     def _destroy(self):
         """
-        Destroy the moon, lander, legs and particles of the current episode, if any.
+        Destroy.
         """
 
         if not self.moon:
@@ -373,14 +374,11 @@ class LunarLander(BaseEnv, EzPickle):
         options: Optional[dict] = None,
     ):
         """
-        Start a new episode with a new Box2D world.
+        Reset the environment state.
 
         Args:
             seed: Optional RNG seed.
-            options: Not used.
-
-        Returns:
-            (observation, info): the 8-element state (after one no-op step) and {}.
+            options: Optional reset options.
         """
 
         super().reset(seed=seed)
@@ -509,16 +507,13 @@ class LunarLander(BaseEnv, EzPickle):
 
     def _create_particle(self, mass, x, y, ttl):
         """
-        Add one engine-exhaust particle to the world.
+        Create particle.
 
         Args:
-            mass: Density of the particle's fixture.
-            x: World x position.
-            y: World y position.
-            ttl: Initial time to live; expired particles (ttl < 0) are removed.
-
-        Returns:
-            The Box2D body.
+            mass: Description.
+            x: Description.
+            y: Description.
+            ttl: Description.
         """
 
         p = self.world.CreateDynamicBody(
@@ -540,10 +535,10 @@ class LunarLander(BaseEnv, EzPickle):
 
     def _clean_particles(self, all_particle):
         """
-        Remove the oldest particles while expired (ttl < 0).
+        Clean particles.
 
         Args:
-            all_particle: Remove all particles instead.
+            all_particle: Description.
         """
 
         while self.particles and (all_particle or self.particles[0].ttl < 0):
@@ -551,14 +546,10 @@ class LunarLander(BaseEnv, EzPickle):
 
     def step(self, action):
         """
-        Advance one frame (1 / FPS s).
+        Step.
 
         Args:
-            action: 0-3 (discrete) or [main, lateral] in [-1, 1] (continuous).
-
-        Returns:
-            (observation, reward, terminated, truncated, {}); truncated after
-            max_episode_steps steps.
+            action: Description.
         """
 
         assert self.lander is not None
@@ -762,9 +753,7 @@ class LunarLander(BaseEnv, EzPickle):
 
     def render(self):
         """
-        Draw the current state: in a window ("human") or returned as an RGB
-        array ("rgb_array"). Without a render mode: only a warning if the env was
-        made with gym.make, else an AssertionError.
+        Render.
         """
 
         if self.render_mode is None:
@@ -884,7 +873,7 @@ class LunarLander(BaseEnv, EzPickle):
 
     def close(self):
         """
-        Close the pygame window, if open.
+        Close.
         """
 
         if self.screen is not None:
@@ -951,15 +940,12 @@ def heuristic(env, s):
 
 def demo_heuristic_lander(env, seed=None, render=False):
     """
-    Run one episode with `heuristic` and print its progress.
+    Demo heuristic lander.
 
     Args:
-        env: LunarLander environment.
-        seed: Optional RNG seed for the reset.
-        render: Render every step and close the environment at the end.
-
-    Returns:
-        Total reward.
+        env: Description.
+        seed: Description.
+        render: Description.
     """
 
     total_reward = 0
@@ -988,13 +974,12 @@ def demo_heuristic_lander(env, seed=None, render=False):
 
 class LunarLanderContinuous:
     """
-    Placeholder that refuses direct use; use gym.make(..., continuous=True).
+    LunarLanderContinuous.
     """
 
     def __init__(self):
         """
-        Raises:
-            gymnasium.error.Error: Always.
+        Initialize the instance.
         """
 
         raise error.Error(
