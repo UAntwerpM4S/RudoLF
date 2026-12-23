@@ -69,7 +69,7 @@ TRAINING_SPEED_PROFILES = {
 
 def _resolve_repo_relative_path(value: str, repo_root: Path) -> str:
     """
-    Resolve a runtime-settings path relative to the repository root.
+    Resolve a runtime-settings path relative to repo_root (the callers pass src/).
     """
 
     if not value:

@@ -163,8 +163,7 @@ class AirSimSessionExporter:
         Args:
             session_name: Session label, used for the folder name.
             metadata: Optional initial metadata.
-            export_dir: Root export directory; defaults to the workspace
-                `exports` folder.
+            export_dir: Root export directory; defaults to `src/exports`.
             flush_interval: Rows buffered before the async writer flushes.
             session_type: E.g. "inference" or "visualisation"; sets default filenames.
             telemetry_filename: Optional explicit telemetry CSV filename.
