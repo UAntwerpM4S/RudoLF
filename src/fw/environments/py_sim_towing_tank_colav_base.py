@@ -80,8 +80,8 @@ class PySimTowingTankColavBaseEnv(ColavMixin, PySimTowingTankEnv):
             scenario_probs: Optional[Sequence[float]] = (1.0,),
             scenario_obstacle_level: Optional[str] = "episode",
             # Obstacle population configuration
-            obstacle_population: Optional[list] = None,
-            obstacle_weights: Optional[list] = None,
+            obstacle_population: Optional[Sequence[int]] = None,
+            obstacle_weights: Optional[Sequence[float]] = None,
             # True: classifier locked to the builder's ground-truth label (geometric
             # classification only computed for metrics). False: pure geometric
             # classification, so its error rate can be measured.
@@ -125,10 +125,6 @@ class PySimTowingTankColavBaseEnv(ColavMixin, PySimTowingTankEnv):
                 (see PySimTowingTankEnv).
             ros_sync_config: Model.ROS_SYNC configuration (see PySimTowingTankEnv).
         """
-
-        # Fresh lists per instance; None is passed on unchanged.
-        scenario_types = None if scenario_types is None else list(scenario_types)
-        scenario_probs = None if scenario_probs is None else list(scenario_probs)
 
         self._init_colav_state(
             ground_truth_classification=ground_truth_classification,

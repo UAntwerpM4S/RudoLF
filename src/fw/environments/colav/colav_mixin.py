@@ -27,7 +27,7 @@ matplotlib.rcParams['figure.raise_window'] = False
 from collections import deque
 from dataclasses import dataclass
 from shapely.geometry import Point, Polygon
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 from fw.collision_avoidance.scenario_builder import ScenarioBuilder
 
 if TYPE_CHECKING:
@@ -184,10 +184,10 @@ class ColavMixin:
             encounter_range: float,
             enable_variable_ship_size: bool,
             enable_obstacles: bool,
-            obstacle_population: Optional[list],
-            obstacle_weights: Optional[list],
-            scenario_types: Optional[list],
-            scenario_probs: Optional[list],
+            obstacle_population: Optional[Sequence[int]],
+            obstacle_weights: Optional[Sequence[float]],
+            scenario_types: Optional[Sequence[str]],
+            scenario_probs: Optional[Sequence[float]],
             scenario_obstacle_level: Optional[str],
             evaluate: bool,
     ) -> None:

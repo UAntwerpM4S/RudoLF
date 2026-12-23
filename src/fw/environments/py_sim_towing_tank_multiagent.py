@@ -142,12 +142,6 @@ class PySimTowingTankMultiAgentEnv(PolarRangefinderMixin, PySimTowingTankColavBa
                 type(self).__name__, sorted(kwargs),
             )
 
-        # Fresh lists per instance; None is passed on unchanged.
-        scenario_types = None if scenario_types is None else list(scenario_types)
-        scenario_probs = None if scenario_probs is None else list(scenario_probs)
-        obstacle_population = None if obstacle_population is None else list(obstacle_population)
-        obstacle_weights = None if obstacle_weights is None else list(obstacle_weights)
-
         self._init_polar_state(
             include_scenario_one_hot=include_scenario_one_hot,
             focused_encounter_mode=focused_encounter_mode,

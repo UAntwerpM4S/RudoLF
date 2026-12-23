@@ -18,7 +18,7 @@ import numpy as np
 import gymnasium as gym
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Sequence, Tuple
 from fw.collision_avoidance.scenario_classifier import NUM_SCENARIOS
 
 if TYPE_CHECKING:
@@ -171,7 +171,7 @@ class PolarRangefinderMixin:
 
     @staticmethod
     def _polar_scenario_defaults(scenario_obstacle_level: Optional[str],
-                                 scenario_probs: Optional[list]) -> Tuple[str, list]:
+                                 scenario_probs: Optional[Sequence[float]]) -> Tuple[str, Sequence[float]]:
         """
         Defaults for None: step-level spawning, and overtaking, head-on and
         crossing-right about equally likely.

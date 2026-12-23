@@ -7,12 +7,12 @@ path-following part (COLAV_PROFILES).
 import logging
 import numpy as np
 
-from typing import Dict, Optional, Type
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_colav_base import PySimColavBaseEnv
 from fw.environments.colav.legacy_profile import LegacyColavProfile
 from fw.environments.colav.polar_mixin import PolarConfig, PolarRangefinderMixin
+from typing import Dict, Optional, Sequence, Type
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ class PySimColavPolarEnv(PolarRangefinderMixin, PySimColavBaseEnv):
             include_scenario_one_hot: bool = False,
             # Scenario configuration (passed to base)
             scenario_types: Optional[list] = None,
-            scenario_probs: Optional[list] = None,
+            scenario_probs: Optional[Sequence[float]] = None,
             obstacle_population: Optional[list] = None,
             obstacle_weights: Optional[list] = None,
             scenario_obstacle_level: Optional[str] = None,

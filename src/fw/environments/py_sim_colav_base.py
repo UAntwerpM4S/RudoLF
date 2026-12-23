@@ -12,13 +12,13 @@ Class hierarchy:
 
 import numpy as np
 
-from typing import Dict, Optional
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_env import PySimEnv
 from fw.configuration.wind_current import OFF, ZEROS, WindCurrentSpec
 from fw.environments.colav.colav_mixin import ColavConfig, ColavMixin
 from fw.collision_avoidance.scenario_classifier import ScenarioClassifier
+from typing import Dict, Optional, Sequence
 
 # COLAV settings of the Western Scheldt (full scale). The spawn rules are
 # ScenarioBuilder's defaults.
@@ -76,7 +76,7 @@ class PySimColavBaseEnv(ColavMixin, PySimEnv):
             evaluate: bool = False,
             # Scenario type configuration
             scenario_types: Optional[list] = None,
-            scenario_probs: Optional[list] = None,
+            scenario_probs: Optional[Sequence[float]] = None,
             scenario_obstacle_level: Optional[str] = None,
             # Obstacle population configuration
             obstacle_population: Optional[list] = None,
