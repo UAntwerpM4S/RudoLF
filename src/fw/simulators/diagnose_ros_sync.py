@@ -75,6 +75,9 @@ def _hold(bridge: RosSyncBridge, rudder_deg: float, propeller: float, duration: 
 
     Returns:
         [(x, y, heading [deg], r [deg/s], u, v, t)] per second, framework conventions.
+
+    Raises:
+        RuntimeError: The tank took control back during the hold.
     """
 
     ship = bridge.ship_interface

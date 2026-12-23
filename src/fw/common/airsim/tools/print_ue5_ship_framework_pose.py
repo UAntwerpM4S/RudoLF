@@ -3,13 +3,13 @@ Print the current UE5 AirSim ship pose in both raw and framework coordinates.
 
 Run from the repository root:
 
-    python print_ue5_ship_framework_pose.py
+    python src/fw/common/airsim/tools/print_ue5_ship_framework_pose.py
 
 Optional:
 
-    python print_ue5_ship_framework_pose.py --json
-    python print_ue5_ship_framework_pose.py --draw-reference
-    python print_ue5_ship_framework_pose.py --ip 127.0.0.1 --port 41451
+    python src/fw/common/airsim/tools/print_ue5_ship_framework_pose.py --json
+    python src/fw/common/airsim/tools/print_ue5_ship_framework_pose.py --draw-reference
+    python src/fw/common/airsim/tools/print_ue5_ship_framework_pose.py --ip 127.0.0.1 --port 41451
 """
 
 from __future__ import annotations

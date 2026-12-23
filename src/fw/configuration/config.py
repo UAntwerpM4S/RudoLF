@@ -190,8 +190,8 @@ TOWING_TANK_HYPERPARAMETER_OVERRIDES = {
 }
 
 CONFIG_PARAMETERS = {
-    # One or a list of: "PySimEnv", "FhSimEnv", "MultiSimEnv",
-    # "MultiPolicyColavEnv", "AirSimEnv", "LunarLander"; towing tank:
+    # One or a list of: "PySimEnv", "FhSimEnv", "FhSimSyncEnv", "MultiSimEnv",
+    # "PySimColavEnv", "MultiPolicyColavEnv", "AirSimEnv", "LunarLander"; towing tank:
     # "PySimTowingTankEnv", "PySimTowingTankMultiAgentEnv", "FhRosSyncEnv",
     # "FhRosSyncColavEnv" (see 'towing_tank_config' below).
     'env_type': ["PySimEnv"],

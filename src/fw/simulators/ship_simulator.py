@@ -14,13 +14,14 @@ from fw.dynamics.ros_sync_model import RosSyncModel
 
 class ShipSimulator(BaseSimulator):
     """
-    Ship simulator: actuator dynamics plus a dynamics model (Fossen, Nomoto,
-    UGentSurrogate, UGentB01Surrogate, UAntwerpSurrogate or FhTabularModel),
-    integrated into an earth-fixed state with midpoint heading integration.
+    Ship simulator: actuator dynamics plus a dynamics model (Fossen, FossenSwayFlip,
+    Nomoto, UGentSurrogate, UGentB01Surrogate, UAntwerpSurrogate, FhTabularModel or
+    RosSyncModel), integrated into an earth-fixed state with midpoint heading
+    integration.
 
     Every model implements u, v, r = dynamics.step(state, rudder, thrust, dt)
-    and returns unclipped velocities (FH reads them from its engine);
-    ShipSimulator clips them for all models.
+    and returns unclipped velocities (FH and the towing tank read them from their
+    engine); ShipSimulator clips them for all models.
 
     Wind and current come only from models that simulate them themselves
     (dynamics.simulated_wind_current(): FhTabularModel, UAntwerpSurrogate
@@ -82,9 +83,9 @@ class ShipSimulator(BaseSimulator):
     def reset(self, state: VesselState, rng: Optional[np.random.Generator] = None, *,
               initial_thrust: Optional[float] = None, initial_rudder: float = 0.0) -> None:
         """
-        Reset to `state` with the actuators at `initial_thrust` (see
-        BaseSimulator.reset) and start a new episode of the dynamics model
-        (DynamicsBase.reset_episode, with `rng`).
+        Reset to `state` with the actuators at `initial_thrust` and
+        `initial_rudder` [rad] (see BaseSimulator.reset) and start a new
+        episode of the dynamics model (DynamicsBase.reset_episode, with `rng`).
         """
 
         super().reset(state, initial_thrust, initial_rudder)
@@ -132,8 +133,8 @@ class ShipSimulator(BaseSimulator):
         """
         Advance one environment time step: map the normalized action to actuator
         commands (ActionMapper), then per sub-step run the actuator model and
-        integrate(). For FhTabularModel, position and heading are then taken from
-        the FH engine.
+        integrate(). Position and heading are then taken from the FH engine for
+        FhTabularModel, and from the tank (last_step_pose()) for RosSyncModel.
 
         Args:
             action:                      Normalized [rudder, thrust] in [-1, 1].

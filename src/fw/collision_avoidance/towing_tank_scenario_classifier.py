@@ -108,6 +108,17 @@ class ScenarioClassifier:
     cpa_safety_factor, cpa_clearance:
         Effective CPA threshold is at least
         ``factor * (own_ship_radius + target_radius) + clearance``.
+    pass_behind_angle_deg:
+        Minimum absolute bearing of the target from the bow for the geometric
+        pass detection (which also needs it on the port side and receding).
+    receding_distance:
+        Increase over the minimum observed separation (metres) from which the
+        target counts as receding.
+    receding_confirm_steps:
+        Without a TCPA: number of receding steps (or steps since the pass) that
+        confirm the CPA is behind.
+    min_post_cpa_time:
+        With a TCPA: time after the CPA (seconds) that confirms it is behind.
     recovery_cte:
         Maximum absolute cross-track error for route recovery (metres).
     recovery_heading_tolerance_deg:

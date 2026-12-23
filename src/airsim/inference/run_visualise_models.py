@@ -223,17 +223,19 @@ class VisualiseModelsRunner:
             log_every: Log every N steps when logging is enabled.
             save_slot: AirSim save slot to load before playback.
             simulation_speed: UE5 simulation-speed multiplier.
-            mirror_controls_in_ue5: Mirror framework controls into UE5.
-            animate_steering_in_ue5: Animate steering while mirroring.
-            animate_throttle_in_ue5: Animate throttle while mirroring.
-            render_interpolation_steps: Number of interpolation steps per UE5 update.
+            mirror_controls_in_ue5: Mirror framework controls into UE5 (the two animate_* flags are
+                then ignored).
+            animate_steering_in_ue5: Animate only the steering (if neither of the other
+                two modes is on).
+            animate_throttle_in_ue5: Animate steering and throttle (without mirroring).
+            render_interpolation_steps: Minimum number of interpolation steps per framework step.
             steering_visual_gain: Steering visualization gain.
             throttle_visual_gain: Throttle visualization gain.
-            use_kinematics_in_ue5: Move the UE5 actor kinematically.
+            use_kinematics_in_ue5: Set pose and velocities instead of the pose only.
             min_render_hz: Minimum UE5 render update rate target.
             max_translation_step: Maximum translation distance per interpolation step.
             max_yaw_step_deg: Maximum yaw delta per interpolation step [deg].
-            lock_path_in_ue5: Lock motion onto the framework path.
+            lock_path_in_ue5: Stretch the playback so that every interpolation step is shown.
             vehicle_object_name: Optional UE5 vehicle object override.
             draw_ship_trail_in_ue5: Draw a blue trail behind the ship in UE5.
             ship_trail_thickness: Thickness of the ship trail.

@@ -2,7 +2,7 @@
 Apply a VesselProfile (fw.configuration.config_profile) to existing framework objects:
 
 * CONFIG_PARAMETERS dict: ship_model, dynamics_model
-* BaseEnv: smoothing flag, rudder-angle scaling flag, initial speed
+* BaseEnv: smoothing flag, rudder-angle scaling flag, initial speed, initial thrust
 * BaseSimulator: actuator-limit overrides
 * Raw [rudder, thrust] actions: fixed-thrust substitution only. Rudder-angle
   scaling is a flag on BaseEnv passed down to the dynamics model's step()
@@ -12,17 +12,19 @@ Usage::
 
     from fw.configuration.config_profile import ProfileRegistry
     from fw.configuration.profile_applier import apply_profile
-    from fw.configuration.config import get_config_parameters
+    from fw.configuration.config import load_config_parameters
 
-    profile = ProfileRegistry.get("inference_pysim")
-    cfg = get_config_parameters()
+    profile = ProfileRegistry.get("default_profile")
+
+    cfg = load_config_parameters()      # get_config_parameters() already applies one
     apply_profile(profile, config=cfg)
 
-    env = build_default_environment("PySimEnv")
-    apply_profile(profile, env=env)
+    env = build_default_environment("PySimEnv", cfg).gym_env
+    apply_profile(profile, env=env, simulator=env.phys_sim)
 
-    action = apply_profile(profile, action=agent.predict(obs))
-    obs, reward, done, info = env.step(action)
+    action, _, _ = agent.predict(obs)
+    action = apply_profile(profile, action=action)
+    obs, reward, terminated, truncated, info = env.step(action)
 """
 
 from __future__ import annotations
@@ -58,7 +60,7 @@ def apply_profile(
 
     Args:
         profile: The VesselProfile to apply.
-        config: CONFIG_PARAMETERS dict (from get_config_parameters()).
+        config: CONFIG_PARAMETERS dict (e.g. from load_config_parameters()).
         env: A BaseEnv; smoothing, rudder-angle scaling, initial speed and
             initial thrust are also set on its sub-environments.
         simulator: A BaseSimulator; actuator limits are patched if overridden.

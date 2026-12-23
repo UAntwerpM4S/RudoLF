@@ -91,7 +91,7 @@ class PySimColavPolarEnv(PolarRangefinderMixin, PySimColavBaseEnv):
             render_mode: Rendering mode.
             time_step: Simulation time step (s).
             max_steps: Maximum steps per episode.
-            verbose: Verbose logging.
+            verbose: Not used (stored only).
             ship_pos: Initial own-ship position.
             target_pos: Target position.
             overall_contour, depth_contour, trajectory: Map/path CSV files.
@@ -132,7 +132,8 @@ class PySimColavPolarEnv(PolarRangefinderMixin, PySimColavBaseEnv):
             random_segment_start: Start at a random path segment.
             minimal_path_render: Simplified path rendering.
             enable_bank_collision_check: Terminate on bank collision.
-            enable_ukc_check: Terminate on insufficient UKC.
+            enable_ukc_check: No effect here: only FH's keel clearance is checked,
+                and FH is not supported.
             reward_name: Path-following reward profile name (not used by the legacy profile).
             reward_weights: Path-following reward weights (not used by the legacy profile).
             **kwargs: Not used; any keys are logged as ignored.

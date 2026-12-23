@@ -102,7 +102,7 @@ class BasePPOAgent(BaseAgent):
             profile: Profile that will be used for training or visualization.
             environment (BaseEnv): Training environment instance.
             num_envs (int): Number of parallel environments.
-            eval_frequency (int): Training iterations between evaluations.
+            eval_frequency (int): Training iterations between periodic checkpoints.
             learning_rate (float): Optimizer learning rate.
             clip_range (float): PPO clipping range.
             value_loss_coef (float): Weight for value function loss.
@@ -112,7 +112,7 @@ class BasePPOAgent(BaseAgent):
             entropy_coef (float): Entropy regularization coefficient.
             num_epochs (int): Number of optimization epochs per update.
             batch_size (int): Mini-batch size.
-            device (str): Device for computation ("cpu" or "cuda").
+            device (str): Device for computation ("cpu", "cuda" or "auto").
             model_dir (str): Directory for saving models.
             max_nbr_iterations (int): Maximum steps per rollout (safeguard
                 against endless episodes).

@@ -95,19 +95,18 @@ class PySimTowingTankColavBaseEnv(ColavMixin, PySimTowingTankEnv):
             render_mode: Rendering mode for the environment.
             time_step: Simulation time step in seconds.
             max_steps: Maximum number of simulation steps per episode.
-            verbose: Enables verbose logging if True.
-            ship_pos: Initial own-ship position. Randomized if None.
-            target_pos: Target position. Randomized if None.
+            verbose: Not used (stored only).
+            ship_pos: Initial own-ship position; (5, 5) if None.
+            target_pos: Target position; the trajectory's last point if None.
             overall_contour: Overall contour file.
             depth_contour: Depth contour file.
             trajectory: Trajectory file.
-            dynamics_model: Vessel dynamics model.
-            ship_model: Ship specification model.
-            wind: Enables wind disturbances.
-            current: Enables current disturbances.
+            dynamics_model: Model.UGENT_B01_SURROGATE or Model.ROS_SYNC.
+            ship_model: Ship model; must be model scale.
+            wind: Must be False (not used in the towing tank).
+            current: Must be False (not used in the towing tank).
             minimal_path_render: Enables simplified path rendering.
-            ugent_surrogate_config: Configuration for the UGent surrogate
-                (Model.UGENT_SURROGATE), e.g. {"ukc_percent": 363}.
+            ugent_surrogate_config: Ignored (shared env interface).
             ugent_b01_surrogate_config: Configuration for the UGent B01 model-scale
                 surrogate (Model.UGENT_B01_SURROGATE), e.g. {"ukc_percent": 379}.
             enable_obstacles: Enables obstacle generation.

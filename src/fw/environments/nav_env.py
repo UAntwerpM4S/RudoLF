@@ -18,19 +18,20 @@ import shapely
 import logging
 import matplotlib
 import matplotlib.pyplot as plt
-import gymnasium as gym
 import numpy as np
+import gymnasium as gym
 
 matplotlib.rcParams['figure.raise_window'] = False
 
 from shapely import LineString
-from fw.environments.core import geometry
-from fw.environments.base_env import BaseEnv
-from fw.environments.core.world import WorldConfig
-from fw.environments.core.observations import ObservationStrategy
-from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from shapely.geometry import Point, MultiPoint, GeometryCollection
 from typing import Dict, List, Optional, Tuple
+
+from fw.environments.base_env import BaseEnv
+from fw.environments.core import geometry
+from fw.environments.core.observations import ObservationStrategy
+from fw.environments.core.world import WorldConfig
+from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
 from fw.ships.vessel_state import VesselState
 
 logger = logging.getLogger(__name__)
@@ -429,10 +430,11 @@ class ShipNavEnv(BaseEnv):
         Split the river-polygon boundary into real-bank and map cut-off segments.
 
         Map cut-offs are straight edges where the depth contour is clipped at
-        the map limit; they are not banks. Uses WORLD.map_cutoff_lines when the
-        contour has an entry there; otherwise a cut-off is a run of
-        consecutive segments on one bounding-box side, at least
-        `min_cutoff_length` long (short touches, e.g. a bend crest, are banks).
+        the map limit; they are not banks. A contour in WORLD.no_cutoff_contours
+        has none. Uses WORLD.map_cutoff_lines when the contour has an entry
+        there; otherwise a cut-off is a run of consecutive segments on one
+        bounding-box side, at least `min_cutoff_length` long (short
+        touches, e.g. a bend crest, are banks).
         Cut-offs not aligned with the bounding box are not detected.
 
         Args:

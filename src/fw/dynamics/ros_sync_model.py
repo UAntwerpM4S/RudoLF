@@ -102,8 +102,8 @@ class RosSyncModel(DynamicsBase):
     The rudder and propeller sensors (same RosSync conventions) map back the same
     way (measured_actuators), so an episode can start from the tank's actuators.
 
-    The tank has no wind, current or UKC for the framework: wind/current are refused
-    (supports_environment_model = False) and no steady thrust is derived.
+    The tank has no wind, current or UKC for the framework: PySimTowingTankEnv
+    refuses wind and current, get_ukc() raises and no steady thrust is derived.
     """
 
     models_own_wind_current: bool = False

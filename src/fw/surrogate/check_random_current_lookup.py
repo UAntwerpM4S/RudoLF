@@ -1,6 +1,6 @@
 """
 Check how the "random" current of the UAntwerp full_env surrogate
-(ua_surrogate_config["wind_current"] = "random") follows a real lookup CSV.
+(wind_current setting current = "random") follows a real lookup CSV.
 
 The ship is moved along the env's route (checkpoints from start to target),
 and along copies shifted sideways by --offsets (the ship wanders in

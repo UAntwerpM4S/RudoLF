@@ -44,14 +44,18 @@ class ActuatorModel:
 
     def reset(self, thrust: Optional[float] = None, rudder: float = 0.0) -> None:
         """
-        Reset the rudder to zero and the thrust to its episode start value.
+        Reset the rudder and the thrust to their episode start values.
 
         Args:
             thrust: Start thrust within [min_thrust, max_thrust]; None = min_thrust
                 (the lowest value the actuator can hold).
+            rudder: Start rudder angle [rad] within
+                [-max_rudder_angle, max_rudder_angle], positive = turn to
+                port; 0.0 = amidships.
 
         Raises:
-            ValueError: If thrust is outside [min_thrust, max_thrust] (or NaN).
+            ValueError: If thrust is outside [min_thrust, max_thrust] or rudder
+                is outside [-max_rudder_angle, max_rudder_angle] (or either is NaN).
         """
 
         if thrust is None:

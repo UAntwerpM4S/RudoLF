@@ -1,5 +1,5 @@
 """
-Shared default framework positions used by local replay environments.
+Shared default start and target positions, and the towing-tank routes.
 """
 
 DEFAULT_FRAMEWORK_SHIP_POS = (2245.0, -47.0)

@@ -274,7 +274,7 @@ class MatplotlibRenderer:
         Args:
             obstacles: Sequence of (x, y) coordinates defining the navigable boundary.
             overall: Sequence of (x, y) coordinates defining the outer boundary
-                (e.g., Western Scheldt).
+                (the tank walls).
             islands: Sequences of (x, y) coordinates of dry islands inside the
                 navigable boundary.
 

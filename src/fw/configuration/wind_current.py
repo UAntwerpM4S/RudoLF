@@ -31,8 +31,9 @@ are logged as warnings, conflicting ones raise a ValueError.
   * observe "actual" with a model that cannot simulate that quantity is an error
     (use "zeros" to keep the observation layout, e.g. for a later transfer).
   * Simulated but observed "off" or "zeros": warning.
-  * MultiSimEnv and the COLAV environments do not support wind and current yet:
-    both observations "off" and both sources "none".
+  * MultiSimEnv and the COLAV environments do not support wind and current yet,
+    and the towing-tank environments do not use them: both observations "off"
+    and both sources "none".
 """
 
 import logging

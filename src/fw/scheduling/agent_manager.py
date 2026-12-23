@@ -146,15 +146,16 @@ class AgentManager:
         Create a MultiPolicySingleAgent (one policy per COLAV scenario).
 
         Args:
-            env: A single PySimColavEnv with `include_scenario_one_hot=True`
-                (the one-hot suffix routes steps to policies), or a wrapper with
-                exactly one sub-environment.
+            env: A single PySimColavEnv or PySimTowingTankMultiAgentEnv with
+                `include_scenario_one_hot=True` (the one-hot suffix routes steps
+                to policies), or a wrapper with exactly one sub-environment.
 
         Returns:
             MultiPolicySingleAgent: Initialized multi-policy agent.
 
         Raises:
             RuntimeError: If more than one sub-environment is provided.
+            FileNotFoundError: Towing tank: the frozen path-following policy is missing.
         """
 
         sub_envs = getattr(env, "sub_environments", None)
@@ -375,8 +376,8 @@ class AgentManager:
             elif hasattr(raw_env, "env"):   # gym Wrapper
                 raw_env = raw_env.env
 
-            # Enable eval-only realism (variable TS radii, lateral lane spawn,
-            # late head-on dodge); these are off during training.
+            # Evaluation settings (fixed TS speed ranges, start at the route start);
+            # not used during training.
             if hasattr(raw_env, "set_evaluation_parameters"):
                 raw_env.set_evaluation_parameters()
             for sub in getattr(raw_env, "sub_environments", {}).values():

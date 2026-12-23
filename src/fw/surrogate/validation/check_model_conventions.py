@@ -22,7 +22,8 @@ and each run is checked against the conventions in fw/CONVENTIONS.md:
   STRAIGHT   heading change with rudder 0, relative to the turns
   SYMMETRY   |turn(+R)| / |turn(-R)|
   DRIFT      side of the turn the ship drifts to (a real ship: outside; the
-             toy models Fossen/Nomoto: inside, see CONVENTIONS.md)
+             toy model Nomoto: inside; Fossen: outside at first, changing
+             sides in a sustained turn, see their class docstrings)
 
 Non-FH models run through ShipSimulator.integrate (as the RL environment
 does), so TURN/THRUST also check the simulator path; for them YAW RATE and
@@ -30,7 +31,8 @@ SWAY agree by construction (heading and track are built from r and v). FH
 runs through FhTabularModel.step (including fh_rudder_sign) on a fresh
 FhSimBridge per run, with the state read as the framework reads it.
 
-UGent and UA_* are Tripoli-only; for B01 only UGentB01 runs (model scale).
+UGent and the UA_* presets used here are Tripoli-only; for B01 only UGentB01
+runs (model scale).
 UA_* need their checkpoints and lookup CSVs (missing ones are skipped);
 UA_full's lookup wind and current are zeroed unless --keep-lookup-env. The
 start position must be in open water of the FH exercise.
@@ -68,7 +70,7 @@ THRUST = 0.5                  # thrust for the rudder runs (normalized, as FhTab
 THRUST_LOW, THRUST_HIGH = 0.2, 0.8
 U0 = 3.0                      # initial surge [m/s] (full scale; model-scale ships: U0 / sqrt(lambda))
 DURATION = 30.0               # [s] per run
-PROPELLER_RPS_SCALE = 5.5     # FH initial rps = scale * thrust (as the generators / FhSession)
+PROPELLER_RPS_SCALE = 5.5     # FH initial rps = scale * thrust (as the generator / FhSession)
 THRUST_CHECK_TIME = 2.0      # [s] surge gain compared after this time
 MIN_TURN_DEG = 0.05           # |heading change| below this = "no clear turn"
 MIN_SWAY = 0.005              # [m/s] sway std below this: SWAY check not meaningful

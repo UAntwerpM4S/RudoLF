@@ -184,8 +184,8 @@ CURRENT_TIME_START_RANGE = (-21840, 24960)  # s; about -6.1 h ... +6.9 h
 # Rays: fw.environments.ray_features. Row width: nbr_x_features (37 full, 33 confined).
 NBR_Y_FEATURES = 3                           # delta_surge, delta_sway, delta_yaw_rate
 
-# FH heading convention: FH_HEADING_CONVENTION in fh_interface_utils ("math",
-# verified for the Tripoli with check_fh_conventions.py).
+# FH heading convention: FH_HEADING_CONVENTION in fh_interface_utils ("math"; see
+# fw/CONVENTIONS.md).
 
 
 
@@ -758,6 +758,9 @@ def load_supervised_dataset(file_name: str, plot: bool = True,
 
     Returns:
         (x_inputs, y_outputs, episode_ids, number_of_rows)
+
+    Raises:
+        ValueError: For an unknown configuration or a wrong number of columns.
     """
 
     data = np.loadtxt(file_name, delimiter=",", ndmin=2)
@@ -1814,6 +1817,13 @@ def collect_supervised_dataset(
 
     Returns:
         (x_inputs, y_outputs, episode_ids, number of episodes with rows)
+
+    Raises:
+        ValueError: For invalid settings, a rudder scale that does not fit the ship,
+            or a checkpoint that does not match this run.
+        RuntimeError: If the map cut-off edges or the real banks that the settings
+            need cannot be determined, or the FH rudder probe fails.
+        FileNotFoundError: If SIMEXE_REPO_FOLDER or a simexe input is missing.
     """
 
     if nbr_samples <= 0:

@@ -49,7 +49,7 @@ class FhSimBridge:
         _ship_interface: ShipInterface instance, None until initialized.
     """
 
-    SNAPSHOT_WINDOW = 100000  # Maximum rewind window [s] (~27 h)
+    SNAPSHOT_WINDOW = 100000  # Maximum rewind window [s] (~28 h)
     # Rewind check: true wind at Scale WIND_PROBE_SCALE must exceed the one at
     # Scale 0 by WIND_PROBE_MIN_DIFF (about 1.1 m/s per unit Scale was measured
     # for the Tripoli exercise, see model_comparison_wind).

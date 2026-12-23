@@ -99,6 +99,9 @@ def make_loss_fn(name: str = "mse", huber_delta: float = 1.0):
 
     Returns:
         loss_fn(pred, target, reduction="mean"), same signature as F.mse_loss.
+
+    Raises:
+        ValueError: For an unknown name.
     """
 
     if name == "mse":
@@ -229,6 +232,10 @@ def load_split(files: PathOrPaths, scenario, env_encoding,
         min_episode_time: Keep only rows at least this many seconds into their
             episode (t_episode from fw.surrogate.episode_time); unordered
             episodes (t_episode < 0) are dropped too.
+
+    Raises:
+        ValueError: If a file lacks the column or array a filter needs, or its
+            t_episode length does not match; see also dataset.load_raw.
     """
 
     xs, ys = [], []
@@ -441,9 +448,9 @@ def main(argv=None):
                         help="Validation .npz file(s), same number and order as --train-file")
     parser.add_argument("--test-file", nargs="+", default=[data_path("ship_dynamics_dataset_test.npz")],
                         help="Test .npz file(s), same number and order as --train-file")
-    parser.add_argument("--batch-size", type=int, default=128)  # 256)
+    parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=2e-4)
-    parser.add_argument("--weight-decay", type=float, default=0)  # 1e-4)
+    parser.add_argument("--weight-decay", type=float, default=0)
     parser.add_argument("--epochs", type=int, default=300)
     parser.add_argument("--patience", type=int, default=25)  # early stopping patience
     parser.add_argument("--loss", choices=sorted(LOSS_LABELS), default="l1",
@@ -453,8 +460,8 @@ def main(argv=None):
                         help="Huber transition point, in target standard deviations")
     parser.add_argument("--min-delta", type=float, default=1e-4,
                         help="Relative val-loss improvement needed to count as 'better'")
-    parser.add_argument("--dropout", type=float, default=0.0)  # 0.05)
-    parser.add_argument("--hidden-sizes", nargs="+", type=int, default=[128, 128])  # [128, 128])
+    parser.add_argument("--dropout", type=float, default=0.0)
+    parser.add_argument("--hidden-sizes", nargs="+", type=int, default=[128, 128])
     parser.add_argument("--batchnorm", action="store_true")
     parser.add_argument("--activation", choices=sorted(ACTIVATIONS), default="ReLU",
                         help="Hidden-layer activation; stored in the checkpoint")

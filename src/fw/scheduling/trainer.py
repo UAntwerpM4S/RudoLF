@@ -130,8 +130,8 @@ class Trainer:
         Initialize the Trainer.
 
         Args:
-            agent_type (str): The type of agent to create (e.g., 'PPO', 'DQN').
-            envs (Gym.Env): List of environments for the agent to train in.
+            agent_type (str): The type of agent to create ('PPO', 'PPO2', 'MPPO' or 'MPSA').
+            envs (list[BaseEnvironment]): Environment wrappers (env_factory) to train in.
             profile (VesselProfile): Profile that will be used for training or visualization.
             scheduler_type (str): The name of the scheduler class to use.
             config (dict, optional): Pre-built config from
@@ -271,12 +271,15 @@ class Trainer:
 
         Args:
             envs: Iterable of trained environment wrappers (each exposing a
-                  `.gym_env` and `.agent_mgr`) to visualize/evaluate, or None
-                  to skip visualization entirely.
-            airsim_bridge: Optional AirSim coordinate-transform bridge used to
-                  mirror ship pose into UE5 during evaluation; ignored if None.
+                  `.gym_env`) to visualize/evaluate, or None to skip
+                  visualization entirely.
+            airsim_bridge: Optional AirSimBridge used to mirror ship pose into
+                  UE5 during evaluation; ignored if None.
             collect_evaluation_summary: Whether to return final evaluation metrics.
             show_plots: Whether to show interactive matplotlib windows.
+
+        Returns:
+            Dict of evaluation summaries if collect_evaluation_summary, else None.
 
         Raises:
             FileNotFoundError, ValueError, RuntimeError: If the policy to visualize
@@ -403,6 +406,9 @@ class Trainer:
         Build a fresh environment wrapper for reward evaluation.
 
         Bypasses the factory cache so each reward configuration is isolated.
+
+        Raises:
+            ValueError: If reward evaluation does not support the environment.
         """
 
         if canonical_name in ROS_SYNC_ENVS:
@@ -427,16 +433,20 @@ class Trainer:
 
         Args:
             reward_configs (List[Dict[str, Any]]): Environment configurations with
-                "type" (e.g. "PySimEnvironment"), "reward_name" and optional
-                "reward_weights".
+                "type" (environment name or alias, e.g. "PySimEnv") and optional
+                "reward_name" and "reward_weights".
             training_configuration (Dict[str, Any], optional): StopCondition per
-                environment type, e.g. {"PySimEnvironment": StopCondition(...)}.
+                environment name, e.g. {"PySimEnv": StopCondition(...)}.
             verbose (bool, optional): Print progress information.
 
         Returns:
             Dict[int, Dict[str, Any]]: Per config index: config, env_type,
             reward_name, reward_weights, metrics, trajectory_file (or None) and
             status ("success" or "failed: <error>").
+
+        Raises:
+            ValueError: If reward_configs is empty, or an entry is not a dict or
+                has unknown keys.
         """
 
         # Enforce explicit configs to avoid silent no-op evaluations.
@@ -721,7 +731,8 @@ class Trainer:
 
         Args:
             results: Results dictionary from evaluate_reward.
-            filepath: Path to write CSV file.
+            filepath: Base file name; the CSV is written to
+                models/<stem>_<timestamp>.csv (any folder is ignored).
         """
 
         if not results:

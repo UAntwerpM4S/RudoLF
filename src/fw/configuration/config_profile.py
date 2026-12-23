@@ -88,9 +88,9 @@ class ScenarioConfig:
     Scenario-level settings.
 
     Attributes:
-        initial_speed: Initial surge velocity override [m/s], applied via the
-            env's `initial_speed` setter after each reset. None keeps the
-            environment default.
+        initial_speed: Initial surge velocity override [m/s], set through the
+            env's `initial_speed` setter and used from the next reset on.
+            None keeps the environment default.
         initial_thrust: Thrust the actuators start an episode with, in thrust
             units ([min_thrust, max_thrust] of the ship, checked at reset). None:
             the fixed thrust in ThrustMode.FIXED, else the thrust that holds
@@ -163,10 +163,10 @@ class TransferConfig:
     Sim-to-sim transfer settings.
 
     Attributes:
-        enable_rudder_angle_scaling: Rescale the rudder action every step to
-            compensate for different max rudder angles between the training and
-            inference simulators. The scale is computed by the simulator at
-            runtime. False forwards the raw policy output.
+        enable_rudder_angle_scaling: If FH's maximum rudder angle differs from
+            the framework's: True = FH gets the same fraction of its maximum
+            (rescaled), False = the same angle in degrees. Example and limitations: see
+            BaseEnv.enable_rudder_angle_scaling.
     """
 
     enable_rudder_angle_scaling: bool = False

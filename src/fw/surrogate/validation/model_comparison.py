@@ -301,7 +301,7 @@ TRAJECTORY_TARGET_DISTANCE = 300.0    # [m] stop once FH's path length reaches t
 TRAJECTORY_MAX_STEPS = 8000           # safety cap (800 s) if FH never reaches the target
 TRAJECTORY_OUTPUT_DIR = OUTPUT_DIR / "trajectories"
 
-# Same palette as plot_comparison.py, so model colors match across plots.
+# Color per model, the same in every plot of this module.
 TRAJECTORY_COLORS = {
     "FH": "#2a78d6",
     "UGent": "#eb6834",
@@ -353,7 +353,10 @@ def find_bank_reference(
 
     Returns:
         (bank_point, perp_into_water): the (2,) boundary point and the (2,) unit
-        normal into the water, verified with polygon_shape.contains().
+        normal into the water, checked with polygon_shape.contains() at 1 m.
+
+    Raises:
+        RuntimeError: If the boundary tangent at seed_point is degenerate.
     """
 
     boundary = env.polygon_shape.boundary

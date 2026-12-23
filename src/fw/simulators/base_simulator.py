@@ -73,14 +73,18 @@ class BaseSimulator(ABC):
         """
         Reset the simulator to a specific vessel state.
 
-        This also resets the actuator model: rudder at zero, thrust at
-        initial_thrust (see ActuatorModel.reset).
+        This also resets the actuator model: rudder at initial_rudder,
+        thrust at initial_thrust (see ActuatorModel.reset).
 
         Args:
             state: VesselState object defining the initial state
                 (position, heading, velocities).
             initial_thrust: Start thrust within [min_thrust, max_thrust];
                 None = min_thrust.
+            initial_rudder: Start rudder angle [rad] within
+                [-max_rudder_angle, max_rudder_angle], positive = turn to
+                port; 0.0 = amidships. Not clipped: a value outside the
+                limits raises a ValueError.
         """
 
         self._state = state
@@ -96,9 +100,9 @@ class BaseSimulator(ABC):
                 range [-1, 1].
             enable_smoothing: Enable actuator rate limiting and smoothing
                 to prevent unrealistic instantaneous changes.
-            enable_rudder_angle_scaling: If True, rescale the rudder action for
-                the difference in maximum rudder angle between the source and
-                target simulator.
+            enable_rudder_angle_scaling: How the rudder is normalized when the
+                target simulator has another maximum rudder angle; see
+                BaseEnv.enable_rudder_angle_scaling.
         """
 
         pass

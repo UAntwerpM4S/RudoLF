@@ -378,6 +378,9 @@ class ScenarioBuilder:
             target_seg_idx: If given, place on this cached segment index
                 (step-level spawning).
 
+        Returns:
+            List of CollisionEntity (empty for "path-following").
+
         Raises:
             ValueError: For an unknown scenario type.
         """

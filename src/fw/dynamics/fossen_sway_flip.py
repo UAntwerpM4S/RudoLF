@@ -32,12 +32,16 @@ class FossenSwayFlip(DynamicsBase):
         - Equations follow Fossen_3DOF_Model.docx; the yaw Coriolis sign
           differs from Fossen (2011), see _compute_accelerations.
 
+    Sway sign: the equations of Fossen without its mirroring of v: same surge
+    and yaw rate, opposite sway.
+
     Known limitation: the turning direction is correct (positive rudder turns
     to port), but the sway during a turn starts toward the inside of the turn
-    instead of the outside. The turn is driven mainly by that sway through the
-    u*v coupling terms, not by N_rudder, so flipping Y_rudder alone reverses
-    the turn; fixing it needs a re-tune of N_rudder / N_uv (e.g. against FH).
-    The sway is small (|v| < ~0.2 m/s, drift < 2 deg).
+    instead of the outside (Fossen starts toward the outside). The turn is
+    driven mainly by that sway through the u*v coupling terms, not by N_rudder,
+    so flipping Y_rudder alone reverses the turn; fixing it needs a re-tune of
+    N_rudder / N_uv (e.g. against FH). Size of the sway and its later changes of
+    side: as for Fossen, on the opposite side.
     """
 
     def __init__(self, ship_spec: ShipSpecifications):

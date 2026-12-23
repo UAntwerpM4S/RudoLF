@@ -73,8 +73,9 @@ class PipelineScheduler(BaseScheduler):
         Raises:
             RuntimeError: If there are no blocks.
             ValueError: If block names are invalid or clash (ignoring case), a
-                block's wind_current settings conflict with its environment or
-                dynamics model, or a policy transfers between blocks with
+                block's wind_current settings or dynamics/surrogate
+                configuration conflict with its environment, dynamics model or
+                ship, or a policy transfers between blocks with
                 different wind/current observation layouts (all checked before
                 any block runs).
         """

@@ -45,7 +45,8 @@ class BaseAgent(ABC):
         Args:
             environment (BaseEnv): The training environment.
             num_envs (int): The number of training environments (for parallel training).
-            eval_frequency (int): Number of training iterations between evaluations.
+            eval_frequency (int): Training iterations between periodic checkpoints
+                (PPO2Agent: vectorized steps between evaluations).
             learning_rate (float, optional): Learning rate for the optimizer. Default is 3e-4.
             clip_range (float, optional): PPO clipping range. Default is 0.2.
             value_loss_coef (float, optional): Coefficient for value loss. Default is 0.5.

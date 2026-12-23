@@ -359,7 +359,7 @@ class MultiPySimEnvironment(BaseEnvironment):
 
 class PySimColavEnvironment(BaseEnvironment):
     """
-    Class for a single PySimColav environment (one COLREGs scenario type).
+    Wrapper for the COLAV environment without scenario one-hot (single policy).
     """
 
     ENVIRONMENT_NAME = "PySimColavEnv"
@@ -765,7 +765,7 @@ class PySimTowingTankEnvironment(BaseEnvironment):
 
         Args:
             name: Registered environment name.
-            configuration: Scoped configuration dict (see `build_pysim_config`).
+            configuration: Scoped configuration dict (see `build_towing_tank_config`).
         """
 
         super().__init__(name, configuration)
@@ -880,7 +880,8 @@ class PySimTowingTankMultiAgentEnvironment(BaseEnvironment):
 
         Args:
             name: Registered environment name.
-            configuration: Scoped configuration dict.
+            configuration: Scoped configuration dict (see
+                `build_towing_tank_multiagent_config`).
         """
 
         super().__init__(name, configuration)
@@ -1354,7 +1355,8 @@ def get(environment_name: str, configuration=None):
     first other configured environment is built instead.
 
     Args:
-        environment_name (str): Canonical or alias environment name.
+        environment_name (str): Canonical environment name (aliases:
+            resolve_environment_name).
         configuration (dict, optional): Forwarded on first instantiation.
 
     Returns:

@@ -111,6 +111,10 @@ class StopCondition:
 
         Returns:
             Tuple[bool, str]: Whether to stop and the reason.
+
+        Raises:
+            ValueError: If the reward or loss the criterion needs is None.
+            NotImplementedError: For AUTO_CONVERGE.
         """
 
         if current_step >= self.max_time_steps:
