@@ -230,7 +230,7 @@ class ColavMixin:
         # Obstacle population (how many TS per episode)
         self.obstacle_population = obstacle_population if obstacle_population is not None else [0, 1, 2, 3]
         self.obstacle_weights = obstacle_weights if obstacle_weights is not None else [0, 100, 0, 0]
-        self.obstacle_probs = np.asarray(self.obstacle_weights, dtype=np.float32)
+        self.obstacle_probs = np.array(self.obstacle_weights, dtype=np.float32)
         self.obstacle_probs /= self.obstacle_probs.sum()
 
         # Scenario type configuration

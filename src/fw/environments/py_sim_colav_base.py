@@ -75,12 +75,12 @@ class PySimColavBaseEnv(ColavMixin, PySimEnv):
             encounter_range: float = 500.0,
             evaluate: bool = False,
             # Scenario type configuration
-            scenario_types: Optional[list] = None,
+            scenario_types: Optional[Sequence[str]] = None,
             scenario_probs: Optional[Sequence[float]] = None,
             scenario_obstacle_level: Optional[str] = None,
             # Obstacle population configuration
-            obstacle_population: Optional[list] = None,
-            obstacle_weights: Optional[list] = None,
+            obstacle_population: Optional[Sequence[int]] = None,
+            obstacle_weights: Optional[Sequence[float]] = None,
             # True: classifier locked to the builder's ground-truth label (geometric
             # classification only computed for metrics). False: pure geometric
             # classification, so its error rate can be measured.

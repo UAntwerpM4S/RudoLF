@@ -62,10 +62,10 @@ class PySimColavPolarEnv(PolarRangefinderMixin, PySimColavBaseEnv):
             evaluate: bool = False,
             include_scenario_one_hot: bool = False,
             # Scenario configuration (passed to base)
-            scenario_types: Optional[list] = None,
+            scenario_types: Optional[Sequence[str]] = None,
             scenario_probs: Optional[Sequence[float]] = None,
-            obstacle_population: Optional[list] = None,
-            obstacle_weights: Optional[list] = None,
+            obstacle_population: Optional[Sequence[int]] = None,
+            obstacle_weights: Optional[Sequence[float]] = None,
             scenario_obstacle_level: Optional[str] = None,
             ground_truth_classification: bool = True,
             # Focused-encounter training configuration

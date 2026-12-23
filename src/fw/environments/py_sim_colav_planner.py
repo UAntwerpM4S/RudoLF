@@ -1,10 +1,10 @@
 import numpy as np
 
-from typing import Optional, Tuple
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_colav_base import PySimColavBaseEnv
 from fw.environments.colav.legacy_profile import LegacyColavProfile
+from typing import Optional, Sequence, Tuple
 
 
 class PySimColavPlannerEnv(LegacyColavProfile, PySimColavBaseEnv):
@@ -34,10 +34,10 @@ class PySimColavPlannerEnv(LegacyColavProfile, PySimColavBaseEnv):
             encounter_range: float = 500.0,
             evaluate: bool = True,
             # Scenario configuration (passed to base)
-            scenario_types: Optional[list] = None,
-            scenario_probs: Optional[list] = None,
-            obstacle_population: Optional[list] = None,
-            obstacle_weights: Optional[list] = None,
+            scenario_types: Optional[Sequence[str]] = None,
+            scenario_probs: Optional[Sequence[float]] = None,
+            obstacle_population: Optional[Sequence[int]] = None,
+            obstacle_weights: Optional[Sequence[float]] = None,
             scenario_obstacle_level: Optional[str] = None,
     ) -> None:
         """
