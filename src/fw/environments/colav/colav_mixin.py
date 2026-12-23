@@ -26,9 +26,12 @@ matplotlib.rcParams['figure.raise_window'] = False
 
 from collections import deque
 from dataclasses import dataclass
-from shapely.geometry import Point
-from typing import Dict, Optional, Tuple
+from shapely.geometry import Point, Polygon
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 from fw.collision_avoidance.scenario_builder import ScenarioBuilder
+
+if TYPE_CHECKING:
+    from fw.simulators.ship_simulator import ShipSimulator
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +103,76 @@ class ColavMixin:
     # ScenarioBuilder despawn a passed dynamic TS. Explicit, because
     # hasattr(env, "ts_idx") depends on whether a reward call created it.
     TRACKS_TARGET_SHIP: bool = False
+
+    # Provided by the path-following env. Declared without a value on purpose: this mixin
+    # comes before that env in the MRO, so a default or a placeholder method here would
+    # hide the real one.
+    RENDERS_IN_STEP: bool
+    render_mode: Optional[str]
+    time_step: float
+    max_steps: int
+    step_count: int
+    enable_smoothing: bool
+    enable_rudder_angle_scaling: bool
+    enable_bank_collision_check: bool
+    enable_ukc_check: bool
+    phys_sim: "ShipSimulator"
+    _rng: np.random.Generator
+    _agent_state: Any
+    ship_pos: Any
+    previous_ship_pos: Any
+    previous_heading: Any
+    performed_action: Any
+    previous_action: Any
+    initial_ship_pos: np.ndarray
+    target_pos: np.ndarray
+    checkpoints: List[dict]
+    overall: np.ndarray
+    obstacles: np.ndarray
+    polygon_shape: Polygon
+    initialize_plots: bool
+    fig: Any
+    ax: Any
+    background: Any
+    _initialize_simulation: Callable[..., None]
+    _get_obs: Callable[..., np.ndarray]
+    _hand_back_if_outside_control_limits: Callable[..., bool]
+    _control_handover_after_step: Callable[..., Tuple[bool, bool]]
+    ship_in_open_water: Callable[..., bool]
+    _distance_from_point_to_line: Callable[..., float]
+    _on_draw: Callable[..., None]
+
+    # Set in _init_colav_state (the render key in _init_colav_after_base) and updated
+    # during the episode.
+    collision_entities: List[Any]
+    obstacle_count: int
+    obstacle_pos: Any
+    static_ship_radii: Any
+    ts_passed: Any
+    _last_collision_info: dict
+    _collision_segment_start: np.ndarray
+    _collision_segment_end: np.ndarray
+    _colreg_violations: int
+    _colreg_correct: int
+    _prev_passing_signal: Any
+    _prev_passing_ts_idx: Any
+    _prev_tracked_ts: Optional[int]
+    _current_episode_min_dist: float
+    _current_episode_collided: bool
+    _current_encounter_min_dist: float
+    _current_encounter_min_dist_bank: float
+    _current_encounter_collided: bool
+    _current_encounter_max_cri: float
+    _current_encounter_min_cri: float
+    _current_encounter_max_cte: float
+    _current_encounter_first_action_step: Optional[int]
+    _episode_encounters: List[dict]
+    _passing_snapshots: List[dict]
+    _passing_snapshot_artists: list
+    os_trail_history: list
+    ts_trail_history: list
+    ts_trails: list
+    _collision_entity_render_key: Any
 
     # -------------------------
     # Construction
@@ -575,6 +648,7 @@ class ColavMixin:
             (reward, terminated)
         """
 
+        # noinspection PyUnresolvedReferences
         return super()._calculate_reward()
 
     def _on_entities_stepped(self) -> None:
@@ -974,6 +1048,7 @@ class ColavMixin:
         path-following base's own reset hook (e.g. the towing tank waiting for control).
         """
 
+        # noinspection PyUnresolvedReferences
         super().env_specific_reset()
 
         # Finalize the previous episode's min distance (collided episodes excluded).
@@ -1031,6 +1106,7 @@ class ColavMixin:
         Create the artists for own ship, target-ship trails and passing annotations.
         """
 
+        # noinspection PyUnresolvedReferences
         super()._initialize_rendering()
 
         self.ship_plot_colav, = self.ax.plot([], [], 'bo', markersize=10, label='OS')
@@ -1110,6 +1186,7 @@ class ColavMixin:
         """
 
         self.start_pos = np.asarray(self.initial_ship_pos, dtype=np.float32).copy()
+        # noinspection PyUnresolvedReferences
         super()._draw_fixed_landmarks()
 
     def render(self) -> None:

@@ -12,7 +12,7 @@ has finished.  Handover to path-following is permitted only after:
 
 1. the target has passed on the expected (port) side and the observed CPA is
    above the configured safety margin;
-2. the own ship has made a measurable starboard avoidance manoeuvre;
+2. the own ship has made a measurable starboard avoidance maneuver;
 3. the own ship is moving forward, has made route progress, and has stably
    rejoined the planned route with its heading aligned to the route; and
 4. no U-turn / excessive turning / significant route backtracking was observed.
@@ -97,10 +97,10 @@ class ScenarioClassifier:
         of bearing and distance until it is completed.
     min_starboard_deviation:
         Minimum starboard-side cross-track excursion (metres) that counts as a
-        measurable starboard manoeuvre.  Negative signed cross-track error is
+        measurable starboard maneuver.  Negative signed cross-track error is
         starboard for the coordinate convention used by this project.
     min_starboard_turn_deg:
-        Alternative starboard manoeuvre evidence: minimum clockwise heading
+        Alternative starboard maneuver evidence: minimum clockwise heading
         excursion from the route tangent at encounter start.
     min_cpa_distance:
         Absolute minimum observed separation.  The effective threshold is the
@@ -426,7 +426,7 @@ class ScenarioClassifier:
         from the route, route progress (backtracking), observed CPA and the pass /
         receding state of the target; set _invalid_reason when a validity limit is
         exceeded and the encounter phase. The encounter completes (back to
-        path-following) once the target is passed clear, a starboard manoeuvre was
+        path-following) once the target is passed clear, a starboard maneuver was
         made and the route is recovered for recovery_confirm_steps steps.
         """
 
@@ -456,7 +456,7 @@ class ScenarioClassifier:
                 abs(math.degrees(turn_from_route)),
             )
 
-        # Track the actual yaw travelled, not only the final heading.  This
+        # Track the actual yaw traveled, not only the final heading.  This
         # catches a U-turn followed by a second turn back toward the route.
         if self._last_heading is not None:
             delta_heading = _normalize_angle(os_heading - self._last_heading)
@@ -477,7 +477,7 @@ class ScenarioClassifier:
 
         # Actual range history gives an observed CPA estimate.  It is more
         # appropriate for this switching gate than a single instantaneous
-        # predicted DCPA value that can change as the policy manoeuvres.
+        # predicted DCPA value that can change as the policy maneuvers.
         if target is not None:
             target_pos = np.asarray(target.get_position(), dtype=np.float64)
             relative_position = target_pos - os_pos
@@ -538,7 +538,7 @@ class ScenarioClassifier:
 
         safe_cpa = self._min_distance >= required_cpa
         # With an external sign-change pass detector, the pass itself supplies
-        # the longitudinal crossing evidence.  Otherwise require the target to
+        # the longitudinal crossing evidence.  Otherwise, require the target to
         # be behind and demonstrably receding for several updates.
         tcpa_value = None if tcpa is None else _safe_float(tcpa, math.inf)
         if tcpa_value is not None:
@@ -578,14 +578,14 @@ class ScenarioClassifier:
             and progress >= self.min_forward_progress
         )
 
-        starboard_manoeuvre = (
+        starboard_maneuver = (
             self._max_starboard_cte >= self.min_starboard_deviation
             or self._max_starboard_turn_deg >= self.min_starboard_turn_deg
         )
 
         all_ready = (
             pass_is_clear
-            and starboard_manoeuvre
+            and starboard_maneuver
             and route_recovered
             and forward_progress
             and self._invalid_reason is None
@@ -597,7 +597,7 @@ class ScenarioClassifier:
         else:
             self._recovery_steps = 0
             if self._invalid_reason is not None:
-                self._encounter_phase = "invalid-manoeuvre"
+                self._encounter_phase = "invalid-maneuver"
             elif self._pass_detected:
                 self._encounter_phase = "passed-awaiting-safe-route-recovery"
             elif self._max_starboard_cte > 0.0 or self._max_starboard_turn_deg > 0.0:

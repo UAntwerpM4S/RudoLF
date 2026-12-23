@@ -29,9 +29,12 @@ from fw.environments.base_env import BaseEnv
 from fw.environments.core.world import WorldConfig
 from fw.environments.core.observations import ObservationStrategy
 from fw.environments.ray_features import RAY_ANGLES_DEG, RAY_MAX_DISTANCE, ray_world_angles
-from shapely.geometry import Point, MultiPoint, GeometryCollection
-from typing import Dict, List, Optional, Tuple
+from shapely.geometry import Point, Polygon, MultiPoint, GeometryCollection
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from fw.ships.vessel_state import VesselState
+
+if TYPE_CHECKING:
+    from fw.simulators.ship_simulator import ShipSimulator
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +57,89 @@ class ShipNavEnv(BaseEnv):
     """
     The path-following observation layout (fw.environments.core.observations); set by the subclass.
     """
+
+    # Instance attributes set by the subclass. Declared without a value on purpose: a
+    # default would make the hasattr() checks in render() and close() succeed too early.
+    # Any: None at first, or a type that differs per subclass.
+
+    # Simulation
+    phys_sim: "ShipSimulator"
+    dynamics: Any
+    ship: Any
+    _fh_sim: Any
+    _rng: np.random.Generator
+
+    # Episode state
+    ship_pos: Any
+    previous_ship_pos: Any
+    previous_heading: Any
+    performed_action: Any
+    previous_action: Any
+    step_count: int
+    max_steps: int
+    _agent_state: Any
+    other_agent_states: Dict[str, Any]
+
+    # Path and start position
+    checkpoints: List[dict]
+    checkpoint_index: int
+    _los_guidance_idx: int
+    los_lookahead_coeff: float
+    start_pos: Any
+    initial_ship_pos: np.ndarray
+    randomization_scale: float
+
+    # Map
+    polygon_shape: Polygon
+    depth_contour: str
+    _boundary_cache: Any
+    _bank_lines_cache: Any
+
+    # Rendering
+    initialize_plots: bool
+    fig: Any
+    ax: Any
+    ship_plot: Any
+    heading_line: Any
+    background: Any
+
+    # -----------------------
+    # Implemented by the subclass
+    # -----------------------
+    def _initialize_simulation(self) -> None:
+        """
+        Reset the episode state and place the ship at the start.
+        """
+
+        raise NotImplementedError
+
+    def _calculate_reward(self) -> Tuple[float, bool]:
+        """
+        Step reward and whether the episode is done: (reward, done).
+        """
+
+        raise NotImplementedError
+
+    def _has_enough_keel_clearance(self, depth_threshold: float = 0.5) -> bool:
+        """
+        True if the keel clearance is at least depth_threshold [m].
+        """
+
+        raise NotImplementedError
+
+    def _initialize_rendering(self) -> None:
+        """
+        Create the figure, axes and plot artists.
+        """
+
+        raise NotImplementedError
+
+    def _draw_fixed_landmarks(self) -> None:
+        """
+        Draw the static map features.
+        """
+
+        raise NotImplementedError
 
     def _initialize_observation_space(self) -> gym.spaces.Box:
         """

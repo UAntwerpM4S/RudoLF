@@ -29,6 +29,9 @@ class LegacyColavProfile:
     OBSERVATION: ObservationStrategy = LegacyColavObs()
     USES_BANK_DISTANCES: bool = False
 
+    # Set by the path-following env; declared without a value on purpose, for type checkers only.
+    performed_action: np.ndarray
+
     def _start_speed(self) -> float:
         """
         Always 0 m/s; initial_speed is not used.

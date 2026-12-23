@@ -10,7 +10,7 @@ Class hierarchy (towing tank):
 
 import numpy as np
 
-from typing import Optional
+from typing import Optional, Sequence
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
@@ -76,8 +76,8 @@ class PySimTowingTankColavBaseEnv(ColavMixin, PySimTowingTankEnv):
             encounter_range: float = 1000.0,
             evaluate: bool = False,
             # Scenario type configuration
-            scenario_types: Optional[list] = ["head-on"],
-            scenario_probs: Optional[list] = [1.0],
+            scenario_types: Optional[Sequence[str]] = ("head-on",),
+            scenario_probs: Optional[Sequence[float]] = (1.0,),
             scenario_obstacle_level: Optional[str] = "episode",
             # Obstacle population configuration
             obstacle_population: Optional[list] = None,
@@ -125,6 +125,10 @@ class PySimTowingTankColavBaseEnv(ColavMixin, PySimTowingTankEnv):
                 (see PySimTowingTankEnv).
             ros_sync_config: Model.ROS_SYNC configuration (see PySimTowingTankEnv).
         """
+
+        # Fresh lists per instance; None is passed on unchanged.
+        scenario_types = None if scenario_types is None else list(scenario_types)
+        scenario_probs = None if scenario_probs is None else list(scenario_probs)
 
         self._init_colav_state(
             ground_truth_classification=ground_truth_classification,

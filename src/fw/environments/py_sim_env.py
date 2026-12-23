@@ -284,6 +284,8 @@ class PySimEnv(ShipNavEnv):
         self._bank_lines_cache = None
         self.background = None
         self.dynamics: Optional[DynamicsBase] = None
+        self.simulates_wind: bool = False
+        self.simulates_current: bool = False
         self.ship_pos = None
         self._agent_state = None
         self.other_agent_states = {}
@@ -713,7 +715,7 @@ class PySimEnv(ShipNavEnv):
         position, heading, surge, sway and yaw rate (FhTabularModel.read_state).
         """
 
-        x, y, heading, u, v, r = self.dynamics.read_state()
+        x, y, heading, u, v, r = cast(FhTabularModel, self.dynamics).read_state()
         self.phys_sim.reset(VesselState(terminated=False, truncated=False, x=x, y=y, heading=heading, u=u, v=v, r=r),
                             initial_thrust=self._episode_start_thrust)
         self._agent_state = self.phys_sim.state

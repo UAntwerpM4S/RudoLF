@@ -7,7 +7,7 @@ gating and the frozen path-following observation slice.
 import logging
 import numpy as np
 
-from typing import Optional
+from typing import Optional, Sequence
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.colav.polar_mixin import PolarConfig, PolarRangefinderMixin
@@ -62,10 +62,10 @@ class PySimTowingTankMultiAgentEnv(PolarRangefinderMixin, PySimTowingTankColavBa
             evaluate: bool = False,
             include_scenario_one_hot: bool = False,
             # Scenario configuration (passed to base)
-            scenario_types: Optional[list] = ["head-on"],
-            scenario_probs: Optional[list] = [1.0],
-            obstacle_population: Optional[list] = [1],
-            obstacle_weights: Optional[list] = [1.0],
+            scenario_types: Optional[Sequence[str]] = ("head-on",),
+            scenario_probs: Optional[Sequence[float]] = (1.0,),
+            obstacle_population: Optional[Sequence[int]] = (1,),
+            obstacle_weights: Optional[Sequence[float]] = (1.0,),
             scenario_obstacle_level: Optional[str] = "episode",
             ground_truth_classification: bool = True,
             # Focused-encounter training configuration
@@ -141,6 +141,12 @@ class PySimTowingTankMultiAgentEnv(PolarRangefinderMixin, PySimTowingTankColavBa
                 "%s: ignoring unsupported argument(s) %s (not implemented yet).",
                 type(self).__name__, sorted(kwargs),
             )
+
+        # Fresh lists per instance; None is passed on unchanged.
+        scenario_types = None if scenario_types is None else list(scenario_types)
+        scenario_probs = None if scenario_probs is None else list(scenario_probs)
+        obstacle_population = None if obstacle_population is None else list(obstacle_population)
+        obstacle_weights = None if obstacle_weights is None else list(obstacle_weights)
 
         self._init_polar_state(
             include_scenario_one_hot=include_scenario_one_hot,

@@ -257,7 +257,8 @@ class RosSyncModel(DynamicsBase):
         (x [m], y [m], heading [rad]) of the latest message, framework conventions.
         """
 
-        return self.read_state()[:3]
+        x, y, heading, _, _, _ = self.read_state()
+        return x, y, heading
 
     def read_state(self) -> Tuple[float, float, float, float, float, float]:
         """

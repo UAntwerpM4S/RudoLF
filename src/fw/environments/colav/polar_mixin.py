@@ -18,8 +18,11 @@ import numpy as np
 import gymnasium as gym
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
 from fw.collision_avoidance.scenario_classifier import NUM_SCENARIOS
+
+if TYPE_CHECKING:
+    from fw.simulators.ship_simulator import ShipSimulator
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +75,40 @@ class PolarRangefinderMixin:
     # Tracks one target ship (ts_idx) via the scenario classifier; the
     # ScenarioBuilder may despawn it once it has passed.
     TRACKS_TARGET_SHIP: bool = True
+
+    # Provided by the COLAV base and its path-following env. Declared without a value on
+    # purpose: this mixin comes first in the MRO, so a default or a placeholder method
+    # here would hide the real one.
+
+    # Path-following env
+    phys_sim: "ShipSimulator"
+    ship_pos: Any
+    obstacles: np.ndarray
+    ax: Any
+
+    # ColavMixin
+    scenario_classifier: Any
+    collision_entities: List[Any]
+    own_ship_radius: float
+    os_nominal_speed: float
+    overtaking_ts_v_min: float
+    overtaking_ts_v_max: float
+    headon_ts_v_min: float
+    headon_ts_v_max: float
+    eval: bool
+    cri_T: float
+    _compute_cri: Callable[..., Tuple[float, float, float]]
+    _passing_snapshots: List[dict]
+    _prev_os_pos: Any
+    _prev_ts_pos: Any
+    _colreg_correct: int
+    _colreg_violations: int
+
+    # Single-encounter evaluation (optional, read after a getattr check)
+    _single_encounter_ts_spawn_pos: Any
+
+    # Set in _init_polar_state
+    random_segment_start: bool
 
     # -------------------------
     # Construction
@@ -406,6 +443,7 @@ class PolarRangefinderMixin:
         Base space plus polar scan sectors, the tanh-TCPA scalar and optional one-hot.
         """
 
+        # noinspection PyUnresolvedReferences
         base_space = super()._initialize_observation_space()
         # Width of the path-following part, which the observation starts with; a
         # frozen path-following policy (MultiPolicySingleAgent) gets exactly this part.
@@ -486,6 +524,7 @@ class PolarRangefinderMixin:
         Base observation plus polar scan, TCPA phase scalar and optional one-hot.
         """
 
+        # noinspection PyUnresolvedReferences
         base_obs = super()._get_obs()
 
         clf = self.scenario_classifier
@@ -538,6 +577,7 @@ class PolarRangefinderMixin:
         """
 
         
+        # noinspection PyUnresolvedReferences
         base_reward, done = super()._calculate_colav_reward()
         reward = base_reward
 
@@ -705,6 +745,7 @@ class PolarRangefinderMixin:
         Add polar beam artists, paper-style axes and the single-encounter camera.
         """
 
+        # noinspection PyUnresolvedReferences
         super()._initialize_rendering()
 
         self.polar_beams = []
@@ -762,7 +803,7 @@ class PolarRangefinderMixin:
         if getattr(self, "PLOT_IN_TANK_FRAME", False):
             # Towing tank: draw as seen in the tank, like the trajectory plots
             # (MatplotlibRenderer): the framework's y (positive to port) points up,
-            # labelled in the tank frame, y_tank = -y (positive to starboard).
+            # labeled in the tank frame, y_tank = -y (positive to starboard).
             self.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _pos: f"{-v + 0.0:g}"))
             self.ax.set_ylabel("Y position (tank frame, starboard +)", fontsize=18)
 
