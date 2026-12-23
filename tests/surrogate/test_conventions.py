@@ -20,6 +20,7 @@ Run from the repository root:
 """
 
 import sys
+import pytest
 import numpy as np
 
 from pathlib import Path
@@ -224,15 +225,72 @@ def test_fh_tabular_tripoli_rudder_and_sway():
 
 def test_fh_tabular_myzako_rudder_both_scalings():
     """
-    MYZAKO_37: setControlValue gets the negated rudder, normalized by the framework maximum, with
-    and without rudder angle scaling.
+    MYZAKO_37: setControlValue gets the negated rudder, normalized by FH's maximum (35 deg here)
+    without rudder angle scaling and by the framework maximum with it.
     """
 
-    for scaling, framework_max in ((False, 35.0), (True, 30.0)):
+    for scaling, used_max in ((False, 35.0), (True, 30.0)):
         engine, rudder = _mock_engine(ShipModel.MYZAKO_37)
-        model = FhTabularModel(SimpleNamespace(max_rudder_angle=np.radians(framework_max)), engine)
+        model = FhTabularModel(SimpleNamespace(max_rudder_angle=np.radians(30.0)), engine)
         model.step(None, np.radians(10.0), 0.5, 1.0, enable_rudder_angle_scaling=scaling)
-        _close(_sent(rudder, "setControlValue"), [-10.0 / framework_max])   # negated for FH
+        _close(_sent(rudder, "setControlValue"), [-10.0 / used_max])   # negated for FH
+
+
+def test_fh_tabular_myzako_rudder_is_clipped(caplog):
+    """
+    A framework maximum (75 deg) above FH's (35 deg here): the command is clipped to [-1, 1] and
+    logged once; with rudder angle scaling, or with equal maxima, nothing is clipped or logged.
+    """
+
+    spec = SimpleNamespace(max_rudder_angle=np.radians(75.0))
+    engine, rudder = _mock_engine(ShipModel.MYZAKO_37)
+    model = FhTabularModel(spec, engine)
+    with caplog.at_level("WARNING"):
+        model.step(None, np.radians(75.0), 0.5, 1.0, enable_rudder_angle_scaling=True)
+        assert not caplog.records
+        for deg in (75.0, -75.0, 17.5):
+            model.step(None, np.radians(deg), 0.5, 1.0)
+    _close(_sent(rudder, "setControlValue"), [-1.0, -1.0, 1.0, -0.5])   # negated for FH
+    assert len(caplog.records) == 1
+
+    caplog.clear()
+    engine, rudder = _mock_engine(ShipModel.MYZAKO_37)
+    rudder._max = 75.0
+    FhTabularModel(spec, engine).step(None, spec.max_rudder_angle, 0.5, 1.0)
+    _close(_sent(rudder, "setControlValue"), [-1.0])
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("deg, sent", [(-75.0, 1.0), (40.0, -1.0)])
+def test_fh_tabular_myzako_rudder_clip_warns_on_either_side(caplog, deg, sent):
+    """
+    The first command over FH's maximum (35 deg here) is logged, to starboard and when only a little over.
+    """
+
+    engine, rudder = _mock_engine(ShipModel.MYZAKO_37)
+    model = FhTabularModel(SimpleNamespace(max_rudder_angle=np.radians(75.0)), engine)
+    with caplog.at_level("WARNING"):
+        model.step(None, np.radians(deg), 0.5, 1.0)
+    _close(_sent(rudder, "setControlValue"), [sent])
+    assert len(caplog.records) == 1
+
+
+def test_fh_tabular_myzako_rudder_clip_with_scaling_and_nan(caplog):
+    """
+    The clip also holds with rudder angle scaling; rounding above 1 is not logged; NaN stays NaN.
+    """
+
+    spec = SimpleNamespace(max_rudder_angle=np.radians(75.0))
+    engine, rudder = _mock_engine(ShipModel.MYZAKO_37)
+    model = FhTabularModel(spec, engine)
+    with caplog.at_level("WARNING"):
+        model.step(None, spec.max_rudder_angle * (1.0 + 1e-9), 0.5, 1.0, enable_rudder_angle_scaling=True)
+        assert not caplog.records
+        model.step(None, np.radians(80.0), 0.5, 1.0, enable_rudder_angle_scaling=True)
+        model.step(None, float("nan"), 0.5, 1.0)
+    sent = _sent(rudder, "setControlValue")
+    assert sent[:2] == [-1.0, -1.0]
+    assert np.isnan(sent[2])
 
 
 # ---------------------------------------------------------------- dataset identity

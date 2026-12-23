@@ -152,12 +152,23 @@ class BaseEnv(gym.Env):
     @property
     def enable_rudder_angle_scaling(self):
         """
-        bool: Rescale the rudder action for sim-to-sim transfer.
+        bool: What FH does with a rudder command when its rudder has another
+        maximum angle than the framework's max_rudder_angle.
 
-        When True, the simulator scales the rudder by
-        framework_max_rudder_angle / target_sim_max_rudder_angle (both read at
-        runtime) to compensate for differing maximum rudder angles. When False,
-        the raw policy output is forwarded.
+        Example: framework maximum 46.5 deg, FH maximum 75 deg, policy action 1
+        (full rudder):
+          - False: FH turns its rudder to 46.5 deg (same angle).
+          - True: FH turns its rudder to 75 deg (same fraction of the maximum).
+
+        If FH's maximum is the smaller one, False clips the command to FH's
+        maximum (logged once).
+
+        Meant for running an agent trained in another simulator (e.g. Fossen) in
+        FH: True rescales its rudder action to FH's maximum. No effect if both
+        maxima are equal (Myzako 37: 75 deg in both, unless a profile overrides
+        max_rudder_angle_deg). Used by FhTabularModel only, and only for rudders,
+        not for the Tripoli's azipods. The deprecated FhSimWrapper has the two
+        cases swapped.
         """
 
         return self._rudder_angle_scaling_enabled

@@ -359,7 +359,7 @@ class MultiPySimEnvironment(BaseEnvironment):
 
 class PySimColavEnvironment(BaseEnvironment):
     """
-    Class for a single PySimColav environment (one COLREGs scenario type).
+    Wrapper for the COLAV environment without scenario one-hot (single policy).
     """
 
     ENVIRONMENT_NAME = "PySimColavEnv"
@@ -765,7 +765,7 @@ class PySimTowingTankEnvironment(BaseEnvironment):
 
         Args:
             name: Registered environment name.
-            configuration: Scoped configuration dict (see `build_pysim_config`).
+            configuration: Scoped configuration dict (see `build_towing_tank_config`).
         """
 
         super().__init__(name, configuration)
@@ -880,7 +880,8 @@ class PySimTowingTankMultiAgentEnvironment(BaseEnvironment):
 
         Args:
             name: Registered environment name.
-            configuration: Scoped configuration dict.
+            configuration: Scoped configuration dict (see
+                `build_towing_tank_multiagent_config`).
         """
 
         super().__init__(name, configuration)
@@ -1151,7 +1152,8 @@ def build_colav_config(framework_config: dict, extra: dict | None = None) -> dic
         "ugent_b01_surrogate_config": framework_config.get("ugent_b01_surrogate_config", {}),
         "colav_profile":       colav_profile,
     }
-    # The legacy profile always checks bank and UKC, and has its own fixed reward.
+    # The legacy profile always checks the bank and has its own fixed reward (the UKC
+    # check has no effect in the COLAV environments).
     if colav_profile != "legacy":
         cfg.update({
             "enable_bank_collision_check": get_validated_bool(framework_config, "enable_bank_collision_check", True),
@@ -1354,7 +1356,8 @@ def get(environment_name: str, configuration=None):
     first other configured environment is built instead.
 
     Args:
-        environment_name (str): Canonical or alias environment name.
+        environment_name (str): Canonical environment name (aliases:
+            resolve_environment_name).
         configuration (dict, optional): Forwarded on first instantiation.
 
     Returns:

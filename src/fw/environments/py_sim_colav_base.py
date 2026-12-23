@@ -96,9 +96,9 @@ class PySimColavBaseEnv(ColavMixin, PySimEnv):
             render_mode: Rendering mode for the environment.
             time_step: Simulation time step in seconds.
             max_steps: Maximum number of simulation steps per episode.
-            verbose: Enables verbose logging if True.
-            ship_pos: Initial own-ship position. Randomized if None.
-            target_pos: Target position. Randomized if None.
+            verbose: Not used (stored only).
+            ship_pos: Initial own-ship position; (5, 5) if None.
+            target_pos: Target position; the trajectory's last point if None.
             overall_contour: Overall contour file.
             depth_contour: Depth contour file.
             trajectory: Trajectory file.
@@ -124,7 +124,8 @@ class PySimColavBaseEnv(ColavMixin, PySimEnv):
             ground_truth_classification: Use scenario-builder labels instead of
                 geometric classification for reward shaping and the one-hot.
             enable_bank_collision_check: Terminate on bank collision.
-            enable_ukc_check: Terminate on insufficient UKC.
+            enable_ukc_check: No effect here: only FH's keel clearance is checked,
+                and FH is not supported.
             reward_name: Path-following reward profile name (not used by the legacy profile).
             reward_weights: Path-following reward weights (not used by the legacy profile).
 

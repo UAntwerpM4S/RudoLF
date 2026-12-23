@@ -132,11 +132,12 @@ class PySimEnv(ShipNavEnv):
     """
     Ship navigation environment on the Western Scheldt map (full scale).
 
-    Dynamics: Fossen, Nomoto, UGentSurrogate, UGentB01Surrogate, UAntwerpSurrogate,
-    or the FH Simulator (Model.FH_TABULAR) through an externally built bridge
-    (`fh_bridge`, kept as self._fh_sim; any object with FhSimBridge's interface,
-    e.g. SimSyncBridge). With FH only normalized rudder and thrust are set, and
-    each episode starts from FH's actual state after its reset.
+    Dynamics: Fossen, FossenSwayFlip, Nomoto, UGentSurrogate, UAntwerpSurrogate,
+    UGentB01Surrogate (model scale: only in a subclass with
+    SUPPORTS_MODEL_SCALE_SHIPS), or the FH Simulator (Model.FH_TABULAR) through an
+    externally built bridge (`fh_bridge`, kept as self._fh_sim; any object with
+    FhSimBridge's interface, e.g. SimSyncBridge). With FH only normalized rudder and
+    thrust are set, and each episode starts from FH's actual state after its reset.
 
     Wind and current follow a WindCurrentSpec (fw.configuration.wind_current,
     checked by resolve_wind_current before the env is built): observed wind
@@ -204,8 +205,8 @@ class PySimEnv(ShipNavEnv):
             render_mode: 'human' for rendering, otherwise None.
             time_step: Simulation time step [s].
             max_steps: Maximum steps per episode (truncation).
-            verbose: Print informational logs.
-            start_pos: Initial ship position (2-array).
+            verbose: Not used (stored only).
+            start_pos: Initial ship position (2-array); (5, 5) if None.
             target_pos: Target; the trajectory is cut to end here (default: its last point).
             overall_contour, depth_contour, trajectory: Map CSV file names (default
             env_Sche_no_scale.csv, env_Sche_250cm_no_scale.csv,
@@ -221,7 +222,7 @@ class PySimEnv(ShipNavEnv):
             ugent_surrogate_config: UGent config, e.g. {"ukc_percent": 363}.
             ugent_b01_surrogate_config: UGent B01 config, e.g. {"ukc_percent": 379}.
             enable_bank_collision_check: Terminate on bank collision.
-            enable_ukc_check: Terminate on insufficient UKC.
+            enable_ukc_check: Terminate on insufficient UKC (checked with FH only).
             reward_name: Reward profile name.
             reward_weights: Optional per-component reward weights.
             fh_bridge: FH bridge, required for Model.FH_TABULAR.

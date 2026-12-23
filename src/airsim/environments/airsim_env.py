@@ -2125,7 +2125,7 @@ class AirSimEnv(BaseEnv):
             ),
             "terminated": bool(terminated),
             "truncated": bool(truncated),
-            # Plural aliases read by BasePPOAgent._step_envs() so GAE can tell
+            # Plural aliases read by SinglePPOAgent._step_envs() so GAE can tell
             # termination from truncation (SB3's VecEnv merges them into `done`).
             "rewards": float(reward),
             "terminations": bool(terminated),

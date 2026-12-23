@@ -202,11 +202,12 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
     """
     Check the block's environment, dynamics model and surrogate configs before
     the environment is built: Model.UANTWERP on a COLAV environment (not
-    supported), a block surrogate config for a dynamics model the block does
-    not use, and for Model.UANTWERP the preset in effect (config.py merged with
-    the block's override) against the block's ship. An unknown preset is left
-    to the block (as in check_block_wind_current); run_loader checks the
-    block's own preset name.
+    supported), a block colav_profile, towing_tank_config or ros_sync_config on
+    an environment that does not read it, a block surrogate config for a
+    dynamics model the block does not use, and for Model.UANTWERP the preset in
+    effect (config.py merged with the block's override) against the block's ship.
+    An unknown preset is left to the block (as in check_block_wind_current);
+    run_loader checks the block's own preset name.
 
     Args:
         block: The block.
@@ -258,6 +259,9 @@ def check_block_dynamics_config(block: PipelineBlock, framework_config: Dict[str
 def build_block_environment(block: PipelineBlock, framework_config: Dict[str, Any]):
     """
     Build one block environment and give it the block's unique training name.
+
+    Returns:
+        (environment wrapper, canonical environment name).
 
     Raises:
         RuntimeError: If `block.env_type` resolves to AirSim (unsupported

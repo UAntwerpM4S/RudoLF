@@ -1,3 +1,4 @@
+import logging
 import numpy as np
 
 from typing import Dict, Tuple, Optional
@@ -8,6 +9,8 @@ from fw.dynamics.dynamics_model import DynamicsBase
 from fw.simulators.fh_interface_utils import fh_heading_to_env_rad, fh_wind_current_state
 from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, ShipModel, require_fh_supported
 
+logger = logging.getLogger(__name__)
+
 
 def fh_rudder_sign(ship_model: ShipModel) -> float:
     """
@@ -15,11 +18,12 @@ def fh_rudder_sign(ship_model: ShipModel) -> float:
     command sign, as measured with check_rudder_sign.py:
       - azipod (Tripoli), setDesiredDirection(+deg) turns to port: +1
       - classic rudder (Myzako), setControlValue(+) turns to starboard: -1
-    Shared by FhTabularModel, FhSimWrapper, FhSession and the Myzako dataset generators.
+    Shared by FhTabularModel, FhSimWrapper, FhSession and the dataset generator.
 
     Raises:
-        ValueError: For a ship without a known sign: measure it first (see
-            CONVENTIONS.md, "Adding a ship") and add it to _FH_RUDDER_SIGNS.
+        ValueError: For a ship that is not listed in _FH_RUDDER_SIGNS: add it
+            with a provisional sign and check that sign (see CONVENTIONS.md,
+            "Adding a ship").
     """
 
     try:
@@ -84,7 +88,7 @@ class FhTabularModel(DynamicsBase):
                 ENGINE_WIND_CURRENT_ATTRIBUTES.
         """
 
-        # getattr: also covers engines other than FhSimBridge (e.g. SyncSimBridge).
+        # getattr: also covers engines other than FhSimBridge (e.g. SimSyncBridge).
         engine_ship_model = getattr(fh_engine, "ship_model", None)
         if engine_ship_model is not None:
             require_fh_supported(engine_ship_model, "FhTabularModel")
@@ -96,6 +100,20 @@ class FhTabularModel(DynamicsBase):
 
         self.ship_spec: ShipSpecifications = ship_spec
         self._engine = fh_engine
+        self._warned_rudder_clip = False
+
+    def _clip_rudder_value(self, value: float) -> float:
+        """
+        Clip a normalized rudder command to [-1, 1], the range of setControlValue();
+        the first real clip (more than rounding) is logged. NaN is kept.
+        """
+
+        if abs(value) > 1.0 + 1e-6 and not self._warned_rudder_clip:
+            logger.warning("FhTabularModel: rudder command %.4f clipped to [-1, 1]: the angle exceeds the "
+                           "maximum it is normalized by, so FH steers less than commanded (see "
+                           "enable_rudder_angle_scaling). Further clips are not logged.", value)
+            self._warned_rudder_clip = True
+        return float(np.clip(value, -1.0, 1.0))
 
     def step(
         self,
@@ -116,9 +134,12 @@ class FhTabularModel(DynamicsBase):
                           Tripoli hull (azipods): passed in degrees to setDesiredDirection().
             thrust:       Normalized thrust in [-1, 1], passed to setEngineLeverValue().
             dt:           Step size [s], passed to simulateSeconds().
-            enable_rudder_angle_scaling: Rudder ships only: normalize by the
-                          framework's max_rudder_angle instead of the FH rudder's
-                          getMaximumAngle() (corrects a mismatch). Ignored for the Tripoli hull.
+            enable_rudder_angle_scaling: Rudder ships only. False: divide the
+                          angle by the FH rudder's getMaximumAngle(), so FH gets the
+                          same angle in degrees. True: divide it by the framework's
+                          max_rudder_angle, so FH gets the same fraction of its
+                          maximum. The result is clipped to [-1, 1]. Ignored for the
+                          Tripoli hull.
 
         Returns:
             (u [m/s], v [m/s], r [rad/s]) read from the FH engine after the step.
@@ -138,7 +159,7 @@ class FhTabularModel(DynamicsBase):
                     val = np.degrees(rudder_angle) / framework_max_deg
                 else:
                     val = np.degrees(rudder_angle) / rudder.getMaximumAngle()
-                rudder.setControlValue(float(fh_rudder_sign(self._engine.ship_model) * val))
+                rudder.setControlValue(float(fh_rudder_sign(self._engine.ship_model) * self._clip_rudder_value(val)))
 
             for propeller in self._engine.ship_interface.getPropellerControls():
                 propeller.engage()

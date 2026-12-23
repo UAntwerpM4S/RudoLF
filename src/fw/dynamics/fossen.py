@@ -32,12 +32,20 @@ class Fossen(DynamicsBase):
         - Equations follow Fossen_3DOF_Model.docx; the yaw Coriolis sign
           differs from Fossen (2011), see _compute_accelerations.
 
-    Known limitation: the turning direction is correct (positive rudder turns
-    to port), but the sway during a turn starts toward the inside of the turn
-    instead of the outside. The turn is driven mainly by that sway through the
-    u*v coupling terms, not by N_rudder, so flipping Y_rudder alone reverses
-    the turn; fixing it needs a re-tune of N_rudder / N_uv (e.g. against FH).
-    The sway is small (|v| < ~0.2 m/s, drift < 2 deg).
+    Sway sign: the equations are evaluated with v mirrored (v -> -v), so a turn
+    starts with sway toward the outside, as on a real ship (positive rudder: turn
+    to port, sway to starboard). FossenSwayFlip evaluates them without the
+    mirroring: same surge and yaw rate, opposite sway.
+
+    Known limitation: in a sustained turn the sway does not stay outside. With a
+    constant rudder from 3 m/s it changes to the inside after roughly 50-65 s
+    (FH-identified presets) or 60-95 s (heuristic presets), returns to the outside
+    after roughly 90-155 s, and can change sides again. The turn is driven mainly
+    by the sway through the u*v coupling terms, not by N_rudder, so flipping
+    Y_rudder alone reverses the turn; fixing it needs a re-tune of N_rudder / N_uv
+    (e.g. against FH). The peak sway is about 0.1 m/s (drift about 2 deg) at 5 deg
+    rudder, 0.5-0.7 m/s (8-12 deg) at 35 deg and, for the Myzako, 0.9-1.5 m/s
+    (14-22 deg) at 75 deg.
     """
 
     def __init__(self, ship_spec: ShipSpecifications):

@@ -83,7 +83,8 @@ fits the profile it was trained with.
 | Distance range | 2 km, clamped | 10 km, beyond it raises |
 | Start speed | `initial_speed` | 0 m/s |
 | Reward weights | configurable | fixed (equal to the defaults) |
-| Bank and UKC switches | from the config | always on |
+| Bank check | from the config | always on |
+| UKC check | no effect (checked with FH only) | no effect (checked with FH only) |
 | UGent bank forces | yes | no |
 
 Both profiles save policies under the same file name.

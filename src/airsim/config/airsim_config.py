@@ -67,8 +67,8 @@ class AirSimConfig:
         ip: AirSim server IP address; empty means 127.0.0.1.
         port: AirSim RPC port (1 to 65535).
         timeout: Connection timeout in seconds (must be > 0).
-        max_retries: Maximum number of connection attempts before
-            giving up (0 = try once, no retries).
+        max_retries: Maximum number of retries after the first connection
+            attempt (0 = try once).
         health_check_interval: Seconds between periodic health checks
             (must be > 0).
         csv_log_path: CSV path for bridge telemetry; empty disables logging.

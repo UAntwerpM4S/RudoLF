@@ -81,7 +81,8 @@ class SinglePPOAgent(BasePPOAgent):
                 the stop condition and the logged reward.
             **kwargs: Keyword arguments forwarded to `BasePPOAgent`.
 
-        The four options default to off, which keeps the original behaviour.
+        steps_per_update, scale_rewards and episode_return_metric default to off,
+        which keeps the original behaviour.
         Input and output dimensions are inferred from the environment.
 
         Raises:
@@ -327,7 +328,7 @@ class SinglePPOAgent(BasePPOAgent):
 
         Returns:
             Callable[[], gym.Env]: Creates a Monitor-wrapped deep copy of the
-            environment, with the profile pose applied and its own RNG seed.
+            environment, with the profile's actuator limits applied and its own RNG seed.
 
         The factory captures only the env and profile, not the agent: SubprocVecEnv
         pickles it into every worker, and capturing `self` would send the policy
@@ -346,7 +347,7 @@ class SinglePPOAgent(BasePPOAgent):
 
             env_copy = copy.deepcopy(env)
 
-            # Apply the profile pose to this worker's simulator (not only to self.env).
+            # Apply the profile's actuator limits to this worker's simulator (not only to self.env).
             if profile is not None:
                 _sim = getattr(env_copy, "phys_sim", None) or getattr(env_copy, "_phys_sim", None)
                 if _sim is not None:

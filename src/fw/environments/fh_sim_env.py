@@ -44,7 +44,7 @@ class FhSimEnv(PySimEnv):
             render_mode: Rendering mode.
             time_step: Simulation time step (s).
             max_steps: Maximum steps per episode.
-            verbose: Verbose logging.
+            verbose: Not used (stored only).
             start_pos: Initial ship position (x, y).
             target_pos: Target position (x, y).
             overall_contour, depth_contour, trajectory: Map/path CSV files.

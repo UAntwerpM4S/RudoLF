@@ -135,7 +135,7 @@ class MultiPPOAgent(BasePPOAgent):
             if hasattr(sub_env, "randomize"):
                 sub_env.randomize()
 
-            # Start every episode from the profile's pose, not the env default.
+            # Apply the profile's actuator limits before every rollout.
             if self._profile is not None:
                 _sim = getattr(sub_env, "phys_sim", None) or getattr(sub_env, "_phys_sim", None)
                 if _sim is not None:
@@ -154,11 +154,11 @@ class MultiPPOAgent(BasePPOAgent):
 
         Returns:
             Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-                - next_states: Next observations (auto-reset ones for finished envs).
+                - next_states: Next observations (finished envs are not auto-reset).
                 - rewards: Rewards per agent.
                 - terminations: Termination flags.
                 - truncations: Truncation flags.
-                - final_states: Real last observations (used to bootstrap truncations).
+                - final_states: Same as next_states (used to bootstrap truncations).
 
         Rewards and flags are taken from the per-env info dicts when all of
         them provide "rewards", "terminations" and "truncations"; otherwise the

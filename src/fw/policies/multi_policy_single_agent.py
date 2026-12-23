@@ -207,8 +207,9 @@ class MultiPolicySingleAgent(BasePPOAgent):
             watchdog_kwargs: CollapseWatchdog overrides (ignored if disabled).
 
         Raises:
-            ValueError: num_policies < 2, or the observation space cannot hold both
-                base features and the one-hot.
+            ValueError: num_policies < 2, a policy_labels length other than
+                num_policies, or an observation space that cannot hold both base
+                features and the one-hot.
             NotImplementedError: If the action space is not a Box.
         """
 

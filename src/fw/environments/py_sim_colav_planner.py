@@ -41,16 +41,16 @@ class PySimColavPlannerEnv(LegacyColavProfile, PySimColavBaseEnv):
             scenario_obstacle_level: Optional[str] = None,
     ) -> None:
         """
-        Forwards all arguments to the base env; only the default obstacle level
-        differs ("step" instead of "episode").
+        Forwards all arguments to the base env; only the defaults of the obstacle
+        level ("step" instead of "episode") and evaluate (True) differ.
 
         Args:
             render_mode: Rendering mode for the environment.
             time_step: Simulation time step in seconds.
             max_steps: Maximum number of simulation steps per episode.
-            verbose: Enables verbose logging if True.
-            ship_pos: Initial ship position. Randomized if None.
-            target_pos: Target position. Randomized if None.
+            verbose: Not used (stored only).
+            ship_pos: Initial ship position; (5, 5) if None.
+            target_pos: Target position; the trajectory's last point if None.
             overall_contour: Overall contour file.
             depth_contour: Depth contour file.
             trajectory: Trajectory file.

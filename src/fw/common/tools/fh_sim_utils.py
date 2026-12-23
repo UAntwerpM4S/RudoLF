@@ -9,9 +9,9 @@ def fh_sim_cleanup(get_env: Callable[[], object], dispose: bool = True):
 
     Runs on normal completion, early break and any exception (including
     KeyboardInterrupt). `env.fh_sim` is looked up on exit, so it reflects the
-    bridge active at that moment. Both bridges' `dispose()` are idempotent,
-    tolerate `fh_sim is None` (pure-Python dynamics) and swallow their own
-    errors, so no extra exception handling is added here.
+    bridge active at that moment; None (pure-Python dynamics) is skipped. Every
+    bridge's `dispose()` is idempotent. FhSimBridge and RosSyncBridge log their own
+    errors; an error in SimSyncBridge's Disconnect() propagates.
 
     Args:
         get_env: Zero-arg callable returning the environment to check for `fh_sim`.

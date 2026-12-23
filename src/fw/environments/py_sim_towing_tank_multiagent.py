@@ -90,16 +90,15 @@ class PySimTowingTankMultiAgentEnv(PolarRangefinderMixin, PySimTowingTankColavBa
                 draws nothing (e.g. the real towing tank, which runs in real time).
             time_step: Simulation time step (s).
             max_steps: Maximum steps per episode.
-            verbose: Verbose logging.
+            verbose: Not used (stored only).
             ship_pos: Initial own-ship position.
             target_pos: Target position.
             overall_contour, depth_contour, trajectory: Map/path CSV files.
-            dynamics_model: Vessel dynamics model.
-            ship_model: Ship model.
-            wind: Enable wind.
-            current: Enable current.
-            ugent_surrogate_config: Config for Model.UGENT_SURROGATE, e.g.
-                {"ukc_percent": 363}.
+            dynamics_model: Model.UGENT_B01_SURROGATE or Model.ROS_SYNC.
+            ship_model: Ship model; must be model scale.
+            wind: Must be False (not used in the towing tank).
+            current: Must be False (not used in the towing tank).
+            ugent_surrogate_config: Ignored (shared env interface).
             ugent_b01_surrogate_config: Config for Model.UGENT_B01_SURROGATE,
                 e.g. {"ukc_percent": 379}.
             enable_obstacles: Spawn obstacles / target ships.
@@ -111,8 +110,8 @@ class PySimTowingTankMultiAgentEnv(PolarRangefinderMixin, PySimTowingTankColavBa
             scenario_probs: Sampling probabilities per scenario type.
             obstacle_population: Possible obstacle counts.
             obstacle_weights: Sampling weights for obstacle_population.
-            scenario_obstacle_level: "episode" or "step" level spawning
-                (default "step").
+            scenario_obstacle_level: "episode" (default) or "step" level
+                spawning; None gives "step".
             ground_truth_classification: Lock the classifier to the spawned
                 scenario instead of geometric classification.
             focused_encounter_mode: One encounter per training episode, then
@@ -127,8 +126,9 @@ class PySimTowingTankMultiAgentEnv(PolarRangefinderMixin, PySimTowingTankColavBa
                 truncation (focused mode).
             pathfollowing_encounter_steps: Length of a sampled "path-following"
                 encounter (focused mode).
-            skip_tail_segments: Final path segments excluded as random start.
-            random_segment_start: Start at a random path segment.
+            skip_tail_segments: No effect (see random_segment_start).
+            random_segment_start: No effect: tank episodes always start at the
+                route start.
             minimal_path_render: Simplified path rendering.
             fh_bridge: RosSyncBridge, required for Model.ROS_SYNC (the real towing
                 tank), ignored otherwise.

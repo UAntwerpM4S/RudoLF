@@ -429,10 +429,11 @@ class ShipNavEnv(BaseEnv):
         Split the river-polygon boundary into real-bank and map cut-off segments.
 
         Map cut-offs are straight edges where the depth contour is clipped at
-        the map limit; they are not banks. Uses WORLD.map_cutoff_lines when the
-        contour has an entry there; otherwise a cut-off is a run of
-        consecutive segments on one bounding-box side, at least
-        `min_cutoff_length` long (short touches, e.g. a bend crest, are banks).
+        the map limit; they are not banks. A contour in WORLD.no_cutoff_contours
+        has none. Uses WORLD.map_cutoff_lines when the contour has an entry
+        there; otherwise a cut-off is a run of consecutive segments on one
+        bounding-box side, at least `min_cutoff_length` long (short
+        touches, e.g. a bend crest, are banks).
         Cut-offs not aligned with the bounding box are not detected.
 
         Args:

@@ -33,10 +33,11 @@ class DynamicsBase:
     which also applies velocity clipping.
 
     Implementation families:
-    - Physics-based (Fossen, Nomoto, UGentSurrogate, UGentB01Surrogate): implement
-      `_compute_accelerations` and use the default Euler `step()`.
-    - Engine-backed (FhTabularModel): override `step()` and return the engine's
-      (u, v, r) after dt directly.
+    - Physics-based (Fossen, FossenSwayFlip, Nomoto, UGentSurrogate,
+      UGentB01Surrogate): implement `_compute_accelerations` and use the default
+      Euler `step()`.
+    - Engine-backed (FhTabularModel, RosSyncModel): override `step()` and return
+      the engine's (u, v, r) after dt directly.
     - Surrogate (UAntwerpSurrogate): converts a predicted velocity delta to an
       acceleration (delta / dt) and uses the default `step()`; only valid when dt
       equals the training step, which the subclass enforces.
@@ -109,7 +110,7 @@ class DynamicsBase:
     """
     False if steady_thrust() must not be derived from _compute_accelerations
     (UAntwerpSurrogate); steady_thrust() then returns None. Models that do not
-    implement _compute_accelerations (FhTabularModel) also return None.
+    implement _compute_accelerations (FhTabularModel, RosSyncModel) also return None.
     """
 
     def _compute_accelerations(
@@ -157,9 +158,9 @@ class DynamicsBase:
         """
         Thrust in [min_thrust, max_thrust] that holds the surge speed state.u:
         zero surge acceleration with the rudder at zero, no sway and no yaw rate,
-        at the position and heading of *state*. Calm water: EnvironmentModel wind
-        and current are not included. Solved by bisection between min_thrust and
-        max_thrust: unique if the surge acceleration increases with thrust.
+        at the position and heading of *state*. Solved by bisection between
+        min_thrust and max_thrust: unique if the surge acceleration increases with
+        thrust.
 
         Args:
             state: Start state; only x, y, heading and u are used.
@@ -192,13 +193,13 @@ class DynamicsBase:
 
     def get_ukc(self, pos: Optional[np.ndarray]):
         """
-        Query the current under-keel clearance.
+        Under-keel clearance at `pos`; not provided by default (returns None).
 
         Args:
-            pos (np.array, optional): Position to query.
+            pos (np.ndarray, optional): Position to query.
 
         Returns:
-            float: Keel clearance in metres.
+            float | None: Keel clearance in metres, or None if the model has none.
         """
 
         pass
@@ -223,9 +224,8 @@ class DynamicsBase:
             thrust:                      Normalized thrust command (dimensionless),
                                          positive forward.
             dt:                          Integration time step [s].
-            enable_rudder_angle_scaling: Rescale the rudder command to the target
-                                         engine's maximum rudder angle (sim-to-sim
-                                         transfer). Only used by FhTabularModel.
+            enable_rudder_angle_scaling: Only used by FhTabularModel; see
+                                         BaseEnv.enable_rudder_angle_scaling.
 
         Returns:
             Tuple (u, v, r): un-clipped updated body-fixed velocities.

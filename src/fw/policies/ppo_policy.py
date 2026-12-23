@@ -211,9 +211,10 @@ class PPOPolicy:
     def _weights_key(self) -> tuple:
         """
         Identity and in-place version counter of every parameter and buffer of
-        `network`. Torch bumps a tensor's version on every in-place change
-        (optimizer.step, load_state_dict, copy_), so the key changes exactly when
-        the weights may have changed; replacing `network` changes the ids.
+        `network`. Torch bumps a tensor's version on most in-place changes
+        (optimizer.step, load_state_dict, copy_), so the key changes with them;
+        the class docstring lists the writes it does not see. Replacing `network`
+        changes the ids.
         """
 
         return tuple((id(t), t._version) for t in (*self.network.parameters(), *self.network.buffers()))

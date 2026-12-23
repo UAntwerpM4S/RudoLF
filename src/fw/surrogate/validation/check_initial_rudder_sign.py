@@ -1,6 +1,6 @@
 """
 Check whether FH's setInitialRudderAngle uses the same sign as the per-step
-rudder command (the Myzako generators and FhSession assume it does and pass
+rudder command (the dataset generator and FhSession assume it does and pass
 fh_rudder_sign(ship) * deg). Needs FH.
 
 Two short runs with a fresh FhSimBridge each: "+" sets an initial angle that
@@ -11,7 +11,7 @@ the ship. The heading change (counter-clockwise positive) gives the verdict:
 the initial angle must be negated; both near 0 is inconclusive.
 
 Also prints FH's getMaximumAngle and the rudder control's angle-related
-methods, for comparison with the generators' RUDDER_MAX_DEG.
+methods, for comparison with the ship's maximum rudder angle in ship_factory.
 
 Usage (from src; position/heading must be in open water of the exercise):
     python -m fw.surrogate.validation.check_initial_rudder_sign --ship MYZAKO_37
@@ -36,7 +36,7 @@ from fw.ships.ship_factory import TRIPOLI_HULL_SHIP_MODELS, ShipModel
 ANGLE_DEG = 20.0          # initial rudder angle magnitude
 SURGE = 3.0               # m/s initial surge
 THRUST = 0.5              # engine lever during the run
-PROPELLER_RPS = 2.75      # initial propeller rps (~ THRUST * generators' 5.5)
+PROPELLER_RPS = 2.75      # initial propeller rps (~ THRUST * the generator's 5.5)
 DURATION = 4.0            # s
 STEP = 0.5                # s
 MIN_TURN_DEG = 0.05       # |heading change| below this = no clear turn

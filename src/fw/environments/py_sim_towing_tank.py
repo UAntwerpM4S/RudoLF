@@ -201,8 +201,8 @@ class PySimTowingTankEnv(ShipNavEnv):
             render_mode: 'human' for rendering, otherwise None.
             time_step: Simulation time step [s].
             max_steps: Maximum steps per episode (truncation).
-            verbose: Print informational logs.
-            start_pos: Initial ship position (2-array).
+            verbose: Not used (stored only).
+            start_pos: Initial ship position (2-array); (5, 5) if None.
             target_pos: Target position. The trajectory is cut to end here and walked
                 forwards or backwards, whichever reaches it from start_pos. If omitted,
                 the trajectory's last point is the target.
@@ -217,7 +217,7 @@ class PySimTowingTankEnv(ShipNavEnv):
             ugent_b01_surrogate_config: UGent B01 configuration, e.g. {"ukc_percent": 379};
                 with Model.ROS_SYNC only its "n_max_rpm" is read.
             enable_bank_collision_check: Terminate on bank collision.
-            enable_ukc_check: Terminate on insufficient UKC.
+            enable_ukc_check: No effect: the UKC is not checked in the towing tank.
             reward_name: Reward profile name.
             reward_weights: Optional per-component reward weights.
             scenario: Scenario name, stored for record-keeping only.
@@ -395,15 +395,16 @@ class PySimTowingTankEnv(ShipNavEnv):
         Create the dynamics model for `self.dynamics_model` and wrap it in a ShipSimulator.
 
         Args:
-            ua_surrogate_config: Configuration for the UA surrogate model.
-            ugent_surrogate_config: Configuration for the UGent surrogate model.
-            ugent_b01_surrogate_config: Configuration for the UGent B01 surrogate model.
+            ua_surrogate_config, ugent_surrogate_config: Ignored (shared env interface).
+            ugent_b01_surrogate_config: Configuration for the UGent B01 surrogate model;
+                with Model.ROS_SYNC only its "n_max_rpm" is read.
 
         Returns:
-            ShipSimulator using this env's ship, time step and wind/current flags.
+            ShipSimulator using this env's ship and time step.
 
         Raises:
-            ValueError: Ship model not supported by the selected dynamics model.
+            ValueError: Ship model not supported by the selected dynamics model, or an
+                invalid surrogate or ros_sync_config.
             RuntimeError: Unknown dynamics model, or ROS_SYNC without a bridge.
         """
 
@@ -568,7 +569,7 @@ class PySimTowingTankEnv(ShipNavEnv):
     def _has_enough_keel_clearance(self, depth_threshold: float = 0.5) -> bool:
         """
         Keel-clearance check of the shared env interface: always True in the towing
-        tank (the B01 surrogate's UKC is not checked here, as on the branch).
+        tank (the B01 surrogate's UKC is not checked here).
         """
 
         return True
@@ -581,9 +582,8 @@ class PySimTowingTankEnv(ShipNavEnv):
         """
         Reset hook, called by reset() before _initialize_simulation().
 
-        With the FH Simulator, rewinds its math model to the initial state (t = 0.25 s,
-        the earliest rewind point); with the towing tank (RosSyncBridge), waits until
-        the tank gives control for a new episode; otherwise defers to the base class.
+        With the towing tank (RosSyncBridge), waits until the tank gives control for a
+        new episode; otherwise defers to the base class.
         """
 
         if self._fh_sim is not None:

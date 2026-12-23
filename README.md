@@ -13,10 +13,10 @@ cd src
 python -m fw.main
 ```
 
-`fw.main` behavior is controlled by `src/fw/config.py`:
+`fw.main` behavior is controlled by `src/fw/configuration/config.py`:
 
 - `env_type`: a single environment or an ordered list, for example `['PySimEnv', 'AirSimEnv', 'PySimEnv']`.
-- `action`: `train` or `visualize`.
+- `action`: `train`, `visualize` or `evaluate_reward`.
 
 ### Ordered Multi-Environment Execution
 
@@ -29,7 +29,7 @@ python -m fw.main
 
 - Non-AirSim environments run through the generic framework trainer/visualizer flow.
 - AirSim-specific runtime behavior (visualization mode, training speed profile, save slot, connection settings) is configured in `src/airsim/config/runtime_settings.json`.
-- AirSim visualisation and inference exports are written to the workspace-level `exports/` folder.
+- AirSim visualisation and inference exports are written to the `src/exports/` folder.
 
 ### AirSim Training
 
@@ -54,7 +54,7 @@ Transfer learning from a pretrained 2D policy (PySimEnv or FhSimEnv) is supporte
 
 ### AirSim Exports
 
-Each AirSim inference or visualization session creates its own timestamped export folder under `exports/`.
+Each AirSim inference or visualization session creates its own timestamped export folder under `src/exports/`.
 
 | File                                                   | Contents                                                      |
 |--------------------------------------------------------|---------------------------------------------------------------|
