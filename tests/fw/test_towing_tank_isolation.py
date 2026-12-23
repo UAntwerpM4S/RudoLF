@@ -225,10 +225,10 @@ def test_towing_tank_trajectory_plot_is_drawn_as_seen_in_the_tank():
         plt.close(fig)
 
 
-def test_other_trajectory_plots_keep_the_inverted_y_axis():
+def test_other_trajectory_plots_keep_main_s_y_axis():
     """
-    Envs without PLOT_IN_TANK_FRAME (Western Scheldt) keep the screen-style axis:
-    negative y at the top.
+    Envs without PLOT_IN_TANK_FRAME (Western Scheldt) keep main's trajectory axis:
+    not inverted, plain "Y position" label.
     """
 
     from types import SimpleNamespace
@@ -237,7 +237,7 @@ def test_other_trajectory_plots_keep_the_inverted_y_axis():
     for env in (None, SimpleNamespace()):
         fig, ax = _trajectory_axis(env)
         try:
-            assert ax.yaxis_inverted()
+            assert not ax.yaxis_inverted()
             assert ax.get_ylabel() == "Y position"
         finally:
             plt.close(fig)

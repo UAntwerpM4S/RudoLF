@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import warnings
 import logging
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
@@ -145,12 +145,15 @@ class MatplotlibRenderer:
                 ax_ukc    = axes[2][col]
                 ax_vel    = axes[3][col]
                 ax_thrust = axes[4][col]
+                # Towing tank: no titles / x labels on the stacked panels (Marco).
+                titled = getattr(cls._get_ship_env(env, ship_id), "SIGNAL_PLOT_TITLES", True)
 
                 # Cross-track error
                 cls._plot_signal(
                     ax_error, episodes, colors,
                     signal_attr="cross_errors",
-                    title=f"Cross-track error – {ship_id}",
+                    titled=titled,
+                    title=f"Cross-track error - {ship_id}",
                     ylabel="Cross-track error",
                     ylim=getattr(cls._get_ship_env(env, ship_id), "CROSS_TRACK_PLOT_YLIM", (0, 45)),
                 )
@@ -162,7 +165,8 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_ukc, episodes, colors,
                     signal_attr="ukc_measurements",
-                    title=f"UKC – {ship_id}",
+                    titled=titled,
+                    title=f"UKC - {ship_id}",
                     ylabel="UKC",
                     ylim=(0, 45),
                 )
@@ -171,7 +175,8 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_vel, episodes, colors,
                     signal_attr="velocities",
-                    title=f"Surge velocity – {ship_id}",
+                    titled=titled,
+                    title=f"Surge velocity - {ship_id}",
                     ylabel="Velocity",
                     ylim=None,
                 )
@@ -180,7 +185,8 @@ class MatplotlibRenderer:
                 cls._plot_signal(
                     ax_thrust, episodes, colors,
                     signal_attr="thrust_actions",
-                    title=f"Thrust – {ship_id}",
+                    titled=titled,
+                    title=f"Thrust - {ship_id}",
                     ylabel="Thrust",
                     ylim=None,
                 )
@@ -293,7 +299,8 @@ class MatplotlibRenderer:
                 ax.plot(cp_pos[:, 0], cp_pos[:, 1], "g--", alpha=0.5, label="Ideal path")
                 for cp in env.checkpoints:
                     ax.add_patch(plt.Circle(
-                        cp["pos"], radius=1, color="gray", alpha=0.5, fill=True, #I changed the radius from 10 to 1 for visualization in the towing tank environment
+                        cp["pos"], radius=getattr(env, "CHECKPOINT_PLOT_RADIUS", 10),
+                        color="gray", alpha=0.5, fill=True,
                     ))
 
         for i, ep in enumerate(episodes):
@@ -328,24 +335,20 @@ class MatplotlibRenderer:
             )
 
         ax.set_title(
-            f"Trajectory – {ship_id}\n"
+            f"Trajectory - {ship_id}\n"
             f"mTEI={metrics.mTEI:.1f}  MTE={metrics.MTE:.1f}  avg R={metrics.avg_reward:.1f}"
         )
         ax.set_xlabel("X position")
         ax.set_ylabel("Y position")
-        ax.legend(loc="upper left", fontsize=7)
-        ax.grid(True)
-        ax.axis("equal")
         if env is not None and getattr(env, "PLOT_IN_TANK_FRAME", False):
             # Towing tank: draw as seen in the tank (and in FastTime / the tank's
             # software): the framework's y (positive to port) points up and the
             # axis is labelled in the tank frame, y_tank = -y (positive to starboard).
             ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _pos: f"{-value + 0.0:g}"))
             ax.set_ylabel("Y position (tank frame, starboard +)")
-        else:
-            # Use screen-style vertical coordinates for trajectory maps only:
-            # negative Y values appear at the top and positive values at the bottom.
-            ax.invert_yaxis()
+        ax.legend(loc="upper left", fontsize=7)
+        ax.grid(True)
+        ax.axis("equal")
 
     @classmethod
     def _plot_signal(
@@ -357,6 +360,7 @@ class MatplotlibRenderer:
         title: str,
         ylabel: str,
         ylim: tuple[float, float] | None = None,
+        titled: bool = True,
     ) -> None:
         """
         Plot a time-series signal per episode, plus the average after
@@ -370,6 +374,8 @@ class MatplotlibRenderer:
             title: Plot title.
             ylabel: Label for the y-axis.
             ylim: Optional tuple specifying y-axis limits.
+            titled: Set the title and x label (False for the towing tank: the
+                y label names the metric and the stacked panels stay readable).
 
         The x-axis is episode progress [0, 100] %; the average is drawn only if
         at least one episode has data.
@@ -393,8 +399,9 @@ class MatplotlibRenderer:
             t_common = cls.COMMON_TIME * 100.0
             ax.plot(t_common, avg, color="black", alpha=0.7, lw=1.5, label="Average")
 
-        # No title / x label: the y label names the metric, and the stacked
-        # panels stay readable (Marco).
+        if titled:
+            ax.set_title(title)
+            ax.set_xlabel("Episode progress [%]")
         ax.set_ylabel(ylabel)
         if ylim is not None:
             ax.set_ylim(*ylim)
@@ -425,7 +432,7 @@ class MatplotlibRenderer:
             t = normalized_time_axis(len(ep.rudder_actions))
             ax.plot(t, ep.rudder_actions, color=colors[i], alpha=0.2)
 
-        ax.set_title(f"Rudder actions – {ship_id}")
+        ax.set_title(f"Rudder actions - {ship_id}")
         ax.set_xlabel("Episode progress [%]")
         ax.set_ylabel("Rudder action")
         ax.set_xlim(0.0, 100.0)

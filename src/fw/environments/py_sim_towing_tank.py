@@ -265,6 +265,16 @@ class PySimTowingTankEnv(BaseEnv):
     Legend label of the overall contour in plots.
     """
 
+    SIGNAL_PLOT_TITLES: bool = False
+    """
+    MatplotlibRenderer: no titles / x labels on the stacked signal panels (Marco).
+    """
+
+    CHECKPOINT_PLOT_RADIUS: float = 1.0
+    """
+    Radius [m] of the checkpoint circles in the trajectory plots (MatplotlibRenderer).
+    """
+
     PLOT_IN_TANK_FRAME: bool = True
     """
     Draw the trajectory map as seen in the towing tank: y labelled in the tank frame
