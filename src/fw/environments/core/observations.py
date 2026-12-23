@@ -243,7 +243,7 @@ class LegacyColavObs(_CheckpointFeatures):
 def circle_crossings(polyline: np.ndarray, arc: np.ndarray, centre: np.ndarray,
                      radius: float) -> List[Tuple[np.ndarray, float]]:
     """
-    All points of a polyline at distance `radius` from `center`, in forward order.
+    All points of a polyline at distance `radius` from `centre`, in forward order.
 
     Args:
         polyline: (M, 2) vertices in forward order.
