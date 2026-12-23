@@ -248,7 +248,7 @@ def circle_crossings(polyline: np.ndarray, arc: np.ndarray, centre: np.ndarray,
     Args:
         polyline: (M, 2) vertices in forward order.
         arc: (M,) cumulative arc length of each vertex [m].
-        centre: Circle centre (the ship position).
+        centre: Circle center (the ship position).
         radius: Circle radius [m].
 
     Returns:

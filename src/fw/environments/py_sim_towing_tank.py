@@ -388,6 +388,7 @@ class PySimTowingTankEnv(ShipNavEnv):
         self.heading_error = self._calculate_heading_error(self.los_guidance_heading(), self.phys_sim.state.heading)
         self.velocities = self.phys_sim.state.u
 
+    # noinspection PyUnusedLocal
     def create_simulator(self, ua_surrogate_config: Optional[Dict]=None,
                          ugent_surrogate_config: Optional[Dict]=None,
                          ugent_b01_surrogate_config: Optional[Dict]=None):
@@ -395,7 +396,8 @@ class PySimTowingTankEnv(ShipNavEnv):
         Create the dynamics model for `self.dynamics_model` and wrap it in a ShipSimulator.
 
         Args:
-            ua_surrogate_config, ugent_surrogate_config: Ignored (shared env interface).
+            ua_surrogate_config: Ignored (shared env interface).
+            ugent_surrogate_config: Ignored (shared env interface).
             ugent_b01_surrogate_config: Configuration for the UGent B01 surrogate model;
                 with Model.ROS_SYNC only its "n_max_rpm" is read.
 
@@ -763,7 +765,7 @@ class PySimTowingTankEnv(ShipNavEnv):
         ROS_HANDBACK_SETTLE_S of tank time while the ship stays within
         ROS_CONTROL_LIMITS, then hand control back and wait up to
         ROS_RELEASE_CONFIRM_S for the tank to confirm. Control is handed back also
-        when the settle fails (the error is re-raised afterwards). Nothing is
+        when the settle fails (the error is re-raised afterward). Nothing is
         commanded when the tank has already taken control back.
         """
 
@@ -933,7 +935,7 @@ class PySimTowingTankEnv(ShipNavEnv):
         self.ax.set_aspect('equal', adjustable='box')
         self.ax.set_title("Ship Navigation in a Path Following Environment")
         if self.PLOT_IN_TANK_FRAME:
-            # As seen in the tank, like the trajectory plots: y up, labelled y_tank = -y.
+            # As seen in the tank, like the trajectory plots: y up, labeled y_tank = -y.
             from matplotlib.ticker import FuncFormatter
             self.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _pos: f"{-v + 0.0:g}"))
             self.ax.set_ylabel("Y position (tank frame, starboard +)")

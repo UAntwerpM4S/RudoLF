@@ -10,7 +10,7 @@ Class hierarchy (towing tank):
 
 import numpy as np
 
-from typing import Optional
+from typing import Optional, Sequence
 from fw.ships.ship_factory import ShipModel
 from fw.dynamics.dynamics_model import Model
 from fw.environments.py_sim_towing_tank import PySimTowingTankEnv
@@ -76,12 +76,12 @@ class PySimTowingTankColavBaseEnv(ColavMixin, PySimTowingTankEnv):
             encounter_range: float = 1000.0,
             evaluate: bool = False,
             # Scenario type configuration
-            scenario_types: Optional[list] = ["head-on"],
-            scenario_probs: Optional[list] = [1.0],
+            scenario_types: Optional[Sequence[str]] = ("head-on",),
+            scenario_probs: Optional[Sequence[float]] = (1.0,),
             scenario_obstacle_level: Optional[str] = "episode",
             # Obstacle population configuration
-            obstacle_population: Optional[list] = None,
-            obstacle_weights: Optional[list] = None,
+            obstacle_population: Optional[Sequence[int]] = None,
+            obstacle_weights: Optional[Sequence[float]] = None,
             # True: classifier locked to the builder's ground-truth label (geometric
             # classification only computed for metrics). False: pure geometric
             # classification, so its error rate can be measured.
