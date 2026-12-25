@@ -9,6 +9,14 @@ import numpy as np
 import airsim.inference.visualisation_models.model_adapters as module
 
 from types import SimpleNamespace
+from fw.configuration import env_factory
+from fw.ships.ship_factory import ShipModel
+from fw.dynamics.dynamics_model import Model
+from fw.environments.py_sim_env import PySimEnv
+from fw.configuration.config import load_config_parameters
+from fw.configuration.config_profile import ProfileRegistry
+from fw.configuration.profile_applier import apply_profile
+from airsim.inference.run_visualise_models import _segment_duration
 from airsim.inference.visualisation_models.model_adapters import (
     FhSimVisualisationAdapter,
     PySimVisualisationAdapter,
@@ -178,30 +186,91 @@ def test_single_environment_adapter_resolves_auto_mode():
     assert adapter.resolve_environment_name("models/PySimEnv_PPO_policy.zip", "auto") == "PySimEnv"
 
 
-def test_pysim_adapter_build_environment_uses_shared_defaults(monkeypatch):
+def _use_config(monkeypatch, profile_name: str) -> dict:
     """
-    Environment construction should use the adapter factory surface.
+    Make the adapters read config.py with another profile applied; returns that config.
     """
 
-    captured = {}
+    config = load_config_parameters()
+    config["profile"] = profile_name
+    apply_profile(ProfileRegistry.get(profile_name), config=config)
+    monkeypatch.setattr(module, "get_config_parameters", lambda: config)
+    return config
 
-    def _fake_pysim_env(**kwargs):
-        """
-        Capture the constructor kwargs and return a fake environment.
-        """
 
-        captured.update(kwargs)
-        return SimpleNamespace(name="fake-pysim-env")
+def test_pysim_adapter_builds_the_configured_environment(monkeypatch):
+    """
+    Ship, dynamics, start position, profile and time step are those fw.main uses.
+    """
 
-    monkeypatch.setattr(module, "PySimEnv", _fake_pysim_env)
-
+    config = _use_config(monkeypatch, "ugent_surrogate_profile")
     adapter = PySimVisualisationAdapter()
     env = adapter.build_environment("PySimEnv", max_steps=321)
 
-    assert env.name == "fake-pysim-env"
-    assert captured["max_steps"] == 321
-    assert captured["start_pos"] == [2245.0, -47.0]
-    assert captured["target_pos"] == [-1559.0, 11990.0]
+    assert (env.ship_model, env.dynamics_model) == (ShipModel.TRIPOLI_38, Model.UGENT_SURROGATE)
+    assert env.time_step == 2.0
+    assert env.max_steps == 321
+    np.testing.assert_allclose(env.initial_ship_pos, config["start_pos"])
+    assert env.ship.specifications.max_rudder_angle == pytest.approx(np.radians(35.0))
+
+
+def test_fhsim_adapter_builds_pysim_env_on_the_fh_bridge(monkeypatch):
+    """
+    The FH replay env gets its bridge (not the deprecated FhSimEnv class), which cleanup disposes.
+    """
+
+    class _Bridge:
+        """
+        FhSimBridge stand-in: calm exercise, no math model.
+        """
+
+        simulates_wind = simulates_current = random_wind = False
+
+        def __init__(self, ship_model, fh_scenario, random_wind):
+            """
+            Keep the arguments.
+            """
+
+            self.ship_model, self.fh_scenario, self.disposed = ship_model, fh_scenario, 0
+
+        def dispose(self):
+            """
+            Count the calls.
+            """
+
+            self.disposed += 1
+
+    monkeypatch.setattr(env_factory, "FhSimBridge", _Bridge)
+    _use_config(monkeypatch, "fh_simulator_profile")
+    adapter = FhSimVisualisationAdapter()
+    env = adapter.build_environment("FhSimEnv", max_steps=100)
+
+    assert type(env) is PySimEnv
+    assert env.dynamics_model == Model.FH_TABULAR
+    assert env.fh_sim.ship_model == ShipModel.MYZAKO_37
+    adapter.cleanup_environment(env)
+    assert env.fh_sim.disposed == 1
+
+
+def test_adapter_applies_the_profile_to_actions():
+    """
+    A fixed-thrust profile replaces the policy's thrust; without a profile nothing changes.
+    """
+
+    adapter = PySimVisualisationAdapter()
+    action = np.array([0.2, -0.5], dtype=np.float32)
+    np.testing.assert_allclose(adapter.adapt_action(action), action)
+    adapter.profile = ProfileRegistry.get("tripoli_pysim_to_fhsim_transfer_profile")
+    np.testing.assert_allclose(adapter.adapt_action(action), [0.2, 1.0])
+
+
+@pytest.mark.parametrize("remaining, expected", [(0.2, 0.1), (0.08, 0.08), (0.01, 0.05), (-3.0, 0.05)])
+def test_segment_duration_catches_up_without_jumping(remaining, expected):
+    """
+    Behind schedule a segment is shortened, but to no less than half its nominal duration.
+    """
+
+    assert _segment_duration(0.1, remaining) == pytest.approx(expected)
 
 
 def test_motion_state_from_env_supports_flat_ship_position():
@@ -395,3 +464,139 @@ def test_visual_replay_controls_apply_throttle_gain_to_mirrored_controls():
     assert controls is not None
     assert controls.brake == pytest.approx(0.0)
     assert controls.throttle == pytest.approx(0.4)
+
+
+def test_replay_follows_ue5_height_and_roll_within_a_segment():
+    """
+    Every pose of one segment reads UE5's height, roll and pitch anew, so the ship
+    keeps moving on UE5's water.
+    """
+
+    from airsim.communication.airsim_bridge import AirSimBridge, _quaternion_from_euler
+
+    class _BobbingClient:
+        """
+        UE5 client whose ship height changes at every read.
+        """
+
+        def __init__(self):
+            """
+            No reads yet.
+            """
+
+            self.reads, self.heights = 0, []
+
+        def simGetVehiclePose(self):
+            """
+            Pose with a new height.
+            """
+
+            self.reads += 1
+            x, y, z, w = _quaternion_from_euler(0.01 * self.reads, 0.0, 0.0)
+            return SimpleNamespace(position=SimpleNamespace(z_val=float(self.reads)),
+                                   orientation=SimpleNamespace(x_val=x, y_val=y, z_val=z, w_val=w))
+
+        def simSetVehiclePose(self, pose, ignore_collision=True):
+            """
+            Record the height set.
+            """
+
+            self.heights.append(pose[0][2])
+
+    client = _BobbingClient()
+    bridge = SimpleNamespace(
+        is_connected=True, render_z=0.0, _client=client, _ensure_connected=lambda: True,
+        _airsim=SimpleNamespace(Vector3r=lambda *v: v, Quaternionr=lambda *q: q, Pose=lambda p, q: (p, q)),
+    )
+    bridge.set_pose = lambda *args, **kwargs: AirSimBridge.set_pose(bridge, *args, **kwargs)
+    module._animate_framework_state(
+        SimpleNamespace(extract_actuator_state=lambda env: None), None, bridge,
+        target_motion_state=np.array([8.0, 0.0, 0.0, 4.0, 0.0, 0.0]),
+        previous_motion_state=np.zeros(6),
+        total_duration=0.1, interpolation_steps=8, animate_steering_in_ue5=False,
+    )
+    assert len(client.heights) > 2
+    assert client.heights == sorted(set(client.heights))
+
+
+def test_replay_loop_keeps_its_schedule_and_adapts_the_actions(monkeypatch, tmp_path):
+    """
+    The loop passes the policy's action through adapt_action, plays a step in its
+    remaining time (at least half of it) when it lags, and drops a backlog of over 1 s
+    instead of rushing through it.
+    """
+
+    import airsim.inference.run_visualise_models as runner
+    from unittest.mock import MagicMock
+
+    clock, durations, actions = [0.0], [], []
+    slow_steps = {3: 0.06, 6: 5.0}   # policy delay [s] per step; a step lasts 0.1 s
+
+    class _Env:
+        """
+        Environment that only counts its steps.
+        """
+
+        time_step = 2.0
+        action_space = SimpleNamespace(shape=(2,))
+        ship_model = dynamics_model = None
+
+        def reset(self):
+            """
+            First observation.
+            """
+
+            return np.zeros(3, dtype=np.float32), {}
+
+        def step(self, action):
+            """
+            Record the action; done after 60 steps.
+            """
+
+            actions.append(np.array(action))
+            return np.zeros(3, dtype=np.float32), 0.0, len(actions) == 60, False, {}
+
+    def _predict(obs, deterministic=True):
+        """
+        Zero action, with the delays above.
+        """
+
+        clock[0] += slow_steps.get(len(actions) + 1, 0.0)
+        return np.zeros(2, dtype=np.float32), None, None
+
+    def _animate(env, bridge, **kwargs):
+        """
+        Take the time asked for.
+        """
+
+        if actions:
+            durations.append(kwargs["total_duration"])
+        clock[0] += kwargs["total_duration"]
+        return np.zeros(6), None
+
+    adapter = SimpleNamespace(
+        family="pysim", model_origin="pysim", cleanup_environment=lambda env: None, animate_state=_animate,
+        extract_pose=lambda env: (0.0, 0.0, 0.0), extract_velocity=lambda env: (0.0, 0.0, 0.0),
+        adapt_action=lambda action: action + 0.25,
+    )
+    exporter = MagicMock(export_dir=tmp_path, bridge_log_path=tmp_path / "b.csv", telemetry_path=tmp_path / "s.csv")
+    exporter.__enter__.return_value = exporter
+    replay = runner.VisualiseModelsRunner(adapter)
+    monkeypatch.setattr(runner, "time", SimpleNamespace(
+        perf_counter=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
+    monkeypatch.setattr(runner, "AirSimBridge", lambda config: MagicMock(is_connected=True))
+    monkeypatch.setattr(runner, "AirSimSessionExporter", lambda **kwargs: exporter)
+    for name in ("build_run_summary_from_csv", "render_side_by_side_trajectory_plot",
+                 "build_framework_visualisation_row", "format_performance_summary", "_prepare_policy_for_env"):
+        monkeypatch.setattr(runner, name, MagicMock())
+    monkeypatch.setattr(replay, "_resolve_environment_name", lambda *args: "PySimEnv")
+    monkeypatch.setattr(replay, "_load_policy", lambda *args, **kwargs: SimpleNamespace(predict=_predict))
+    monkeypatch.setattr(replay, "_build_environment", lambda *args, **kwargs: _Env())
+    monkeypatch.setattr(replay, "_motion_state_from_env", lambda *args: np.zeros(6))
+    replay.run("models/some_policy.zip", simulation_speed=20.0, draw_ship_trail_in_ue5=False)
+
+    assert np.allclose(actions, 0.25)
+    assert np.allclose(durations[:5], [0.1, 0.1, 0.05, 0.09, 0.1])   # step 3 lags 0.06 s, caught up in 2 steps
+    assert min(durations) == pytest.approx(0.05)
+    # Of the 5 s stall only 1 s is caught up (20 steps at double speed), then the pace is normal again.
+    assert durations[-1] == pytest.approx(0.1)

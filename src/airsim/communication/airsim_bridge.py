@@ -145,6 +145,17 @@ def is_ue5_reachable(ip: str = "", port: int = 41451, timeout: float = 2.0) -> b
 # AirSimBridge
 
 
+def max_ue5_clock_speed() -> float:
+    """
+    Highest simulation speed at which UE5's clock still runs.
+
+    The clock is (nanoseconds since 1970) x speed in an unsigned 64-bit integer. Above
+    this speed it overflows and always reads 2**63, so simContinueForTime() never ends.
+    """
+
+    return 2.0 ** 64 / time.time_ns()
+
+
 class AirSimBridge:
     """
     Connection manager and pass-through control adapter for CosysAirSim.
@@ -175,8 +186,11 @@ class AirSimBridge:
         self._step_count: int = 0
         self._sensor_buffer: deque = deque(maxlen=1000)
         self._simulation_speed: float = 1.0
+        self._pause_used: bool = False   # paused by this bridge, released on disconnect
         self._rendering_enabled: Optional[bool] = None
         self.coord_transform = None
+        # Origin drift [dx, dy] measured at the spawn position (prepare_model_visualisation).
+        self._origin_drift: Optional[list[float]] = None
         self.render_z: float = 0.0
 
         if not self.config.use_airsim:
@@ -459,6 +473,7 @@ class AirSimBridge:
         if not self._ensure_connected():
             return
         self._client.simPause(is_paused)
+        self._pause_used = bool(is_paused)
 
     def continue_for_frames(self, frames: int) -> None:
         """
@@ -471,6 +486,7 @@ class AirSimBridge:
         if not self._ensure_connected():
             return
         self._client.simContinueForFrames(frames)
+        self._pause_used = True
 
     def continue_for_time(self, seconds: float) -> None:
         """
@@ -483,6 +499,7 @@ class AirSimBridge:
         if not self._ensure_connected():
             return
         self._client.simContinueForTime(float(seconds))
+        self._pause_used = True
 
     def is_paused(self) -> bool:
         """
@@ -735,7 +752,6 @@ class AirSimBridge:
         yaw: float,
         preserve_current_z: bool = False,
         preserve_roll_pitch: bool = False,
-        _current_pose: Any = None,
     ) -> None:
         """
         Teleport the vehicle (used when UE5 only renders an external trajectory).
@@ -747,8 +763,6 @@ class AirSimBridge:
             yaw: Yaw angle in radians in AirSim NED frame.
             preserve_current_z: Keep the current UE5 heave instead of `z`.
             preserve_roll_pitch: Keep the current UE5 roll and pitch; replace only yaw.
-            _current_pose: Optional pre-fetched `simGetVehiclePose()` result, to
-                save an RPC per sub-step in interpolation loops.
         """
 
         if not self._ensure_connected():
@@ -757,14 +771,11 @@ class AirSimBridge:
         try:
             target_z = z
             quat_x, quat_y, quat_z, quat_w = _quaternion_from_euler(0.0, 0.0, yaw)
-            current_pose = _current_pose
-            if preserve_current_z and current_pose is None:
+            current_pose = None
+            if preserve_current_z or preserve_roll_pitch:
                 current_pose = self._client.simGetVehiclePose()
             if preserve_current_z:
                 target_z = float(current_pose.position.z_val)
-
-            if preserve_roll_pitch and current_pose is None:
-                current_pose = self._client.simGetVehiclePose()
             if preserve_roll_pitch:
                 current_roll, current_pitch = _roll_pitch_from_quaternion(current_pose.orientation)
                 quat_x, quat_y, quat_z, quat_w = _quaternion_from_euler(current_roll, current_pitch, yaw)
@@ -1190,11 +1201,12 @@ class AirSimBridge:
         self.set_simulation_speed(simulation_speed)
         spawn_pose = self._client.simGetVehiclePose()
         self.render_z = float(spawn_pose.position.z_val)
-        self.coord_transform, _ = load_saved_calibration_reference(
+        self.coord_transform, calibration = load_saved_calibration_reference(
             self._client,
             draw_reference=draw_reference,
             duration=reference_duration,
         )
+        self._origin_drift = calibration.get("origin_drift")
 
         # Park the vehicle so it does not drift (and disturb the water) before
         # the first framework pose update.
@@ -1218,8 +1230,8 @@ class AirSimBridge:
         """
         Redraw the calibration overlay (polygons, trajectory, start/target dots).
 
-        Reloads the saved calibration so any drift correction is re-applied,
-        then renders the overlay persistently. Markers stay until
+        Reloads the saved calibration with the origin drift measured at startup (the
+        vehicle is no longer at its spawn position), then renders the overlay persistently. Markers stay until
         `simFlushPersistentMarkers` is called or the level is reloaded.
 
         Args:
@@ -1240,6 +1252,7 @@ class AirSimBridge:
             ship_pos=ship_pos,
             target_pos=target_pos,
             duration=duration,
+            drift=self._origin_drift,
         )
 
     def reset(self) -> None:
@@ -1265,8 +1278,8 @@ class AirSimBridge:
         """
         Gracefully disconnect from the AirSim simulator.
 
-        Flushes the CSV buffer, brakes the vehicle, re-enables rendering and
-        releases API control. Safe to call multiple times.
+        Flushes the CSV buffer, brakes the vehicle, undoes this bridge's pause and
+        simulation speed, re-enables rendering and releases API control. Safe to call multiple times.
         """
 
         if not self._connected:
@@ -1282,6 +1295,13 @@ class AirSimBridge:
             stop_controls.brake = 1.0
             
             self._client.setCarControls(stop_controls)
+            try:
+                if self._simulation_speed != 1.0:
+                    self.set_simulation_speed(1.0)
+                if self._pause_used:
+                    self.set_pause(False)
+            except Exception as exc:
+                logger.warning("Could not restore UE5's speed or pause state: %s", exc)
             time.sleep(0.3)
             self.set_rendering_enabled(True)
             self._client.enableApiControl(False)

@@ -5,6 +5,7 @@ Tests for AirSimBridge simulation speed, rendering toggle and output silencing.
 from __future__ import annotations
 
 import sys
+import pytest
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,17 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from airsim.communication.airsim_bridge import AirSimBridge, _silence_library_output
+
+
+def test_max_ue5_clock_speed_is_where_the_scaled_epoch_overflows(monkeypatch):
+    """
+    24 December 2026: 10x still fits in 64 bits, 20x does not (as measured on UE5).
+    """
+
+    from airsim.communication import airsim_bridge
+
+    monkeypatch.setattr(airsim_bridge.time, "time_ns", lambda: 1_798_110_000 * 10 ** 9)
+    assert 10.0 < airsim_bridge.max_ue5_clock_speed() < 10.3
 
 
 def test_prepare_model_visualisation_updates_internal_simulation_speed(monkeypatch):
@@ -114,3 +126,29 @@ def test_silence_library_output_suppresses_stdout_and_stderr(capsys):
     assert result == "ok"
     assert captured.out == ""
     assert captured.err == ""
+
+
+def test_redraw_keeps_the_origin_drift_measured_at_startup(monkeypatch):
+    """
+    Redrawing the overlay after an episode must not take the distance sailed for origin drift.
+    """
+
+    import json
+    from fw.common.airsim.tools import calibrate_coords
+
+    saved = json.loads((calibrate_coords._CONFIG_DIR / "calibration.json").read_text(encoding="utf-8"))
+    spawn_x, spawn_y = saved["spawn_position"]
+    position = SimpleNamespace(x_val=spawn_x + 3.0, y_val=spawn_y, z_val=0.0)
+    bridge = AirSimBridge(SimpleNamespace(use_airsim=False))
+    bridge._client = SimpleNamespace(simGetVehiclePose=lambda: SimpleNamespace(position=position),
+                                     simSetSimulationSpeed=lambda value: None)
+    monkeypatch.setattr(bridge, "load_world_save", lambda save_slot: None)
+    monkeypatch.setattr(bridge, "set_rendering_enabled", lambda enabled: True)
+    monkeypatch.setattr(AirSimBridge, "_ensure_connected", lambda self: True)
+    monkeypatch.setattr(calibrate_coords, "_draw_visualization", lambda *args, **kwargs: None)
+
+    bridge.prepare_model_visualisation(draw_reference=False)
+    before = bridge.coord_transform.framework_to_airsim_2d(2245.0, -47.0)
+    position.x_val += 1000.0
+    bridge.redraw_calibration_reference()
+    assert bridge.coord_transform.framework_to_airsim_2d(2245.0, -47.0) == pytest.approx(before)

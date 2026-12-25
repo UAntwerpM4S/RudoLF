@@ -37,7 +37,7 @@ def analyze_training_log(
     """
     Summarize an AirSim episode log and recommend a curriculum frontier.
 
-    The log has one row per step. The summary uses the furthest checkpoint per
+    The log has a row for every few steps and for the last step of an episode. The summary uses the furthest checkpoint per
     episode and how often the policy overspeeds while already off track.
 
     Args:
@@ -83,7 +83,7 @@ def analyze_training_log(
             episodes[episode].append(checkpoint_index)
             total_rows += 1
 
-            if speed >= 0.95 * 5.0 and cross_track_error >= 60.0:
+            if speed >= 0.95 * 5.0 and abs(cross_track_error) >= 60.0:
                 high_speed_offtrack_rows += 1
 
     if not episodes:

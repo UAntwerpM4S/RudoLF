@@ -10,6 +10,7 @@ reporting share one state contract.
 from __future__ import annotations
 
 import os
+import csv
 import copy
 import math
 import time
@@ -34,7 +35,7 @@ except Exception:  # pragma: no cover - optional dependency fallback
 
         pass
 
-from airsim.communication.airsim_bridge import AirSimBridge
+from airsim.communication.airsim_bridge import AirSimBridge, max_ue5_clock_speed
 from airsim.communication.control_mapping import (
     build_car_controls,
     map_direct_policy_action,
@@ -64,7 +65,7 @@ _CHECKPOINT_RADIUS_M = 60.0
 _TARGET_RADIUS_M = 80.0
 _CROSS_TRACK_LIMIT_M = 150.0
 _SPEED_SCALE_MPS = 15.0
-_YAW_RATE_SCALE_RADPS = math.radians(45.0)
+_YAW_RATE_SCALE_RADPS = math.radians(2.0)   # the UE5 ship turned at up to about 1 deg/s
 _CROSS_TRACK_DELTA_SCALE_M = 20.0
 _MIN_DISTANCE_SCALE_M = 500.0
 _CHECKPOINT_REWARD = 1.0
@@ -82,6 +83,12 @@ _WORLD_LOAD_SETTLE_POLL_S = 0.2
 _WORLD_LOAD_SETTLE_POSITION_EPS_M = 0.25
 _WORLD_LOAD_SETTLE_YAW_EPS_RAD = math.radians(2.0)
 _EARLY_FAILURE_GRACE_STEPS = 4
+# Motion at the start of an episode (_settle_motion); times are simulated.
+_STRAIGHT_YAW_RATE_RADPS = math.radians(0.1)
+_STRAIGHT_LATERAL_SPEED_MS = 0.1
+_START_SPEED_TOLERANCE_MS = 0.3
+_MAX_STRAIGHTENING_TIME_S = 20.0
+_MAX_START_SPEED_TIME_S = 180.0
 _STATE_PROGRESS_POSITION_EPS_M = 0.05
 _STATE_PROGRESS_YAW_EPS_RAD = math.radians(0.5)
 _OBSERVATION_PROFILE_ROUTE_RELATIVE_CAR = "ppo_route_relative_car"
@@ -90,6 +97,13 @@ _RESET_MODE_REWIND_POSE = "rewind_pose"
 _RESET_MODE_BRIDGE_RESET = "bridge_reset"
 _DEFAULT_STEERING_SMOOTHING_ALPHA = 0.65
 _DEFAULT_MAX_STEERING_RATE_PER_SECOND = 3.2
+_DEFAULT_TARGET_SPEED_MS = 4.0
+_DEFAULT_MAX_START_SPEED_MS = 4.5
+# Fitted to measure_ue5_throttle on the UE5 Myzako (December 2026): acceleration [m/s2] =
+# 2.5 x throttle - 0.0185 x speed. So 4 m/s needs a throttle of about 0.03 and 5.6 m/s
+# (UE5's maximum) about 0.042 (calculated). At rest, 0.02 did not move the ship and 0.05
+# only after 18 s. Full throttle of the policy = 0.1: from 0 to 4 m/s in about 20 s.
+_DEFAULT_MAX_THROTTLE = 0.1
 _CHECKPOINT_PASS_MAX_CROSS_TRACK_M = 120.0
 _CHECKPOINT_PASS_MAX_HEADING_RAD = math.radians(75.0)
 _SUCCESS_MAX_CROSS_TRACK_M = 60.0
@@ -103,13 +117,20 @@ _STRICT_TRACK_DECAY_M = 45.0
 _PRECISION_BONUS_THRESHOLD_M = 8.0
 _PRECISION_BONUS = 0.35
 _MIN_ADAPTIVE_OFFTRACK_M = 90.0
-_STRICT_PROGRESS_SCALE_M = 20.0
+_TARGET_SPEED_REWARD_WEIGHT = 0.70
 _STRICT_SUCCESS_BONUS = 5.0
 _STRICT_FAILURE_REWARD = -1.0
 _STEERING_MAGNITUDE_PENALTY_WEIGHT = 0.04
 _STEERING_RATE_PENALTY_WEIGHT = 0.06
 _LOS_LOOKAHEAD_FRACTION = 0.5
 _LOG_SCALE_HALF_VALUE_FRACTION = 0.3
+_STEPPING_CHECK_TIMEOUT_S = 5.0
+_STEPPING_CHECK_MAX_DURATION_RATIO = 2.0
+_EPISODE_LOG_INTERVAL_STEPS = 5   # every 5th step and each episode's last step
+_EPISODE_LOG_FIELDS = (
+    "episode", "step", "checkpoint_index", "cross_track_error", "speed", "reward",
+    "ship_x", "ship_y", "heading_deg", "yaw_rate_deg_s", "lateral_speed", "steering", "throttle", "outcome",
+)
 
 
 def _log_scale_signed(value: float, scale: float) -> float:
@@ -357,6 +378,9 @@ class AirSimEnv(BaseEnv):
         steering_dynamics_enabled: bool = True,
         steering_smoothing_alpha: float = _DEFAULT_STEERING_SMOOTHING_ALPHA,
         max_steering_rate_per_second: float = _DEFAULT_MAX_STEERING_RATE_PER_SECOND,
+        target_speed_ms: float = _DEFAULT_TARGET_SPEED_MS,
+        max_throttle: float = _DEFAULT_MAX_THROTTLE,
+        max_start_speed_ms: float = _DEFAULT_MAX_START_SPEED_MS,
         control_interface: str = _CONTROL_INTERFACE_CAR_PHYSICS,
         observation_profile: str = _OBSERVATION_PROFILE_ROUTE_RELATIVE_CAR,
     ) -> None:
@@ -412,6 +436,9 @@ class AirSimEnv(BaseEnv):
             "steering_dynamics_enabled": bool(steering_dynamics_enabled),
             "steering_smoothing_alpha": float(steering_smoothing_alpha),
             "max_steering_rate_per_second": float(max_steering_rate_per_second),
+            "target_speed_ms": float(target_speed_ms),
+            "max_throttle": float(max_throttle),
+            "max_start_speed_ms": float(max_start_speed_ms),
             "control_interface": str(control_interface),
             "observation_profile": str(observation_profile),
         }
@@ -468,6 +495,12 @@ class AirSimEnv(BaseEnv):
         self.steering_dynamics_enabled = bool(steering_dynamics_enabled)
         self.steering_smoothing_alpha = float(np.clip(steering_smoothing_alpha, 0.0, 1.0))
         self.max_steering_rate_per_second = max(float(max_steering_rate_per_second), 0.0)
+        self.target_speed_ms = float(target_speed_ms)
+        self.max_throttle = float(max_throttle)
+        self.max_start_speed_ms = max(float(max_start_speed_ms), 0.0)
+        if self.target_speed_ms <= 0.0 or not 0.0 < self.max_throttle <= 1.0:
+            raise ValueError(f"AirSimEnv needs target_speed_ms > 0 and 0 < max_throttle <= 1, "
+                             f"got {target_speed_ms} and {max_throttle}.")
         self.control_interface = str(control_interface).strip().lower() or _CONTROL_INTERFACE_CAR_PHYSICS
         self.observation_profile = (
             str(observation_profile).strip().lower()
@@ -490,6 +523,16 @@ class AirSimEnv(BaseEnv):
         self._rng = np.random.default_rng()
         self._other_agent_states: dict[str, Any] = {}
         self._world_prepared = False
+        # Set by _check_timed_stepping: whether UE5's clock (telemetry timestamp) advances.
+        self._stepping_checked = False
+        # Result of a reset after which no step was taken yet (training).
+        self._unused_reset: Optional[tuple[np.ndarray, dict[str, Any], dict[str, Any]]] = None
+        self._best_route_progress_m = 0.0
+        self.ship_surge_speed = 0.0
+        self.ship_lateral_speed = 0.0
+        self._clock_advances = True
+        self._episode_log_file: Any = None
+        self._episode_log_writer: Any = None
         self._captured_startup_pose_airsim: dict[str, float] | None = None
         self._captured_startup_framework_heading: float | None = None
         self._pending_run_events: list[dict[str, Any]] = []
@@ -642,6 +685,14 @@ class AirSimEnv(BaseEnv):
         super().reset(seed=seed)
         if seed is not None:
             self._rng = np.random.default_rng(seed)
+        elif self._unused_reset is not None:
+            # The VecEnv resets at the end of an episode and the PPO rollout again before
+            # the next one; UE5 is still paused at the start then.
+            observation, info, event = self._unused_reset
+            if self._log_next_reset_event:
+                self._record_run_event("respawn", **event)
+            self._log_next_reset_event = False
+            return observation.copy(), dict(info)
 
         self._prepare_world_if_needed()
         self._episode_index += 1
@@ -664,7 +715,8 @@ class AirSimEnv(BaseEnv):
         self.bridge.set_simulation_speed(self.simulation_speed)
         self.bridge.set_rendering_enabled(not self.no_rendering_mode, force=True)
         self._set_pause_mode(self.use_pause_stepping)
-
+        if self.use_pause_stepping and self.use_sim_time_stepping and not self._stepping_checked:
+            self._check_timed_stepping()
         startup_pose = self._startup_reset_pose_for(start_index, start_pos, start_heading)
         if startup_pose is not None:
             airsim_x = float(startup_pose["x"])
@@ -678,29 +730,16 @@ class AirSimEnv(BaseEnv):
                 float(getattr(self.bridge, "render_z", 0.0)),
             )
             airsim_yaw = self.coord_transform.framework_heading_to_airsim_yaw(start_heading)
-        reset_settled = False
-        for reset_attempt in range(2):
-            self.bridge.set_pose(
-                airsim_x,
-                airsim_y,
-                airsim_z,
-                airsim_yaw,
-                preserve_current_z=False,
-                preserve_roll_pitch=False,
-            )
-            self._apply_parked_controls()
-            reset_settled = self._settle_after_reset(start_pos=start_pos, start_heading=start_heading)
-            if reset_settled:
-                break
-            logger.warning(
-                "AirSimEnv reset pose did not settle on attempt %d/2; retrying teleport.",
-                reset_attempt + 1,
-            )
-        if not reset_settled:
-            raise RuntimeError("AirSimEnv reset failed because the post-teleport state never stabilized.")
-
-        # Deterministic zero-velocity start state.
-        self._enforce_zero_velocity_after_reset()
+        start_pose = (airsim_x, airsim_y, airsim_z, airsim_yaw, start_pos, start_heading)
+        self._teleport(*start_pose)
+        start_speed = None
+        if self.training_mode and self.use_pause_stepping:
+            start_speed = float(self._rng.uniform(0.0, self.max_start_speed_ms))
+        if self._settle_motion(start_speed):
+            self._teleport(*start_pose)
+        # UE5 keeps a collision until it is read: one before the start is not this episode's.
+        self._detect_collision()
+        self._last_collision = False
 
         self.step_count = 0
         self.previous_action = self.neutral_action()
@@ -708,7 +747,6 @@ class AirSimEnv(BaseEnv):
         self.last_policy_action = self.neutral_action()
         self.last_steering_target = 0.0
         self.last_steering_rate_limited = False
-        self.ship_yaw_rate = 0.0
         self.cross_track_error_delta = 0.0
         self.last_checkpoint_reward_raw = 0.0
         self.last_checkpoint_reward_effective = 0.0
@@ -725,6 +763,7 @@ class AirSimEnv(BaseEnv):
         self._reset_sync_metrics()
         if not self._refresh_state_from_bridge(track_sync=False):
             raise RuntimeError("AirSimEnv reset failed because the initial simulator state could not be read reliably.")
+        self._best_route_progress_m = self._route_progress_m
         observation = self._build_observation()
         info = self._build_info(
             reward=0.0,
@@ -733,21 +772,23 @@ class AirSimEnv(BaseEnv):
             truncated=False,
             outcome="reset",
         )
+        event = {
+            "start_checkpoint_index": int(start_index),
+            "used_startup_anchor": bool(startup_pose is not None),
+            "start_x": float(start_pos[0]),
+            "start_y": float(start_pos[1]),
+            "start_heading_deg": float(math.degrees(start_heading)),
+            "airsim_x": float(airsim_x),
+            "airsim_y": float(airsim_y),
+            "airsim_z": float(airsim_z),
+            "airsim_yaw_deg": float(math.degrees(airsim_yaw)),
+            "outcome": "reset",
+        }
         if self._log_next_reset_event:
-            self._record_run_event(
-                "respawn",
-                start_checkpoint_index=int(start_index),
-                used_startup_anchor=bool(startup_pose is not None),
-                start_x=float(start_pos[0]),
-                start_y=float(start_pos[1]),
-                start_heading_deg=float(math.degrees(start_heading)),
-                airsim_x=float(airsim_x),
-                airsim_y=float(airsim_y),
-                airsim_z=float(airsim_z),
-                airsim_yaw_deg=float(math.degrees(airsim_yaw)),
-                outcome="reset",
-            )
+            self._record_run_event("respawn", **event)
         self._log_next_reset_event = False
+        if self.training_mode and self.use_pause_stepping:
+            self._unused_reset = (observation.copy(), dict(info), event)
         return observation, info
 
     def step(
@@ -770,6 +811,7 @@ class AirSimEnv(BaseEnv):
             )
             return observation, float(reward), True, False, info
 
+        self._unused_reset = None
         step_start = time.perf_counter()
         action = validate_policy_action(action)
         self.previous_action = self.performed_action.copy()
@@ -807,6 +849,7 @@ class AirSimEnv(BaseEnv):
                 truncated=True,
                 outcome="state_unavailable",
             )
+            self._log_episode_step(reward, "state_unavailable", finished=True)
             self._record_run_event(
                 "episode_finished",
                 outcome="state_unavailable",
@@ -838,6 +881,7 @@ class AirSimEnv(BaseEnv):
             previous_state=previous_state,
             checkpoint_reward=checkpoint_reward,
         )
+        self._best_route_progress_m = max(self._best_route_progress_m, self._route_progress_m)
         all_checkpoints_passed = bool(self.checkpoint_index >= len(self.checkpoints) - 1)
         reached_target = self._has_reached_target()
         success = bool(
@@ -940,6 +984,7 @@ class AirSimEnv(BaseEnv):
             outcome=outcome,
             all_checkpoints_passed=all_checkpoints_passed,
         )
+        self._log_episode_step(reward, outcome, finished=terminated or truncated)
         if terminated or truncated:
             self._record_run_event(
                 "episode_finished",
@@ -955,6 +1000,10 @@ class AirSimEnv(BaseEnv):
         """
         Disconnect from AirSim and release bridge resources.
         """
+
+        if getattr(self, "_episode_log_file", None) is not None:
+            self._episode_log_file.close()
+            self._episode_log_file = self._episode_log_writer = None
 
         # Best effort: any bridge error is logged and ignored.
         # noinspection PyBroadException
@@ -1230,43 +1279,54 @@ class AirSimEnv(BaseEnv):
         self.bridge.set_controls(controls)
         self.last_controls = {"steering": 0.0, "throttle": 0.0, "brake": 1.0}
 
-    def _enforce_zero_velocity_after_reset(self) -> None:
+    def _teleport(self, x: float, y: float, z: float, yaw: float, start_pos: np.ndarray, start_heading: float) -> None:
         """
-        Explicitly zero linear/angular velocity immediately after reset settle.
+        Put the ship at the start pose [AirSim]. UE5 keeps its velocity in the world frame.
+
+        Raises:
+            RuntimeError: If the pose does not show up in the telemetry after two attempts.
         """
 
-        try:
-            pose = self.bridge.get_vehicle_pose()
-            airsim_x = float(pose.position.x_val)
-            airsim_y = float(pose.position.y_val)
-            airsim_z = float(pose.position.z_val)
-            airsim_yaw = float(yaw_from_quaternion(pose.orientation))
-        except _AIRSIM_READ_EXCEPTIONS:
-            logger.debug("Could not read pose while enforcing reset zero-velocity state.", exc_info=True)
+        for reset_attempt in range(2):
+            self.bridge.set_pose(x, y, z, yaw, preserve_current_z=False, preserve_roll_pitch=False)
             self._apply_parked_controls()
-            return
-
-        # Best effort: any bridge error is logged and ignored.
-        # noinspection PyBroadException
-        try:
-            self.bridge.set_kinematics(
-                airsim_x,
-                airsim_y,
-                airsim_z,
-                airsim_yaw,
-                linear_velocity_x=0.0,
-                linear_velocity_y=0.0,
-                linear_velocity_z=0.0,
-                angular_velocity_x=0.0,
-                angular_velocity_y=0.0,
-                angular_velocity_z=0.0,
-                preserve_current_z=False,
-                preserve_roll_pitch=False,
+            if self._settle_after_reset(start_pos=start_pos, start_heading=start_heading):
+                return
+            logger.warning(
+                "AirSimEnv reset pose did not settle on attempt %d/2; retrying teleport.",
+                reset_attempt + 1,
             )
-        except Exception:
-            logger.debug("Could not enforce reset zero-velocity state via kinematics.", exc_info=True)
+        raise RuntimeError("AirSimEnv reset failed because the post-teleport state never stabilized.")
 
-        self._apply_parked_controls()
+    def _settle_motion(self, start_speed: Optional[float]) -> bool:
+        """
+        Sail straight ahead until the turn and the sideways drift of the previous episode
+        have died out and, if given, the ship has the start speed [m/s]. It can only slow
+        down by coasting (UE5's brake has no effect), so a low start speed takes minutes
+        of simulated time. After the time limit the episode starts as it is.
+
+        Returns:
+            Whether the ship has sailed (and must be put back at the start).
+        """
+
+        limit_s = _MAX_STRAIGHTENING_TIME_S if start_speed is None else _MAX_START_SPEED_TIME_S
+        elapsed_s = 0.0
+        while elapsed_s < limit_s and self._refresh_state_from_bridge(track_sync=False):
+            straight = (elapsed_s >= _MAX_STRAIGHTENING_TIME_S
+                        or (abs(self.ship_yaw_rate) <= _STRAIGHT_YAW_RATE_RADPS
+                            and abs(self.ship_lateral_speed) <= _STRAIGHT_LATERAL_SPEED_MS))
+            speed_error = 0.0 if start_speed is None else start_speed - self.ship_surge_speed
+            if straight and abs(speed_error) <= _START_SPEED_TOLERANCE_MS:
+                break
+            throttle = 0.0
+            if start_speed is not None:
+                # The throttle that would reach the start speed in this step (see _DEFAULT_MAX_THROTTLE).
+                throttle = float(np.clip(
+                    (speed_error / self.mdp_step_seconds + 0.0185 * self.ship_surge_speed) / 2.5, 0.0, 1.0))
+            self.bridge.set_controls(build_car_controls(self.bridge.airsim, steering=0.0, throttle=throttle))
+            self._advance_simulation()
+            elapsed_s += self.mdp_step_seconds
+        return elapsed_s > 0.0
 
     def _set_pause_mode(self, is_paused: bool) -> None:
         """
@@ -1280,9 +1340,124 @@ class AirSimEnv(BaseEnv):
         except Exception:
             logger.debug("Could not change AirSim pause mode.", exc_info=True)
 
+    @property
+    def policy_settings(self) -> dict[str, Any]:
+        """
+        The settings a policy trained in this env depends on, saved with the policy
+        (same keys as train_airsim.policy_env_settings).
+        """
+
+        return {
+            "time_step": self.mdp_step_seconds,
+            "steering_dynamics_enabled": self.steering_dynamics_enabled,
+            "steering_smoothing_alpha": self.steering_smoothing_alpha,
+            "max_steering_rate_per_second": self.max_steering_rate_per_second,
+            "target_speed_ms": self.target_speed_ms,
+            "max_throttle": self.max_throttle,
+            "guidance_assist_enabled": self.guidance_assist_enabled,
+            "guidance_residual_steering_scale": self.guidance_residual_steering_scale,
+            "guidance_residual_throttle_scale": self.guidance_residual_throttle_scale,
+            "control_interface": self.control_interface,
+            "observation_profile": self.observation_profile,
+        }
+
+    def _check_timed_stepping(self) -> None:
+        """
+        One-time check, before the first episode, that a timed step ends: UE5 pauses
+        itself again after simContinueForTime(), which it times with its own clock.
+
+        Raises:
+            RuntimeError: If UE5 does not pause again: it would run on freely, so an RL
+                step would have no defined duration.
+        """
+
+        self.bridge.set_pause(True)
+        before = self._read_timestamp()
+        self.bridge.continue_for_time(self.mdp_step_seconds)
+        deadline = time.perf_counter() + max(_STEPPING_CHECK_TIMEOUT_S, self._step_timeout_s())
+        paused = self.bridge.is_paused()
+        while not paused and time.perf_counter() < deadline:
+            time.sleep(self.state_poll_interval)
+            paused = self.bridge.is_paused()
+        after = self._read_timestamp()
+        self.bridge.set_pause(True)
+
+        if before is not None and after is not None:
+            self._clock_advances = after != before
+            simulated_s = (after - before) / 1e9
+            if paused and simulated_s > _STEPPING_CHECK_MAX_DURATION_RATIO * self.mdp_step_seconds:
+                logger.warning(
+                    "UE5's clock advanced %.3f s in a step of %.3f s at simulation_speed %g, so an RL step "
+                    "lasts longer than configured. A lower simulation_speed may help.",
+                    simulated_s, self.mdp_step_seconds, self.simulation_speed,
+                )
+        if not paused and not self._clock_advances:
+            max_speed = max_ue5_clock_speed()
+            raise RuntimeError(
+                f"AirSimEnv: UE5 does not end a timed step. Its clock is stuck (timestamp {after}) at "
+                f"simulation_speed {self.simulation_speed:g}, so simContinueForTime({self.mdp_step_seconds:g}) "
+                f"never pauses again and an RL step has no defined duration. UE5's clock overflows above "
+                f"{max_speed:.2f}x; use a lower training.simulation_speed (or speed_profile), and check it with "
+                f"fw.common.airsim.tools.diagnose_ue5_stepping."
+            )
+        if not paused:
+            raise RuntimeError(
+                f"AirSimEnv: UE5 did not pause again after simContinueForTime({self.mdp_step_seconds:g}) at "
+                f"simulation_speed {self.simulation_speed:g}, although its clock runs, so an RL step has no "
+                f"defined duration. Check it with fw.common.airsim.tools.diagnose_ue5_stepping."
+            )
+        self._stepping_checked = True
+
+    def _read_timestamp(self) -> Optional[int]:
+        """
+        UE5's telemetry timestamp [ns], or None if it cannot be read.
+        """
+
+        state = self.bridge.get_state()
+        try:
+            return int(state["timestamp"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def _log_episode_step(self, reward: float, outcome: str, finished: bool) -> None:
+        """
+        Append a row to episode_log_path (training only): every
+        _EPISODE_LOG_INTERVAL_STEPS-th step and the last step of each episode. The
+        file is started anew by the first row of a training.
+        """
+
+        if not self.training_mode or not self.episode_log_path:
+            return
+        if not finished and self.step_count % _EPISODE_LOG_INTERVAL_STEPS != 0:
+            return
+        try:
+            if self._episode_log_writer is None:
+                Path(self.episode_log_path).parent.mkdir(parents=True, exist_ok=True)
+                self._episode_log_file = open(self.episode_log_path, "w", newline="", encoding="utf-8")
+                self._episode_log_writer = csv.writer(self._episode_log_file)
+                self._episode_log_writer.writerow(_EPISODE_LOG_FIELDS)
+            self._episode_log_writer.writerow((
+                self._episode_index, self.step_count, self.checkpoint_index, round(self.cross_error, 3),
+                round(self.ship_speed, 3), round(float(reward), 4), round(float(self.ship_pos[0]), 2),
+                round(float(self.ship_pos[1]), 2), round(math.degrees(self.ship_heading), 2),
+                round(math.degrees(self.ship_yaw_rate), 3), round(self.ship_lateral_speed, 3),
+                round(self.last_controls["steering"], 4), round(self.last_controls["throttle"], 4), outcome,
+            ))
+            if finished:
+                self._episode_log_file.flush()
+        except OSError as exc:
+            logger.warning("Could not write the AirSim episode log '%s' (%s); logging stops.",
+                           self.episode_log_path, exc)
+            self.episode_log_path = ""
+
     def _advance_simulation(self) -> float:
         """
         Advance the UE5 simulation according to the configured step mode.
+
+        A paused step is complete once UE5 has paused itself again and its state has
+        changed (the latter only if its clock advances, see _check_timed_stepping). A
+        step that has not paused within _step_timeout_s() is accepted if the state
+        changed, with a warning for a timed step: its duration is then not exact.
         """
 
         step_start = time.perf_counter()
@@ -1303,19 +1478,36 @@ class AirSimEnv(BaseEnv):
         else:
             self.bridge.continue_for_frames(self.frames_per_step)
 
-        deadline = step_start + self.physics_update_timeout
+        deadline = step_start + self._step_timeout_s()
         while time.perf_counter() < deadline:
-            if self._has_progressed_since(before_signature):
+            if self.bridge.is_paused() and (
+                not self._clock_advances or self._has_progressed_since(before_signature)
+            ):
                 return time.perf_counter() - step_start
             time.sleep(self.state_poll_interval)
 
+        if self._has_progressed_since(before_signature):
+            if self.use_sim_time_stepping:
+                logger.warning("UE5 did not pause within %.1f s after a step of %.3f s; the step is used, "
+                               "but its duration is not exact.", self._step_timeout_s(), self.mdp_step_seconds)
+            return time.perf_counter() - step_start
         self._last_pause_timeout = True
         if self.log_pause_watchdog_warnings:
             logger.warning(
                 "AirSim pause-step watchdog timed out after %.3fs.",
-                self.physics_update_timeout,
+                self._step_timeout_s(),
             )
         return time.perf_counter() - step_start
+
+    def _step_timeout_s(self) -> float:
+        """
+        Real time [s] a paused step may take: physics_update_timeout, plus for a timed
+        step the time it takes at the simulation speed.
+        """
+
+        if not self.use_sim_time_stepping:
+            return self.physics_update_timeout
+        return self.physics_update_timeout + self.mdp_step_seconds / max(self.simulation_speed, 1e-6)
 
     def _snapshot_progress_signature(self) -> dict[str, float | int] | None:
         """
@@ -1457,11 +1649,22 @@ class AirSimEnv(BaseEnv):
         self.ship_speed = 0.0
         self._last_ue5_timestamp = 0
         yaw_rate = 0.0
+        # Signed forward and sideways speed; ship_speed is never negative.
+        self.ship_surge_speed = 0.0
+        self.ship_lateral_speed = 0.0
         if not state_failed:
             try:
                 self.ship_speed = float(max(float(state.get("speed", 0.0)), 0.0))
             except (TypeError, ValueError):
                 self.ship_speed = 0.0
+            self.ship_surge_speed = self.ship_speed
+            try:
+                # UE5's velocity is in the world frame.
+                velocity_x, velocity_y = float(state["vel_x"]), float(state["vel_y"])
+                self.ship_surge_speed = velocity_x * math.cos(airsim_yaw) + velocity_y * math.sin(airsim_yaw)
+                self.ship_lateral_speed = velocity_y * math.cos(airsim_yaw) - velocity_x * math.sin(airsim_yaw)
+            except (KeyError, TypeError, ValueError):
+                logger.debug("No velocity in the AirSim telemetry.")
             try:
                 self._last_ue5_timestamp = int(state.get("timestamp", 0) or 0)
             except (TypeError, ValueError):
@@ -1805,9 +2008,15 @@ class AirSimEnv(BaseEnv):
 
         current_progress = float(current_state.get("route_progress_m", 0.0))
         previous_progress = float(previous_state.get("route_progress_m", current_progress))
+        if current_progress >= previous_progress:
+            # Only metres not sailed before in this episode count (no gain from circling).
+            previous_progress = min(max(previous_progress, self._best_route_progress_m), current_progress)
         progress_delta = float(current_progress - previous_progress)
+        # Progress counts up to the target speed: sailing faster gains nothing. The rewards
+        # for the track, heading and speed only count while making progress, or lying
+        # still before the target would pay more than arriving, which ends the episode.
         progress_reward = float(
-            np.clip(progress_delta / max(_STRICT_PROGRESS_SCALE_M, 1e-6), -0.25, 1.0)
+            np.clip(progress_delta / (self.target_speed_ms * self.mdp_step_seconds), -0.25, 1.0)
         )
         checkpoint_bonus = float(
             np.clip(checkpoint_reward / max(_CHECKPOINT_REWARD, 1e-6), 0.0, 1.0)
@@ -1816,7 +2025,8 @@ class AirSimEnv(BaseEnv):
         track_reward = float(np.exp(-current_cte / max(_STRICT_TRACK_DECAY_M, 1e-6)))
         heading_ratio = float(np.clip(abs(self.heading_error) / math.pi, 0.0, 1.0))
         heading_alignment = max(0.0, math.cos(self.heading_error))
-        speed_ratio = float(np.clip(self.ship_speed / _SPEED_SCALE_MPS, 0.0, 1.0))
+        # 1 at the target speed, 0 at rest and from twice the target speed.
+        speed_match = max(0.0, 1.0 - abs(self.ship_speed - self.target_speed_ms) / self.target_speed_ms)
         cte_ratio = float(np.clip(current_cte / max(effective_limit, 1e-6), 0.0, 1.5))
         previous_cte_ratio = float(
             np.clip(previous_cte / max(effective_limit, 1e-6), 0.0, 1.5)
@@ -1843,12 +2053,14 @@ class AirSimEnv(BaseEnv):
             precision_bonus = _PRECISION_BONUS * max(0.0, math.cos(self.heading_error))
 
         dense_reward = (
-            0.30
-            + 0.75 * track_reward
+            max(progress_reward, 0.0) * (
+                0.30
+                + 0.75 * track_reward
+                + _TARGET_SPEED_REWARD_WEIGHT * heading_alignment * speed_match
+                + precision_bonus
+            )
             + 0.70 * progress_reward
             + 0.90 * checkpoint_bonus
-            + 0.35 * heading_alignment * speed_ratio
-            + precision_bonus
             - 0.25 * cte_ratio
             - 0.20 * cte_growth
             - 0.20 * heading_ratio
@@ -1887,7 +2099,7 @@ class AirSimEnv(BaseEnv):
                 "Unsupported AirSim control interface "
                 f"'{self.control_interface}'."
             ) from exc
-        return mapper(self.bridge.airsim, action)
+        return mapper(self.bridge.airsim, action, self.max_throttle)
 
     def _build_observation(self) -> np.ndarray:
         """
@@ -1946,7 +2158,7 @@ class AirSimEnv(BaseEnv):
                         1.0,
                     )
                 ),
-                float(np.clip(self.ship_speed / _SPEED_SCALE_MPS, 0.0, 1.0)),
+                float(np.clip(self.ship_speed / (2.0 * self.target_speed_ms), 0.0, 1.0)),
                 float(np.clip(self.ship_yaw_rate / _YAW_RATE_SCALE_RADPS, -1.0, 1.0)),
                 float(self.performed_action[0]),
                 float(self.performed_action[1]),

@@ -88,6 +88,8 @@ def test_run_inference_uses_native_airsim_episode_loop(monkeypatch):
         Minimal policy stub returning a deterministic action.
         """
 
+        env_settings = {"time_step": 0.7, "steering_smoothing_alpha": 0.2}
+
         device = "cpu"
 
         def _predict(self, state_t, deterministic=True):
@@ -285,6 +287,9 @@ def test_run_inference_uses_native_airsim_episode_loop(monkeypatch):
     assert env.constructor_kwargs["training_mode"] is False
     assert env.constructor_kwargs["use_pause_stepping"] is False
     assert env.constructor_kwargs["simulation_speed"] == 1.0
+    # The settings stored with the policy take precedence over runtime_settings.json.
+    assert env.constructor_kwargs["time_step"] == 0.7
+    assert env.constructor_kwargs["steering_smoothing_alpha"] == 0.2
 
     assert exporter is not None
     assert exporter.saved is True

@@ -301,3 +301,22 @@ def test_csv_logging_buffer(mock_open, mock_isfile, mock_cosysairsim_module, moc
             mock_writer_inst.writeheader.assert_called_once()
             mock_writer_inst.writerows.assert_called_once_with([{"a": 1, "b": 2}])
 
+
+
+def test_disconnect_restores_speed_and_pause(mock_cosysairsim_module, mock_car_client):
+    """
+    A bridge that paused UE5 and changed its speed undoes both; another one touches neither.
+    """
+
+    with patch("airsim.communication.airsim_bridge.is_ue5_reachable", return_value=True):
+        bridge = AirSimBridge()
+        bridge.disconnect()
+        mock_car_client.simPause.assert_not_called()
+        mock_car_client.simSetSimulationSpeed.assert_not_called()
+
+        bridge = AirSimBridge()
+        bridge.set_simulation_speed(20.0)
+        bridge.continue_for_time(0.05)
+        bridge.disconnect()
+        mock_car_client.simSetSimulationSpeed.assert_called_with(1.0)
+        mock_car_client.simPause.assert_called_once_with(False)

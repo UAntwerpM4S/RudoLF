@@ -382,6 +382,7 @@ def load_saved_calibration_reference(
     ship_pos: tuple[float, float] | None = None,
     target_pos: tuple[float, float] | None = None,
     duration: float = 7200.0,
+    drift: np.ndarray | None = None,
 ) -> tuple[CoordTransform, dict]:
     """
     Load saved calibration, apply drift correction, and optionally redraw it.
@@ -394,17 +395,23 @@ def load_saved_calibration_reference(
             trajectory slicing.
         target_pos: Optional Framework target position used for the red marker.
         duration: Marker lifetime [s] when draw_reference is set.
+        drift: Known origin drift [dx, dy]. None: measured from the vehicle pose, which
+            is only valid while the vehicle is at its spawn position.
 
     Returns:
-        (coord, config): drift-corrected transform and calibration dictionary.
+        (coord, config): drift-corrected transform and calibration dictionary, with the
+        drift used as "origin_drift".
     """
 
     cal_path = Path(calibration_path) if calibration_path else _CONFIG_DIR / "calibration.json"
     with open(cal_path, "r") as f:
         saved = json.load(f)
 
-    drift = _detect_origin_drift(client, saved)
+    if drift is None:
+        drift = _detect_origin_drift(client, saved)
+    drift = np.asarray(drift, dtype=np.float64)
     config = dict(saved)
+    config["origin_drift"] = drift.tolist()
 
     ue5_a = np.array(saved["airsim_origin"], dtype=np.float64) + drift
     framework_a = np.array(saved["framework_origin"], dtype=np.float64)

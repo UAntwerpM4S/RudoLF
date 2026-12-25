@@ -51,6 +51,10 @@ _DEFAULT_MIN_LOG_INTERVAL_S = 0.25
 _DEFAULT_BRIDGE_TELEMETRY_HZ = 12.0
 _DEFAULT_STARTUP_SETTLE_S = 0.4
 _DEFAULT_TRAIL_MIN_SEGMENT_M = 1.5
+# Catching up with the requested speed: a segment is shortened to at most this
+# fraction of its nominal duration, and a larger backlog than this is dropped.
+_MIN_SEGMENT_FRACTION = 0.5
+_MAX_BACKLOG_S = 1.0
 
 
 def _normalise_policy_observation(obs, expected_dim: int | None = None) -> np.ndarray:
@@ -94,6 +98,15 @@ def _normalise_policy_action(action, expected_dim: int | None = None) -> np.ndar
     if expected_dim is None or arr.size <= int(expected_dim):
         return arr
     return arr[: int(expected_dim)]
+
+
+def _segment_duration(nominal_s: float, remaining_s: float) -> float:
+    """
+    Playback duration [s] of one segment: the time left until its deadline, within
+    [_MIN_SEGMENT_FRACTION * nominal_s, nominal_s].
+    """
+
+    return min(max(remaining_s, _MIN_SEGMENT_FRACTION * nominal_s), nominal_s)
 
 
 def _prepare_policy_for_env(policy, env, source: str) -> None:
@@ -347,6 +360,8 @@ class VisualiseModelsRunner:
 
                 env = self._build_environment(selected_env, max_steps=max_steps)
                 _prepare_policy_for_env(policy, env, resolved_model_path.name)
+                print(f"  Replaying ship_model={getattr(env, 'ship_model', None)}, "
+                      f"dynamics_model={getattr(env, 'dynamics_model', None)}, time step {env.time_step} s (config.py)")
                 max_yaw_step_rad = np.deg2rad(max_yaw_step_deg)
                 bridge_telemetry_interval_s = 1.0 / max(float(bridge_telemetry_hz), 1.0)
                 target_step_interval_s = env.time_step / max(float(simulation_speed), 1e-6)
@@ -436,6 +451,7 @@ class VisualiseModelsRunner:
                     steps_since_ue5_update = 0
                     last_log_t = 0.0
                     episode_wall_start = time.perf_counter()
+                    schedule_start = episode_wall_start   # moved later when a backlog is dropped
                     expected_obs_dim = getattr(policy, "input_dim", None)
                     expected_action_dim = None
                     action_space = getattr(env, "action_space", None)
@@ -446,6 +462,7 @@ class VisualiseModelsRunner:
                         policy_obs = _normalise_policy_observation(obs, expected_dim=expected_obs_dim)
                         action, _, _ = policy.predict(policy_obs, deterministic=True)
                         action = _normalise_policy_action(action, expected_dim=expected_action_dim)
+                        action = self.adapter.adapt_action(action)
 
                         obs, reward, done, truncated, _ = env.step(action)
                         total_reward += float(reward)
@@ -462,12 +479,17 @@ class VisualiseModelsRunner:
                         )
                         if should_push_ue5:
                             steps_since_ue5_update = 0
+                            nominal_s = target_step_interval_s * max(1, batched_steps)
+                            remaining_s = schedule_start + step * target_step_interval_s - time.perf_counter()
+                            if remaining_s < -_MAX_BACKLOG_S:
+                                schedule_start -= remaining_s + _MAX_BACKLOG_S
                             previous_motion_state, previous_actuator_state = self._animate_state(
                                 env,
                                 bridge,
                                 target_motion_state=target_motion_state,
                                 previous_motion_state=previous_motion_state,
-                                total_duration=target_step_interval_s * max(1, batched_steps),
+                                total_duration=(nominal_s if lock_path_in_ue5
+                                                else _segment_duration(nominal_s, remaining_s)),
                                 interpolation_steps=max(1, int(render_interpolation_steps)),
                                 mirror_controls_in_ue5=mirror_controls_in_ue5,
                                 animate_steering_in_ue5=animate_steering_in_ue5,
@@ -542,11 +564,12 @@ class VisualiseModelsRunner:
                         if done or truncated:
                             break
 
-                        target_elapsed_s = step * target_step_interval_s
-                        actual_elapsed_s = time.perf_counter() - episode_wall_start
-                        remaining_budget_s = target_elapsed_s - actual_elapsed_s
+                        remaining_budget_s = schedule_start + step * target_step_interval_s - time.perf_counter()
                         if remaining_budget_s > 0.001:
                             time.sleep(min(remaining_budget_s, target_step_interval_s))
+
+                    achieved_speed = step * env.time_step / max(time.perf_counter() - episode_wall_start, 1e-6)
+                    print(f"  Playback speed: {achieved_speed:.1f}x (requested {float(simulation_speed):.1f}x)")
 
                     # Episode end: draw the full trail persistently, then flush the
                     # persistent 3D lines (the minimap keeps its markers).
@@ -589,6 +612,7 @@ class VisualiseModelsRunner:
                             "last_episode_index": episode + 1,
                             "last_episode_steps": step,
                             "last_reward": float(total_reward),
+                            "last_playback_speed": float(achieved_speed),
                             "last_ship_position": {
                                 "x": float(end_x),
                                 "y": float(end_y),

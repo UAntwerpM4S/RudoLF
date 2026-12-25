@@ -206,6 +206,7 @@ class PPOPolicy:
             self._rollout_network.requires_grad_(False)
             self._rollout_network.eval()
         self.yaw_rate_obs_scale: Optional[float] = None
+        self.env_settings: Optional[Dict[str, Any]] = None
 
 
     def _weights_key(self) -> tuple:
@@ -267,7 +268,7 @@ class PPOPolicy:
         Returns:
             Dict[str, Any]: "model_state_dict" (network weights), "data"
                 (constructor arguments) and, if known, "obs_scales" with the
-                yaw-rate observation scale.
+                yaw-rate observation scale and "env_settings" (the env settings it was trained with).
         """
 
         state = {
@@ -276,6 +277,8 @@ class PPOPolicy:
         }
         if self.yaw_rate_obs_scale is not None:
             state["obs_scales"] = {"yaw_rate": float(self.yaw_rate_obs_scale)}
+        if self.env_settings is not None:
+            state["env_settings"] = dict(self.env_settings)
         return state
 
 
@@ -352,6 +355,7 @@ class PPOPolicy:
             if not (np.isfinite(yaw_scale) and yaw_scale > 0.0):
                 raise ValueError(f"Stored yaw-rate observation scale must be positive and finite, got {yaw_scale}.")
         model.yaw_rate_obs_scale = yaw_scale
+        model.env_settings = saved_variables.get("env_settings")
         return model
 
 
