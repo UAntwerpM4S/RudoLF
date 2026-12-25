@@ -12,6 +12,7 @@ fw.main_with_airsim). Environment variables: FW_AIRSIM_ACTION ("train" or
 from __future__ import annotations
 
 import os
+import time
 import logging
 import multiprocessing
 
@@ -379,6 +380,7 @@ def _run_training_with_transfer(
         )
         logger.error("Transfer learning FAILED, falling back to random-weight training: %s", exc)
 
+    started = time.perf_counter()
     agent.learn(stop_condition=stop_condition)
 
     # SimpleScheduler normally saves "<env>_PPO_policy" (the default model for
@@ -393,13 +395,13 @@ def _run_training_with_transfer(
             profile_path.write_text(profile.to_json(), encoding="utf-8")
         except OSError as exc:
             logger.warning("Could not save profile JSON '%s' (%s).", profile_path, exc)
-    return {}
+    return {training_name: {"status": "success", "duration": time.perf_counter() - started}}
 
 
 def run_training(runtime_settings: dict[str, Any] | None = None):
     """
     Run AirSim PPO training from runtime settings and return the trainer
-    metrics ({} if AirSim is unavailable or transfer learning is used).
+    metrics ({} if AirSim is unavailable).
     """
 
     from fw.scheduling.trainer import Trainer
@@ -478,10 +480,11 @@ def run_training(runtime_settings: dict[str, Any] | None = None):
 
 def exit_code(metrics: dict[str, Any]) -> int:
     """
-    1 if a training in the metrics of run_training() failed, else 0.
+    0 if the metrics of run_training() show a successful training, 1 if it failed or
+    did not run (UE5 not reachable).
     """
 
-    return int(any(result.get("status") == "failure" for result in metrics.values()))
+    return int(not metrics or any(result.get("status") != "success" for result in metrics.values()))
 
 
 def run_visualization(runtime_settings: dict[str, Any] | None = None, verbose: bool = False) -> None:

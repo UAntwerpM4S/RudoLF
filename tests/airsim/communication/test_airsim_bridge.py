@@ -152,3 +152,39 @@ def test_redraw_keeps_the_origin_drift_measured_at_startup(monkeypatch):
     position.x_val += 1000.0
     bridge.redraw_calibration_reference()
     assert bridge.coord_transform.framework_to_airsim_2d(2245.0, -47.0) == pytest.approx(before)
+
+
+def test_reconnect_replaces_a_broken_connection(monkeypatch):
+    """
+    The old connection is closed, also if that fails, and a new client is made.
+    """
+
+    from types import SimpleNamespace
+    from airsim.communication.airsim_bridge import AirSimBridge
+    from airsim.config.airsim_config import AirSimConfig
+
+    def _close() -> None:
+        """
+        Broken.
+        """
+
+        closed.append(True)
+        raise OSError("already gone")
+
+    closed, clients = [], []
+
+    def _client(**_kwargs):
+        """
+        A new CarClient.
+        """
+
+        clients.append(SimpleNamespace(confirmConnection=lambda: None, enableApiControl=lambda _on: None,
+                                       client=SimpleNamespace(close=_close)))
+        return clients[-1]
+
+    bridge = AirSimBridge(AirSimConfig(use_airsim=False, max_retries=0))
+    assert not bridge.reconnect()
+    bridge._airsim = SimpleNamespace(CarClient=_client, CarControls=lambda: None)
+    assert bridge.reconnect() and bridge.reconnect()
+    assert len(clients) == 2 and closed == [True]
+    assert bridge.is_connected and bridge._client is clients[-1]

@@ -81,8 +81,19 @@ class _FakeBridge:
         self.fail_state_reads = False
         self.fail_pose_reads = False
         self.fail_collision_reads = False
+        self.reconnect_calls = 0
+        self.can_reconnect = True
         self.reset_calls = 0
         self.load_world_save_calls = 0
+
+    def reconnect(self) -> bool:
+        """
+        Renew the fake connection.
+        """
+
+        self.reconnect_calls += 1
+        self.is_connected = self.can_reconnect
+        return self.is_connected
 
     def load_world_save(self, save_slot: str) -> None:
         """
@@ -271,6 +282,7 @@ def _patch_env_dependencies(monkeypatch) -> None:
     )
 
     monkeypatch.setattr(airsim_env_module, "AirSimBridge", _FakeBridge)
+    monkeypatch.setattr(airsim_env_module, "_CONNECTION_RETRY_WAITS_S", (0.0,) * 4)
     monkeypatch.setattr(
         airsim_env_module,
         "load_saved_calibration_reference",
@@ -557,9 +569,11 @@ def test_reset_raises_when_post_teleport_state_never_becomes_reliable(monkeypatc
     )
     env.bridge.fail_state_reads = True
     env.bridge.fail_pose_reads = True
+    monkeypatch.setattr("airsim.environments.airsim_env._RESET_SETTLE_TIMEOUT_S", 0.05)
 
-    with pytest.raises(RuntimeError, match="initial simulator state|post-teleport state"):
+    with pytest.raises(RuntimeError, match="5 times in a row.*(initial simulator state|post-teleport state)"):
         env.reset()
+    assert env.bridge.reconnect_calls == 4
 
     env.close()
 
@@ -1613,3 +1627,271 @@ def test_a_start_speed_that_is_not_reached_is_reported(monkeypatch, caplog):
     assert "requested 1.00 m/s" in caplog.text
     respawn = [event for event in env.drain_run_events() if event["event_type"] == "respawn"][-1]
     assert respawn["requested_start_speed"] == 1.0
+
+
+@pytest.mark.parametrize("call", ("set_pause", "continue_for_time", "is_paused", "get_collision_info"))
+def test_a_failed_call_to_ue5_ends_only_the_episode(monkeypatch, call):
+    """
+    The step truncates the episode, and the next reset renews the connection.
+    """
+
+    from airsim.environments.airsim_env import _MsgpackRPCError
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    working = getattr(env.bridge, call)
+
+    def _time_out(*args):
+        """
+        As a call that UE5 does not answer in time.
+        """
+
+        raise _MsgpackRPCError("Request timed out")
+
+    monkeypatch.setattr(env.bridge, call, _time_out)
+    _, reward, terminated, truncated, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert truncated and not terminated and info["truncations"] and reward < 0.0
+    assert env.bridge.reconnect_calls == 0
+    monkeypatch.setattr(env.bridge, call, working)
+    env.reset()
+    assert env.bridge.reconnect_calls == 1
+    _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert not terminated and not truncated
+    env.reset()
+    assert env.bridge.reconnect_calls == 1      # only after a failure
+
+
+def test_a_failed_call_during_the_reset_is_retried(monkeypatch):
+    """
+    Also at the end of an episode, where the VecEnv resets.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    env.step(np.array([0.0, 0.0], dtype=np.float32))
+    set_speed, calls = env.bridge.set_simulation_speed, []
+
+    def _fail_twice(speed):
+        """
+        The third attempt works.
+        """
+
+        calls.append(speed)
+        if len(calls) <= 2:
+            raise ConnectionError("no answer")
+        set_speed(speed)
+
+    monkeypatch.setattr(env.bridge, "set_simulation_speed", _fail_twice)
+    env.reset()
+    assert len(calls) == 3 and env.bridge.reconnect_calls == 2
+
+
+@pytest.mark.parametrize("steps_between, ends", ((3, True), (60, False)))
+def test_the_training_ends_after_five_failures_in_a_row(monkeypatch, steps_between, ends):
+    """
+    An episode of 50 good steps starts the count again.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(max_steps=1000)
+    monkeypatch.setattr(env.bridge, "continue_for_time", lambda seconds: setattr(
+        env.bridge, "timestamp", env.bridge.timestamp + int(seconds * 1e9)))
+    advance = env._advance_simulation
+
+    def _fail():
+        """
+        UE5 does not answer.
+        """
+
+        raise ConnectionError("no answer")
+
+    def _run() -> None:
+        """
+        Eight episodes that all end with a failed call.
+        """
+
+        for _ in range(8):
+            env.reset()
+            for _ in range(steps_between):
+                assert not env.step(np.array([0.0, 0.0], dtype=np.float32))[3]
+            env._advance_simulation = _fail
+            assert env.step(np.array([0.0, 0.0], dtype=np.float32))[3]
+            env._advance_simulation = advance
+
+    if ends:
+        with pytest.raises(RuntimeError, match="5 times in a row.*no answer"):
+            _run()
+    else:
+        _run()
+
+
+def test_ue5_that_stays_away_ends_the_training(monkeypatch):
+    """
+    No endless reconnecting.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    env.bridge.is_connected = env.bridge.can_reconnect = False
+    _, _, terminated, _, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert terminated and info["outcome"] == "disconnected"
+    with pytest.raises(RuntimeError, match="no connection to UE5"):
+        env.reset()
+
+
+@pytest.mark.parametrize("beside", (62.0, 80.0, -62.0))
+def test_passing_the_target_beside_the_route_ends_off_the_route(monkeypatch, beside):
+    """
+    Beyond the end of the route the distance to its end counts.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    env.step_count = 20
+    monkeypatch.setattr(env.bridge, "continue_for_time", lambda seconds: setattr(
+        env.bridge, "timestamp", env.bridge.timestamp + int(seconds * 1e9)))
+    for x in range(440, 600, 8):
+        _place(env, float(x), beside)
+        _, _, terminated, _, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+        if terminated:
+            break
+    assert info["outcome"] == "offtrack"
+    assert np.hypot(x - 500.0, beside) == pytest.approx(90.0, abs=8.0)
+    assert np.sign(env.cross_error) == np.sign(beside)
+
+
+def test_the_route_starts_and_ends_in_its_own_direction():
+    """
+    Route points beside or behind the start or target do not bend the route back.
+    """
+
+    from fw.common.default_positions import DEFAULT_FRAMEWORK_TARGET_POS
+    from airsim.environments.airsim_env import _DEFAULT_TRAJECTORY_CSV, _join_route, _safe_load_csv
+
+    path = _safe_load_csv(_DEFAULT_TRAJECTORY_CSV, fallback=np.zeros((2, 2), dtype=np.float32))
+    start = np.array([2234.24, -66.2], dtype=np.float32)      # UE5's spawn position
+    target = np.array(DEFAULT_FRAMEWORK_TARGET_POS, dtype=np.float32)
+    route = _join_route(target, _join_route(start, path[4:])[::-1])[::-1]
+    assert np.array_equal(route[0], start) and np.array_equal(route[-1], target)
+    headings = np.degrees(np.unwrap(np.arctan2(*np.diff(route, axis=0).T[::-1])))
+    assert headings[0] == pytest.approx(57.0, abs=2.0)        # as the ship lies there
+    assert np.abs(np.diff(headings)).max() < 20.0
+    straight = np.array([[10.0, 0.0], [20.0, 0.0]], dtype=np.float32)
+    assert np.array_equal(_join_route(np.zeros(2), straight), [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]])
+    assert np.array_equal(_join_route(np.array([10.0, 0.0]), straight), straight)
+
+
+@pytest.mark.parametrize("stalled", ("simulation", "state"))
+def test_a_ue5_that_answers_but_stands_still_ends_the_training(monkeypatch, stalled):
+    """
+    Not an endless series of episodes of one step.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    monkeypatch.setattr("airsim.environments.airsim_env._RESET_SETTLE_TIMEOUT_S", 0.05)
+    env = _stepping_env(state_poll_interval=0.001)
+    env.reset()
+    if stalled == "simulation":
+        monkeypatch.setattr(env.bridge, "continue_for_time", lambda seconds: None)
+        monkeypatch.setattr(env, "_rng", SimpleNamespace(uniform=lambda low, high: high))
+    else:
+        env.bridge.fail_state_reads = env.bridge.fail_pose_reads = True
+    _, _, terminated, truncated, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert truncated and not terminated and env._connection_failures == 1
+    cause = "simulation does not advance" if stalled == "simulation" else "post-teleport state"
+    with pytest.raises(RuntimeError, match=f"5 times in a row.*{cause}"):
+        env.reset()
+
+
+def test_the_waits_between_attempts_grow(monkeypatch):
+    """
+    UE5 gets time to recover or to be started again; its world is then prepared anew.
+    """
+
+    import airsim.environments.airsim_env as module
+
+    waits = module._CONNECTION_RETRY_WAITS_S
+    assert waits[0] == 0.0 and list(waits) == sorted(waits) and sum(waits) >= 60.0
+    assert len(waits) == module._MAX_CONNECTION_FAILURES - 1
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(load_world_on_start=True)
+    env.reset()
+    env.step(np.array([0.0, 0.0], dtype=np.float32))
+    loads = env.bridge.load_world_save_calls
+    monkeypatch.setattr(module, "_CONNECTION_RETRY_WAITS_S", (1.0, 2.0, 3.0, 4.0))
+    slept, sleep = [], module.time.sleep
+
+    def _sleep(seconds: float) -> None:
+        """
+        UE5 is back after the second wait.
+        """
+
+        if seconds < 1.0:
+            sleep(seconds)
+            return
+        slept.append(seconds)
+        env.bridge.can_reconnect = len(slept) >= 2
+
+    monkeypatch.setattr(module.time, "sleep", _sleep)
+    env._note_connection_failure("gone")
+    env._unused_reset = None
+    env.reset()
+    assert slept == [1.0, 2.0]
+    assert env.bridge.load_world_save_calls == loads + 1
+
+
+@pytest.mark.parametrize("part", ("calibration", "world", "start pose"))
+def test_a_failed_call_while_preparing_the_world_is_retried(monkeypatch, part):
+    """
+    A training never starts in another coordinate frame or at another start because of one timeout.
+    """
+
+    import airsim.environments.airsim_env as module
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(load_world_on_start=True, capture_live_start_pose=True)
+    target, name = {"calibration": (module, "load_saved_calibration_reference"),
+                    "world": (env.bridge, "load_world_save"),
+                    "start pose": (env, "_capture_startup_anchor_if_needed")}[part]
+    if part == "start pose":
+        target, name = env.bridge, "get_vehicle_pose"
+    working, calls = getattr(target, name), []
+
+    def _fail_once(*args, **kwargs):
+        """
+        One timeout; the start pose is the second one read with the calibration loaded.
+        """
+
+        if part != "start pose" or env.bridge.coord_transform is not None:
+            calls.append(1)
+        if len(calls) == (2 if part == "start pose" else 1) and not failed:
+            failed.append(1)
+            raise module._MsgpackRPCError("Request timed out")
+        return working(*args, **kwargs)
+
+    failed = []
+    monkeypatch.setattr(target, name, _fail_once)
+    env.bridge.yaw = 0.1
+    env.reset()
+    assert failed and env._connection_failures == env.bridge.reconnect_calls == 1
+    assert env.coord_transform.framework_to_airsim_2d(3.0, 4.0) == pytest.approx((3.0, 4.0))
+    assert env._captured_startup_pose_airsim is not None
+
+
+def test_the_env_trims_false_route_ends(monkeypatch):
+    """
+    The route the env sails has no point beside or behind its start and target.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    raw = np.array([[-5.0, 10.0], [250.0, 0.0], [500.4, 0.3]], dtype=np.float32)
+    monkeypatch.setattr("airsim.environments.airsim_env.AirSimEnv._load_route_points",
+                        lambda self, target_pos=None: raw.copy())
+    env = _stepping_env()
+    headings = np.degrees(np.arctan2(*np.diff(env.route_points, axis=0).T[::-1]))
+    assert np.abs(headings).max() < 5.0
+    assert np.array_equal(env.route_points[0], [0.0, 0.0]) and np.array_equal(env.route_points[-1], [500.0, 0.0])

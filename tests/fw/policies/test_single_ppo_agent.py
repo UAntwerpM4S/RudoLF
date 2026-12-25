@@ -159,15 +159,26 @@ def test_learn_raises_after_repeated_untrainable_airsim_batches(tmp_path, monkey
     assert agent.policy.env_settings == {"time_step": 2.0}   # saved with the policy, for inference
 
 
-def test_a_locked_iteration_log_does_not_end_an_airsim_training(tmp_path, monkeypatch):
+@pytest.mark.parametrize("by_return", (True, False))
+def test_locked_files_do_not_end_an_airsim_training(tmp_path, monkeypatch, by_return):
     """
-    The log is written after every update; while it is locked, the training goes on.
+    The iteration log at some updates, and all policies and training_metrics.csv always.
     """
 
     import fw.policies.single_ppo_agent as module
 
-    agent = SinglePPOAgent(environment=_DummyAirSimEnv(), model_dir=str(tmp_path))
-    logged, attempts = [], []
+    agent = SinglePPOAgent(environment=_DummyAirSimEnv(), model_dir=str(tmp_path), eval_frequency=2,
+                           episode_return_metric=by_return)
+    monkeypatch.setattr(agent, "MINIMUM_ITERATIONS_FOR_BEST_SAVE", 1)
+    logged, attempts, policies = [], [], []
+
+    def _locked(name, *_args, **_kwargs) -> None:
+        """
+        Every policy and training_metrics.csv.
+        """
+
+        policies.append(str(name))
+        raise PermissionError("in use")
 
     def _save() -> None:
         """
@@ -184,14 +195,43 @@ def test_a_locked_iteration_log_does_not_end_an_airsim_training(tmp_path, monkey
         log_run_events=lambda *args: None, set_route_snapshot=lambda *args: None, finalize=lambda **kwargs: None)
     episode = {"rewards": np.zeros(3, dtype=np.float32), "advantages": np.zeros(3, dtype=np.float32)}
     monkeypatch.setattr(module, "AirSimTrainingSession", lambda **kwargs: session)
-    monkeypatch.setattr(module, "dump_metrics_to_csv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(module, "dump_metrics_to_csv", _locked)
     monkeypatch.setattr(agent, "_collect_batch", lambda: ([episode], [0.0]))
     monkeypatch.setattr(agent, "train", lambda data: 0.0)
     monkeypatch.setattr(agent, "_drain_env_run_events", lambda: [])
     monkeypatch.setattr(agent, "_get_training_export_snapshot", lambda: None)
-    monkeypatch.setattr(agent, "save_policy", lambda name: None)
+    monkeypatch.setattr(agent.policy, "save", _locked)
     agent.learn(stop_condition=StopCondition(max_time_steps=4))
     assert attempts[:4] == [1, 2, 3, 4] and len(attempts) == 5
+    assert sum("Best_" in name for name in policies) == 3       # tried again at each update
+    assert any("ppo_checkpoint_2" in name for name in policies)
+
+
+@pytest.mark.parametrize("env", (_DummyAirSimEnv, _DummyEnv))
+def test_only_an_airsim_training_goes_on_when_a_policy_file_is_locked(tmp_path, monkeypatch, env):
+    """
+    A best policy that could not be saved is tried again; other envs still raise.
+    """
+
+    agent = SinglePPOAgent(environment=env(), model_dir=str(tmp_path))
+    locked = [True]
+
+    def _save(path) -> None:
+        """
+        Locked at the first attempt.
+        """
+
+        if locked[0]:
+            raise PermissionError("in use")
+
+    monkeypatch.setattr(agent.policy, "save", _save)
+    if env is _DummyEnv:
+        with pytest.raises(RuntimeError):
+            agent._save_during_training("ppo_checkpoint_5")
+        return
+    assert not agent._save_during_training("ppo_checkpoint_5")
+    locked[0] = False
+    assert agent._save_during_training("ppo_checkpoint_10")
 
 
 @pytest.mark.parametrize("env, expected", ((_DummyAirSimEnv, ["ppo_crash_0"]), (_DummyEnv, [])))

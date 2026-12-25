@@ -744,9 +744,8 @@ class SinglePPOAgent(BasePPOAgent):
                     # Judge "best" on this iteration's episodes only and save the
                     # policy that played them, i.e. before the update below.
                     batch_mean_return = float(np.mean(batch_returns))
-                    if batch_mean_return > best_mean_reward:
+                    if batch_mean_return > best_mean_reward and self._save_during_training(best_policy_file):
                         best_mean_reward = batch_mean_return
-                        self.save_policy(best_policy_file)
                         logger.info("Iteration %d: new best policy (mean return %.1f over %d episode(s)).",
                                     iteration, batch_mean_return, len(batch_returns))
 
@@ -789,9 +788,9 @@ class SinglePPOAgent(BasePPOAgent):
 
                 # (With episode_return_metric the best policy is saved before the update, above.)
                 if (not self.episode_return_metric
-                        and iteration >= self.MINIMUM_ITERATIONS_FOR_BEST_SAVE and mean_reward > best_mean_reward):
+                        and iteration >= self.MINIMUM_ITERATIONS_FOR_BEST_SAVE and mean_reward > best_mean_reward
+                        and self._save_during_training(best_policy_file)):
                     best_mean_reward = mean_reward
-                    self.save_policy(best_policy_file)
 
                 should_stop, reason = stopping_condition.should_stop(
                     current_step=iteration,
@@ -811,7 +810,7 @@ class SinglePPOAgent(BasePPOAgent):
                     logger.info("Iteration %d, Average Reward: %.3f, Loss: %.3f", iteration, mean_reward, loss)
 
                     if iteration > 0:
-                        self.save_policy(self.output_file_name(f"ppo_checkpoint_{iteration}"))
+                        self._save_during_training(self.output_file_name(f"ppo_checkpoint_{iteration}"))
 
                 last_completed_iteration = iteration
                 iteration += 1
@@ -876,9 +875,9 @@ class SinglePPOAgent(BasePPOAgent):
                     )
                     if final_checkpoint_iteration < 0:
                         final_checkpoint_iteration = 0
-                    _safe("final checkpoint", self.save_policy, self.output_file_name(f'ppo_checkpoint_{final_checkpoint_iteration}'), critical=True)
+                    _safe("final checkpoint", self.save_policy, self.output_file_name(f'ppo_checkpoint_{final_checkpoint_iteration}'), critical=not is_airsim_env)
                     _safe("iteration log", iteration_logger.save, critical=not is_airsim_env)
-                    _safe("training metrics CSV", dump_metrics_to_csv, self.output_dir, "training_metrics.csv", training_metrics, critical=True)
+                    _safe("training metrics CSV", dump_metrics_to_csv, self.output_dir, "training_metrics.csv", training_metrics, critical=not is_airsim_env)
 
                 if training_session is not None:
                     _safe(
@@ -992,6 +991,28 @@ class SinglePPOAgent(BasePPOAgent):
             #     torch.save(self.optimizer.state_dict(), opt_path)
         except Exception as e:
             raise RuntimeError(f"Failed to save the policy '{policy_file_name}'.") from e
+
+
+    def _save_during_training(self, policy_file_name: str) -> bool:
+        """
+        Save a best policy or checkpoint. For AirSimEnv, whose training can take a night,
+        a failure (such as a locked file) is only logged.
+
+        Returns:
+            Whether the policy was saved.
+
+        Raises:
+            RuntimeError: If saving fails for another environment.
+        """
+
+        try:
+            self.save_policy(policy_file_name)
+            return True
+        except RuntimeError as exc:
+            if not self._is_airsim_env():
+                raise
+            logger.warning("Training goes on without saving '%s': %s (%s)", policy_file_name, exc, exc.__cause__)
+            return False
 
 
     def set_policy_eval(self):

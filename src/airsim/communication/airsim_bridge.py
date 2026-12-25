@@ -350,24 +350,40 @@ class AirSimBridge:
             return True
         except Exception as exc:
             logger.warning("Health check failed: %s", exc)
-            logger.info("Connection lost, attempting to reconnect...")
-            self._connected = False
-            
-            # Release state before reconnecting.
-            self._client = None
-            self._controls = None
-            self._rendering_enabled = None
-            logger.warning(
-                "Flushing CSV telemetry buffer before reconnect at %s - "
-                "a gap will exist in the output file from this point.",
-                datetime.now(timezone.utc).isoformat(),
-            )
-            self._flush_csv()
-            
-            if self._airsim:
-                self._connect_with_retry(self._airsim)
-            
-            return self._connected
+            return self.reconnect()
+
+    def reconnect(self) -> bool:
+        """
+        Replace the connection by a new one, for instance after a failed or timed-out call.
+        UE5's pause state and simulation speed are left as they are.
+
+        Returns:
+            Whether the bridge is connected.
+        """
+
+        logger.info("Renewing the connection to UE5...")
+        old_client = getattr(self._client, "client", None)
+        self._connected = False
+        self._client = None
+        self._controls = None
+        self._rendering_enabled = None
+        # Best effort: the old connection may be broken.
+        # noinspection PyBroadException
+        try:
+            if old_client is not None:
+                old_client.close()
+        except Exception:
+            logger.debug("Could not close the old connection.", exc_info=True)
+        logger.warning(
+            "Flushing CSV telemetry buffer before reconnect at %s - "
+            "a gap will exist in the output file from this point.",
+            datetime.now(timezone.utc).isoformat(),
+        )
+        self._flush_csv()
+
+        if self._airsim:
+            self._connect_with_retry(self._airsim)
+        return self._connected
 
     def _ensure_connected(self) -> bool:
         """

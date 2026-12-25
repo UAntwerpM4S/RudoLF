@@ -213,10 +213,10 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
             raise SystemExit(1)
 
     if action == "train":
-        from airsim.train.train_airsim import run_training
+        from airsim.train.train_airsim import exit_code, run_training
 
         metrics = run_training(runtime_settings)
         if metrics:
             logger.info("Training metrics: %s", metrics)
 
-        raise SystemExit(0)
+        raise SystemExit(exit_code(metrics))

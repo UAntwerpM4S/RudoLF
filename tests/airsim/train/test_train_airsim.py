@@ -388,4 +388,5 @@ def test_a_failed_training_gives_exit_code_1():
     from airsim.train.train_airsim import exit_code
 
     assert exit_code({"AirSimEnv": {"status": "failure", "error": "RPC timeout"}}) == 1
-    assert exit_code({"AirSimEnv": {"status": "success", "duration": 1.0}}) == exit_code({}) == 0
+    assert exit_code({"AirSimEnv": {"status": "success", "duration": 1.0}}) == 0
+    assert exit_code({}) == 1     # UE5 not reachable: nothing trained

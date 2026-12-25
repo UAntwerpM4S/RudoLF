@@ -26,11 +26,11 @@ from datetime import datetime, timezone
 # Any import failure (not only ImportError, e.g. an incompatible tornado) falls back.
 # noinspection PyBroadException
 try:
-    from msgpackrpc.error import TransportError as _MsgpackTransportError
+    from msgpackrpc.error import RPCError as _MsgpackRPCError   # base of its TransportError and TimeoutError
 except Exception:  # pragma: no cover - optional dependency fallback
-    class _MsgpackTransportError(Exception):
+    class _MsgpackRPCError(Exception):
         """
-        Fallback TransportError type when msgpackrpc is unavailable.
+        Fallback RPCError type when msgpackrpc is unavailable.
         """
 
         pass
@@ -182,9 +182,39 @@ _AIRSIM_READ_EXCEPTIONS = (
     RuntimeError,
     ConnectionError,
     TimeoutError,
-    _MsgpackTransportError,
+    _MsgpackRPCError,
 )
+# A failed call to UE5 (ConnectionError and TimeoutError are OSErrors).
+_CONNECTION_EXCEPTIONS = (OSError, _MsgpackRPCError)
+_MAX_CONNECTION_FAILURES = 5          # in a row, before the training ends
+_CONNECTION_RETRY_WAITS_S = (0.0, 10.0, 30.0, 60.0)   # after the 1st, 2nd, ... failure in a row
+_CONNECTION_RECOVERED_STEPS = 50      # steps in one episode after which the count starts again
 _AIRSIM_DECODE_EXCEPTIONS = (AttributeError, TypeError, ValueError)
+
+
+class _ResetFailedError(RuntimeError):
+    """
+    The start state of an episode could not be reached or read.
+    """
+
+
+def _join_route(point: np.ndarray, path: np.ndarray) -> np.ndarray:
+    """
+    Put a point in front of a path. Path points beside or behind it (more than 45 degrees
+    off the path's direction there) are left out, or the route would start with a false direction.
+    """
+
+    first = 0
+    while first < len(path) - 1:
+        ahead, direction = path[first] - point, path[first + 1] - path[first]
+        lengths = float(np.linalg.norm(ahead) * np.linalg.norm(direction))
+        if float(np.linalg.norm(ahead)) <= 1e-3 or float(np.dot(ahead, direction)) >= math.cos(math.radians(45.0)) * lengths:
+            break
+        first += 1
+    path = path[first:]
+    if float(np.linalg.norm(path[0] - point)) > 1e-3:
+        path = np.vstack([point, path])
+    return path.astype(np.float32)
 
 
 def normalize_navigation_state(
@@ -535,6 +565,9 @@ class AirSimEnv(BaseEnv):
         self._pending_run_events: list[dict[str, Any]] = []
         self._log_next_reset_event = True
         self._episode_index = 0
+        self._connection_failed = False       # renew the connection at the next reset
+        self._connection_failures = 0         # in a row
+        self._last_connection_error: Optional[BaseException] = None
         self._episode_start_checkpoint_index = 0
         self._episode_success = False
         self._last_pause_timeout = False
@@ -691,6 +724,41 @@ class AirSimEnv(BaseEnv):
             self._log_next_reset_event = False
             return observation.copy(), dict(info)
 
+        while self._connection_failures < _MAX_CONNECTION_FAILURES:
+            try:
+                if self._connection_failed:
+                    time.sleep(_CONNECTION_RETRY_WAITS_S[self._connection_failures - 1])
+                    if not self.bridge.reconnect():
+                        # Possibly a UE5 that is started again: prepare its world anew.
+                        self._world_prepared = self._stepping_checked = False
+                        self._captured_startup_pose_airsim = self._captured_startup_framework_heading = None
+                        raise ConnectionError("no connection to UE5")
+                self._connection_failed = False
+                return self._reset_episode()
+            except (*_CONNECTION_EXCEPTIONS, _ResetFailedError) as exc:
+                self._note_connection_failure(exc)
+        raise RuntimeError(f"AirSimEnv: UE5 failed {self._connection_failures} times in a row, last: "
+                           f"{self._last_connection_error}") from self._last_connection_error
+
+    def _note_connection_failure(self, error: BaseException | str) -> None:
+        """
+        Count a failed call to UE5; the next reset renews the connection.
+        """
+
+        self._connection_failed = True
+        self._connection_failures += 1
+        self._last_connection_error = error if isinstance(error, BaseException) else ConnectionError(error)
+        logger.warning("AirSimEnv: UE5 failed (%d of %d in a row): %s", self._connection_failures,
+                       _MAX_CONNECTION_FAILURES, self._last_connection_error)
+
+    def _reset_episode(self) -> tuple[np.ndarray, dict[str, Any]]:
+        """
+        One attempt to start an episode.
+
+        Raises:
+            _ResetFailedError: If the start state cannot be reached or read.
+        """
+
         self._prepare_world_if_needed()
         self._episode_index += 1
         self._episode_success = False
@@ -759,7 +827,7 @@ class AirSimEnv(BaseEnv):
 
         self._reset_sync_metrics()
         if not self._refresh_state_from_bridge(track_sync=False):
-            raise RuntimeError("AirSimEnv reset failed because the initial simulator state could not be read reliably.")
+            raise _ResetFailedError("AirSimEnv reset failed because the initial simulator state could not be read reliably.")
         self._best_route_progress_m = self._route_progress_m
         observation = self._build_observation()
         info = self._build_info(
@@ -797,7 +865,9 @@ class AirSimEnv(BaseEnv):
         Apply one policy action to UE5 and return the next transition.
         """
 
+        self._unused_reset = None
         if not self.bridge.is_connected:
+            self._note_connection_failure("the bridge is disconnected")
             observation = self._build_observation()
             reward = self._normalize_reward(_DISCONNECT_PENALTY)
             info = self._build_info(
@@ -809,7 +879,6 @@ class AirSimEnv(BaseEnv):
             )
             return observation, float(reward), True, False, info
 
-        self._unused_reset = None
         step_start = time.perf_counter()
         action = validate_policy_action(action)
         self.previous_action = self.performed_action.copy()
@@ -826,8 +895,16 @@ class AirSimEnv(BaseEnv):
         previous_cross_error = float(self.cross_error)
 
         self.bridge.set_controls(controls)
-        self.last_physics_wait_s = self._advance_simulation()
-        state_updated = self._refresh_state_from_bridge(track_sync=True)
+        try:
+            self.last_physics_wait_s = self._advance_simulation()
+            state_updated = self._refresh_state_from_bridge(track_sync=True)
+            if not state_updated:
+                self._note_connection_failure("no valid simulator state after a step")
+            elif self._last_pause_timeout:
+                self._note_connection_failure("the simulation did not advance in a step")
+        except _CONNECTION_EXCEPTIONS as exc:
+            self._note_connection_failure(exc)
+            state_updated = False
         self.step_count += 1
         self.performed_action = effective_action.copy()
         self.cross_track_error_delta = float(self.cross_error - previous_cross_error) if state_updated else 0.0
@@ -872,6 +949,10 @@ class AirSimEnv(BaseEnv):
         collision_status = self._detect_collision()
         collision_read_failed = collision_status is None
         collision = bool(collision_status) if collision_status is not None else False
+        if collision_read_failed:
+            self._note_connection_failure("the collision state could not be read")
+        elif self.step_count >= _CONNECTION_RECOVERED_STEPS and not self._last_pause_timeout:
+            self._connection_failures = 0
 
         current_state = self._build_reward_state()
         raw_reward, offtrack = self.calculate_reward(
@@ -1041,6 +1122,8 @@ class AirSimEnv(BaseEnv):
                     save_slot=self.save_slot,
                     details={"error": str(exc)},
                 )
+                if isinstance(exc, _CONNECTION_EXCEPTIONS):
+                    raise   # the origin drift below needs the ship at its spawn position
 
         self.bridge.set_simulation_speed(self.simulation_speed)
         self.bridge.set_rendering_enabled(not self.no_rendering_mode, force=True)
@@ -1057,6 +1140,8 @@ class AirSimEnv(BaseEnv):
             self.coord_transform = CoordTransform.identity(
                 framework_origin=(float(self.initial_ship_pos[0]), float(self.initial_ship_pos[1]))
             )
+        except _CONNECTION_EXCEPTIONS:
+            raise   # another coordinate frame would make the episodes useless
         except Exception as exc:
             logger.warning("Could not load saved AirSim calibration; using identity transform. %s", exc)
             self.coord_transform = CoordTransform.identity(
@@ -1155,8 +1240,10 @@ class AirSimEnv(BaseEnv):
 
         try:
             pose = self.bridge.get_vehicle_pose()
+        except _CONNECTION_EXCEPTIONS:
+            raise
         except _AIRSIM_READ_EXCEPTIONS:
-            logger.debug("Could not read the live AirSim startup pose.", exc_info=True)
+            logger.warning("Could not read the live AirSim startup pose; using the configured start.", exc_info=True)
             return
 
         try:
@@ -1165,7 +1252,7 @@ class AirSimEnv(BaseEnv):
             airsim_z = float(pose.position.z_val)
             airsim_yaw = float(yaw_from_quaternion(pose.orientation))
         except _AIRSIM_DECODE_EXCEPTIONS:
-            logger.debug("Could not decode the live AirSim startup pose.", exc_info=True)
+            logger.warning("Could not decode the live AirSim startup pose; using the configured start.", exc_info=True)
             return
 
         framework_x, framework_y = self.coord_transform.airsim_to_framework(
@@ -1285,7 +1372,7 @@ class AirSimEnv(BaseEnv):
         Put the ship at the start pose [AirSim]. UE5 keeps its velocity in the world frame.
 
         Raises:
-            RuntimeError: If the pose does not show up in the telemetry after two attempts.
+            _ResetFailedError: If the pose does not show up in the telemetry after two attempts.
         """
 
         for reset_attempt in range(2):
@@ -1297,7 +1384,7 @@ class AirSimEnv(BaseEnv):
                 "AirSimEnv reset pose did not settle on attempt %d/2; retrying teleport.",
                 reset_attempt + 1,
             )
-        raise RuntimeError("AirSimEnv reset failed because the post-teleport state never stabilized.")
+        raise _ResetFailedError("AirSimEnv reset failed because the post-teleport state never stabilized.")
 
     def _settle_motion(self, start_speed: Optional[float]) -> bool:
         """
@@ -1308,6 +1395,9 @@ class AirSimEnv(BaseEnv):
 
         Returns:
             Whether the ship has sailed (and must be put back at the start).
+
+        Raises:
+            _ResetFailedError: If the simulation does not advance.
         """
 
         limit_s = _MAX_STRAIGHTENING_TIME_S if start_speed is None else _MAX_START_SPEED_TIME_S
@@ -1326,6 +1416,8 @@ class AirSimEnv(BaseEnv):
                     (speed_error / self.mdp_step_seconds + 0.0185 * self.ship_surge_speed) / 2.5, 0.0, 1.0))
             self.bridge.set_controls(build_car_controls(self.bridge.airsim, steering=0.0, throttle=throttle))
             self._advance_simulation()
+            if self._last_pause_timeout:
+                raise _ResetFailedError("AirSimEnv reset failed because the simulation does not advance.")
             elapsed_s += self.mdp_step_seconds
         else:
             logger.warning("AirSimEnv: the ship was not steady at its start speed after %.0f simulated s "
@@ -2207,14 +2299,9 @@ class AirSimEnv(BaseEnv):
             distance = float(np.linalg.norm(delta))
             signed_area = float(segment[0] * relative[1] - segment[1] * relative[0])
             segment_length = math.sqrt(length_sq)
-            lateral_distance = signed_area / max(segment_length, 1e-9)
-            if abs(lateral_distance) <= distance + 1e-6:
-                signed_distance = lateral_distance
-            elif abs(lateral_distance) > 1e-9:
-                signed_distance = math.copysign(distance, lateral_distance)
-            else:
-                signed_distance = 0.0
-            progress = float(self.route_cumulative_distances[index] + t * math.sqrt(length_sq))
+            # The real distance, so that it also grows beyond the end of the route.
+            signed_distance = math.copysign(distance, signed_area)
+            progress = float(self.route_cumulative_distances[index] + t * segment_length)
 
             if distance < best_distance:
                 best_distance = distance
@@ -2509,15 +2596,9 @@ class AirSimEnv(BaseEnv):
         start_index = int(
             np.argmin(np.linalg.norm(raw_path - self.initial_ship_pos.reshape(1, 2), axis=1))
         )
-        trimmed = raw_path[start_index:].astype(np.float32)
-        if len(trimmed) == 0:
-            trimmed = raw_path.astype(np.float32)
-
-        if float(np.linalg.norm(trimmed[0] - self.initial_ship_pos)) > 1e-3:
-            trimmed = np.vstack([self.initial_ship_pos, trimmed]).astype(np.float32)
-
-        if self._requested_target_pos is not None and float(np.linalg.norm(trimmed[-1] - self._requested_target_pos)) > 1e-3:
-            trimmed = np.vstack([trimmed, self._requested_target_pos]).astype(np.float32)
+        trimmed = _join_route(self.initial_ship_pos, raw_path[start_index:])
+        if self._requested_target_pos is not None:
+            trimmed = _join_route(self._requested_target_pos, trimmed[::-1])[::-1]
 
         dense = np.asarray(
             create_checkpoints_from_simple_path(trimmed, _ROUTE_POINT_SPACING_M),

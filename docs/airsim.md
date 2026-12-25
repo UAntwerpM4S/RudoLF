@@ -810,7 +810,7 @@ Each row is one environment-emitted event (e.g. `episode_finished`, `respawn`, `
 | `event_type`                                            | Event kind: `episode_finished`, `respawn`, `checkpoint_passed`, etc.       |
 | `env_slot` / `env_pid`                                  | Vectorized environment slot index and subprocess PID                       |
 | `episode` / `episode_step`                              | Episode number and step within that episode                                |
-| `outcome`                                               | `success`, `collision`, `offtrack`, `timeout`, `truncated`, `disconnected` |
+| `outcome`                                               | `success`, `collision`, `offtrack`, `timeout`, `truncated`, `disconnected`, `state_unavailable`, `collision_unavailable` |
 | `start_checkpoint_index`                                | Curriculum start checkpoint used for this episode                          |
 | `checkpoint_index`                                      | Furthest checkpoint reached                                                |
 | `route_progress_m` / `route_progress_ratio`             | Distance and fraction of route completed                                   |
@@ -867,6 +867,8 @@ If every episode in a batch is too short to train on, the batch is untrainable. 
 25 consecutive untrainable batches → RuntimeError
 ```
 
+With `training.steps_per_update` set, a batch is only untrainable if all its episodes are too short.
+
 #### 4. Interrupt Checkpoint
 
 When `KeyboardInterrupt` is raised during training (e.g. Ctrl+C), `learn()` immediately saves the current policy before re-raising:
@@ -880,7 +882,13 @@ The checkpoint is written to `{model_dir}/ppo_interrupt_{N}.zip` where `N` is th
 
 #### 5. Periodic and Crash Checkpoints
 
-The policy is saved every `training.checkpoint_every_updates` updates. If the training ends with an error, the latest policy is saved as `ppo_crash_{N}.zip`: under its own name, because the policy itself may be the cause. `python -m airsim.train.train_airsim` then exits with code 1.
+The policy is saved every `training.checkpoint_every_updates` updates. If the training ends with an error, the latest policy is saved as `ppo_crash_{N}.zip`: under its own name, because the policy itself may be the cause. `python -m airsim.train.train_airsim` and `python -m fw.main_with_airsim` then exit with code 1, as they do when UE5 is not reachable.
+
+If the best policy, a checkpoint, the iteration log or `training_metrics.csv` cannot be written, for instance because the file is open in another program, a warning is logged and the training goes on.
+
+#### 6. Failed Calls to UE5
+
+A call to UE5 that fails or times out ends only the episode, truncated with outcome `state_unavailable` or `collision_unavailable`. So does a step in which the simulation does not advance (`timeout`). The next reset renews the connection; repeated attempts wait 10, 30 and 60 s. After 5 failures in a row (`_MAX_CONNECTION_FAILURES`), also while the world and calibration are loaded, the training ends with an error; an episode of 50 good steps starts the count again.
 
 ### 5.7 StrictSuccessStoppingCallback
 
@@ -1348,7 +1356,7 @@ This prevents the agent from earning checkpoint rewards by drifting through a ch
 
 **Off-track termination:**
 
-An episode ends when the ship is more than 90 m from the route (`_OFFTRACK_CTE_LIMIT_M`), except in its first 4 steps (`_EARLY_FAILURE_GRACE_STEPS`).
+An episode ends when the ship is more than 90 m from the route (`_OFFTRACK_CTE_LIMIT_M`), except in its first 4 steps (`_EARLY_FAILURE_GRACE_STEPS`). Beyond the end of the route the distance to its end counts, so passing the target too far to the side also ends as `offtrack`.
 
 **Curriculum success criterion (internal logic):**
 

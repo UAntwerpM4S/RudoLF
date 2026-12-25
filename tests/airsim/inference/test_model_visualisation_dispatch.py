@@ -157,3 +157,21 @@ def test_visualize_without_flags_runs_the_airsim_policy(monkeypatch):
         runpy.run_module("fw.main_with_airsim", run_name="__main__")
     assert exc.value.code == 0
     assert called["model_path"].endswith("AirSimEnv_PPO_policy.zip")
+
+
+@pytest.mark.parametrize("metrics, code", (({"AirSimEnv": {"status": "success"}}, 0),
+                                           ({"AirSimEnv": {"status": "failure"}}, 1), ({}, 1)))
+def test_main_with_airsim_reports_a_failed_training(monkeypatch, metrics, code):
+    """
+    fw.main sees from the exit code whether the training succeeded.
+    """
+
+    import multiprocessing
+    import airsim.train.train_airsim as train_airsim
+
+    monkeypatch.setenv("FW_MAIN_ACTION_OVERRIDE", "train")
+    monkeypatch.setattr(train_airsim, "run_training", lambda *args, **kwargs: metrics)
+    monkeypatch.setattr(multiprocessing, "set_start_method", lambda *args, **kwargs: None)
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("fw.main_with_airsim", run_name="__main__")
+    assert exc.value.code == code
