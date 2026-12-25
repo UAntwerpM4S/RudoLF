@@ -2,8 +2,9 @@
 Measure how the UE5 ship's speed responds to throttle and brake.
 
 For each throttle value the ship starts at rest at its current position, sails straight
-ahead with that throttle, and is braked and put back. Finally it coasts from full
-speed without throttle or brake.
+ahead with that throttle, and is braked and put back. UE5's brake has little effect, so
+stopping takes up to about 220 s of simulated time; a warning is printed if the ship is
+still moving. Finally it coasts from full speed without throttle or brake.
 
 Usage (UE5 running, nothing else controlling the ship, from src/):
     python -m fw.common.airsim.tools.measure_ue5_throttle [--seconds 60]
@@ -30,7 +31,7 @@ _SIMULATION_SPEED = 10.0
 _STEP_S = 2.0
 _STEP_TIMEOUT_S = 5.0
 _STOPPED_SPEED_MS = 0.1
-_MAX_BRAKING_S = 120.0
+_MAX_BRAKING_S = 300.0
 
 
 def _advance(bridge: AirSimBridge) -> None:
@@ -63,6 +64,8 @@ def run_phase(bridge: AirSimBridge, name: str, throttle: float, brake: float, se
         _advance(bridge)
         speed = float(bridge.get_car_state().speed)
         rows.append((name, throttle, brake, rows[-1][3] + _STEP_S, speed))
+    if until_stopped and abs(speed) > _STOPPED_SPEED_MS:
+        print(f"WARNING: still {speed:.2f} m/s after '{name}'; the next phase does not start at rest.")
     return rows
 
 
@@ -71,7 +74,7 @@ def _report(rows: list[tuple]) -> None:
     Print the speed at a few moments of one phase.
     """
 
-    moments = (0, 4, 10, 20, 40, 60, 80, 100, 120)
+    moments = (0, 4, 10, 20, 40, 60, 80, 100, 120, 200)
     speeds = "  ".join(f"{t:.0f}s {v:5.2f}" for _, _, _, t, v in rows if t in moments or t == rows[-1][3])
     print(f"{rows[0][0]:18s} {speeds}")
 

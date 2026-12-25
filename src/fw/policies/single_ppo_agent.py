@@ -780,6 +780,12 @@ class SinglePPOAgent(BasePPOAgent):
                     num_episode_batches=len(batch_data),
                     elapsed_seconds=time.perf_counter() - learn_started,
                 )
+                if is_airsim_env:
+                    # Kept up to date on disk: an AirSim training can take a night.
+                    try:
+                        iteration_logger.save()
+                    except OSError as exc:   # e.g. the file is open in Excel
+                        logger.warning("Could not update the iteration log; trying again after the next update: %s", exc)
 
                 # (With episode_return_metric the best policy is saved before the update, above.)
                 if (not self.episode_return_metric
@@ -824,6 +830,16 @@ class SinglePPOAgent(BasePPOAgent):
                 logger.info("Interrupt checkpoint saved: %s", _interrupt_checkpoint)
             except Exception as _save_err:
                 logger.warning("Could not save interrupt checkpoint: %s", _save_err)
+        except Exception:
+            if is_airsim_env:
+                # Mostly a lost UE5 connection. Its own file name, as the policy may be the cause.
+                try:
+                    crash_checkpoint = self.output_file_name(f"ppo_crash_{max(last_completed_iteration, 0)}")
+                    self.save_policy(crash_checkpoint)
+                    logger.warning("Training failed; the latest policy is saved as %s.", crash_checkpoint)
+                except Exception as save_err:
+                    logger.warning("Could not save the latest policy after the failure: %s", save_err)
+            raise
         finally:
             # Each cleanup step is guarded so a failure can neither mask the
             # original exception nor prevent closing the VecEnv.
@@ -861,7 +877,7 @@ class SinglePPOAgent(BasePPOAgent):
                     if final_checkpoint_iteration < 0:
                         final_checkpoint_iteration = 0
                     _safe("final checkpoint", self.save_policy, self.output_file_name(f'ppo_checkpoint_{final_checkpoint_iteration}'), critical=True)
-                    _safe("iteration log", iteration_logger.save, critical=True)
+                    _safe("iteration log", iteration_logger.save, critical=not is_airsim_env)
                     _safe("training metrics CSV", dump_metrics_to_csv, self.output_dir, "training_metrics.csv", training_metrics, critical=True)
 
                 if training_session is not None:

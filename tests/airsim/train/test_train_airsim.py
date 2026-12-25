@@ -234,21 +234,89 @@ def test_build_training_stop_condition_uses_runtime_settings():
     assert stop_condition.max_time_steps == 1750
 
 
-def test_get_runtime_settings_falls_back_to_defaults_for_invalid_json(tmp_path, monkeypatch):
+def test_invalid_runtime_settings_json_is_refused(tmp_path, monkeypatch):
     """
-    Malformed runtime settings JSON falls back to the defaults.
+    A typo must not start a training with other settings; a missing file means the defaults.
     """
 
     import airsim.config.airsim_config as airsim_config
 
     runtime_path = tmp_path / "runtime_settings.json"
-    runtime_path.write_text("{ invalid json", encoding="utf-8")
     monkeypatch.setattr(airsim_config, "_RUNTIME_SETTINGS_PATH", runtime_path)
+    assert airsim_config.get_runtime_settings() == airsim_config.get_default_runtime_settings()
+    runtime_path.write_text('{"training": {"max_policy_updates": 400,}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="runtime_settings.json.*line 1"):
+        airsim_config.get_runtime_settings()
 
-    runtime = airsim_config.get_runtime_settings()
 
-    assert runtime["training"]["max_steps"] == airsim_config.get_default_runtime_settings()["training"]["max_steps"]
-    assert runtime["airsim"]["save_slot"] == airsim_config.DEFAULT_AIRSIM_SAVE_SLOT
+def test_ignored_timing_settings_are_reported(caplog):
+    """
+    A named speed_profile overrides the timing keys, not silently.
+    """
+
+    from airsim.config.airsim_config import get_runtime_settings, merge_runtime_settings
+    from airsim.train.train_airsim import _build_training_env_config
+
+    def _warnings(**training) -> list[str]:
+        """
+        Warnings about ignored settings.
+        """
+
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            _build_training_env_config({"training": {"episode_log_path": "", **training}})
+        return [record.getMessage() for record in caplog.records if "is ignored" in record.getMessage()]
+
+    assert len(_warnings(speed_profile="safe", sim_time_per_action=1.0, simulation_speed=5.0)) == 2
+    assert not _warnings(speed_profile="custom", sim_time_per_action=1.0, simulation_speed=5.0)
+    assert not _warnings(speed_profile="safe")
+    assert not _warnings(**merge_runtime_settings(get_runtime_settings())["training"] | {"episode_log_path": ""})
+
+
+@pytest.mark.parametrize("in_config", ({}, {"steps_per_update": 512, "eval_frequency": 7, "episode_return_metric": False}))
+def test_training_settings_reach_the_agent(monkeypatch, in_config):
+    """
+    steps_per_update, the checkpoint interval and the measure for Best_ reach the PPO
+    agent of AirSimEnv only; a value in config.py takes precedence.
+    """
+
+    import fw.scheduling.trainer as trainer_module
+    from types import SimpleNamespace
+    from airsim.train import train_airsim
+    from fw.configuration import config, env_factory
+
+    monkeypatch.setitem(config.AIRSIM_HYPERPARAMETER_OVERRIDES, "PPO", {"gamma": 0.99, **in_config})
+    env = SimpleNamespace(gym_env=SimpleNamespace(type_name="AirSimEnv", close=lambda: None))
+    monkeypatch.setattr(env_factory, "get", lambda *args, **kwargs: env)
+    monkeypatch.setattr("fw.configuration.profile_applier.apply_profile", lambda *args, **kwargs: None)
+    seen = {}
+
+    class _Trainer:
+        """
+        Keeps the hyperparameters a real one would use.
+        """
+
+        def __init__(self, *args) -> None:
+            """
+            Ignore the arguments.
+            """
+
+        @staticmethod
+        def train(_stop_conditions) -> dict:
+            """
+            Read the hyperparameters.
+            """
+
+            seen.update(config.get_hyperparameters("PPO", "AirSimEnv"))
+            return {}
+
+    monkeypatch.setattr(trainer_module, "Trainer", _Trainer)
+    train_airsim.run_training({"training": {"steps_per_update": 1000, "checkpoint_every_updates": 3,
+                                            "episode_log_path": ""}})
+    expected = {"steps_per_update": 1000, "eval_frequency": 3, "episode_return_metric": True, **in_config}
+    assert {key: seen[key] for key in expected} == expected
+    other = config.get_hyperparameters("PPO", "PySimEnv")
+    assert other["eval_frequency"] == 100 and "episode_return_metric" not in other
 
 
 def test_steering_settings_reach_the_env_and_inference_uses_the_training_step(monkeypatch):
@@ -310,3 +378,14 @@ def test_training_stops_at_the_time_limit(monkeypatch):
     assert "at most 14 hours" in str(limited)
     limited.reset()
     assert not limited.should_stop(5, 0.0, 0.0)[0]
+
+
+def test_a_failed_training_gives_exit_code_1():
+    """
+    run_training() reports a failure in its metrics.
+    """
+
+    from airsim.train.train_airsim import exit_code
+
+    assert exit_code({"AirSimEnv": {"status": "failure", "error": "RPC timeout"}}) == 1
+    assert exit_code({"AirSimEnv": {"status": "success", "duration": 1.0}}) == exit_code({}) == 0

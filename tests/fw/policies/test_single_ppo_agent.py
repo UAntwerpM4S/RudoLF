@@ -159,6 +159,72 @@ def test_learn_raises_after_repeated_untrainable_airsim_batches(tmp_path, monkey
     assert agent.policy.env_settings == {"time_step": 2.0}   # saved with the policy, for inference
 
 
+def test_a_locked_iteration_log_does_not_end_an_airsim_training(tmp_path, monkeypatch):
+    """
+    The log is written after every update; while it is locked, the training goes on.
+    """
+
+    import fw.policies.single_ppo_agent as module
+
+    agent = SinglePPOAgent(environment=_DummyAirSimEnv(), model_dir=str(tmp_path))
+    logged, attempts = [], []
+
+    def _save() -> None:
+        """
+        Locked at the second update and at the end.
+        """
+
+        attempts.append(len(logged))
+        if len(attempts) in (2, 5):
+            raise PermissionError("open in Excel")
+
+    session = SimpleNamespace(
+        iteration_logger=SimpleNamespace(path=tmp_path / "it.csv", log_iteration=lambda **row: logged.append(row), save=_save),
+        run_log_path="", metadata_path="", route_plot_path="", training_metrics_plot_path="",
+        log_run_events=lambda *args: None, set_route_snapshot=lambda *args: None, finalize=lambda **kwargs: None)
+    episode = {"rewards": np.zeros(3, dtype=np.float32), "advantages": np.zeros(3, dtype=np.float32)}
+    monkeypatch.setattr(module, "AirSimTrainingSession", lambda **kwargs: session)
+    monkeypatch.setattr(module, "dump_metrics_to_csv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(agent, "_collect_batch", lambda: ([episode], [0.0]))
+    monkeypatch.setattr(agent, "train", lambda data: 0.0)
+    monkeypatch.setattr(agent, "_drain_env_run_events", lambda: [])
+    monkeypatch.setattr(agent, "_get_training_export_snapshot", lambda: None)
+    monkeypatch.setattr(agent, "save_policy", lambda name: None)
+    agent.learn(stop_condition=StopCondition(max_time_steps=4))
+    assert attempts[:4] == [1, 2, 3, 4] and len(attempts) == 5
+
+
+@pytest.mark.parametrize("env, expected", ((_DummyAirSimEnv, ["ppo_crash_0"]), (_DummyEnv, [])))
+def test_a_failed_airsim_training_keeps_its_latest_policy(tmp_path, monkeypatch, env, expected):
+    """
+    Saved under its own name, and the error still ends the training. Other envs: as before.
+    """
+
+    import fw.policies.single_ppo_agent as module
+
+    agent = SinglePPOAgent(environment=env(), model_dir=str(tmp_path))
+    saved = []
+
+    def _lost_connection():
+        """
+        UE5 is gone.
+        """
+
+        raise ConnectionError("UE5 is gone")
+
+    if env is _DummyAirSimEnv:
+        session = module.AirSimTrainingSession
+        monkeypatch.setattr(module, "AirSimTrainingSession",
+                            lambda **kwargs: session(**{**kwargs, "src_dir": tmp_path}))
+    monkeypatch.setattr(agent, "_collect_batch", _lost_connection)
+    monkeypatch.setattr(agent, "_drain_env_run_events", lambda: [])
+    monkeypatch.setattr(agent, "_get_training_export_snapshot", lambda: None)
+    monkeypatch.setattr(agent, "save_policy", saved.append)
+    with pytest.raises(ConnectionError):
+        agent.learn(stop_condition=StopCondition(max_time_steps=3))
+    assert saved == expected
+
+
 def test_single_ppo_agent_can_be_instantiated_without_profile(tmp_path):
     """
     SinglePPOAgent initializes cleanly with profile=None (profile-dependent

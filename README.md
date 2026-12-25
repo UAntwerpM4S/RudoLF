@@ -39,16 +39,14 @@ The policy receives an 18-field route-relative observation vector in the vehicle
 
 Training speed is configured via `training.speed_profile` in `runtime_settings.json`:
 
-| Profile  | sim speed | Pause stepping | Recommended use        |
-|----------|-----------|----------------|------------------------|
-| `safe`   | 20×       | yes            | New training (default) |
-| `fast`   | 40×       | yes            | Faster iteration       |
-| `turbo`  | 80×       | yes            | Maximum throughput     |
-| `normal` | 1×        | no             | Debug / real-time      |
+| Profile  | sim speed | Pause stepping | Recommended use    |
+|----------|-----------|----------------|--------------------|
+| `safe`   | 10×       | yes            | Training (default) |
+| `normal` | 1×        | no             | Debug / real-time  |
 
-`StrictSuccessStoppingCallback` halts training automatically once a configurable number of consecutive strict-success episodes is reached.
+Training stops after `training.max_policy_updates` updates or `training.max_training_hours` hours, whichever comes first. A checkpoint is saved every `training.checkpoint_every_updates` updates.
 
-A checkpoint-based curriculum is available via `curriculum_enabled=true`. When active, each episode starts from a randomly chosen sub-route window that expands automatically as the agent achieves consecutive successes, progressively exposing the full route. A soft offtrack-limit decay also runs in parallel to ease early exploration.
+A checkpoint-based curriculum is available via `curriculum_enabled=true`. When active, each episode starts from a randomly chosen sub-route window that expands automatically as the agent achieves consecutive successes, progressively exposing the full route.
 
 Transfer learning from a pretrained 2D policy (PySimEnv or FhSimEnv) is supported via the `transfer_learning` block in `runtime_settings.json`. The first linear layer acts as a trainable mapping layer for the extra AirSim observation dimensions; deeper layers are transferred and optionally frozen.
 

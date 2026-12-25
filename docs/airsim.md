@@ -213,7 +213,7 @@ The execution decision is made in three layers:
   - `visualization.model_visualise = true` → framework-model replay via `run_visualise_models.py`.
   - `visualization.inference_visualise = true` → AirSimEnv inference via `run_inference.py`.
   - If both flags are true, `model_visualise` wins.
-  - If neither flag is set, falls back to the generic trainer visualizer.
+  - If neither flag is set, AirSimEnv inference runs too.
 
 ### Runtime Decision Flowchart
 
@@ -235,7 +235,7 @@ fw.main (config.py env_type/action)
             └── action = "visualize"
                     ├── model_visualise = true  → run_visualise_models.py (framework replay)
                     ├── inference_visualise = true  → run_inference.py (AirSim inference)
-                    └── neither → generic trainer.visualize()
+                    └── neither → run_inference.py as well
 ```
 
 ### Verbose Mode
@@ -293,12 +293,17 @@ CONFIG_PARAMETERS = {
 
 `config.py` defines `AIRSIM_HYPERPARAMETER_OVERRIDES`, which is applied on top of `DEFAULT_HYPERPARAMETERS` whenever `env_name == "AirSimEnv"` is passed to `get_hyperparameters()`. This gives AirSim training its own PPO tuning separate from 2D environments:
 
-| Hyperparameter  | Default (2D) | AirSim override                     |
-|-----------------|--------------|-------------------------------------|
-| `learning_rate` | `1e-4`       | `3e-4`                              |
-| `gamma`         | `0.95`       | `0.99`                              |
-| `clip_range`    | `0.05`       | `0.2`                               |
-| `device`        | `"cpu"`      | `"cuda"` (GPU strongly recommended) |
+| Hyperparameter          | Default (2D) | AirSim override                                           |
+|-------------------------|--------------|-----------------------------------------------------------|
+| `learning_rate`         | `1e-4`       | `3e-4`                                                    |
+| `gamma`                 | `0.95`       | `0.99`                                                    |
+| `clip_range`            | `0.05`       | `0.2`                                                     |
+| `device`                | `"cpu"`      | `"cuda"` (GPU strongly recommended)                       |
+| `steps_per_update`      | one episode  | `training.steps_per_update` (`2048`)                      |
+| `eval_frequency`        | `100`        | `training.checkpoint_every_updates` (`5`)                 |
+| `episode_return_metric` | `False`      | `True`: `Best_` is judged on the total reward per episode |
+
+The last three are filled in by `train_airsim.run_training()`; a value in `AIRSIM_HYPERPARAMETER_OVERRIDES` takes precedence.
 
 All other hyperparameters (`gae_lambda`, `entropy_coef`, `value_loss_coef`, `max_grad_norm`, `batch_size`, `num_epochs`, etc.) inherit their 2D defaults.
 
@@ -323,7 +328,7 @@ All AirSim-specific parameters (speed, curriculum, transfer learning, connection
 
 File: `src/airsim/config/runtime_settings.json`
 
-This file refines AirSim behavior once the AirSim step is selected. It is read by `fw.main_with_airsim`. All keys have code-level defaults; absent keys fall back to those defaults, not to JSON zeros.
+This file refines AirSim behavior once the AirSim step is selected. It is read by `fw.main_with_airsim`. All keys have code-level defaults; absent keys fall back to those defaults, not to JSON zeros. A file that is not valid JSON is refused with an error.
 
 The file has four top-level sections:
 
@@ -350,15 +355,18 @@ The file has four top-level sections:
 | Key                                | Default                                  | Description                                                                                                                                               |
 |------------------------------------|------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `speed_profile`                    | `"safe"`                                 | Named timing preset. See [Speed Profiles](#52-speed-profiles).                                                                                            |
-| `max_policy_updates`               | `400`                                    | PPO policy update count before the stop condition triggers.                                                                                               |
-| `max_steps`                        | `120000`                                 | Episode step cap during training.                                                                                                                         |
-| `simulation_speed`                 | `20.0`                                   | UE5 speed multiplier (overridden by the active speed profile).                                                                                            |
+| `max_policy_updates`               | `400`                                    | The training stops after this many PPO policy updates, or earlier at `max_training_hours`.                                                                |
+| `max_training_hours`               | `14.0`                                   | The training stops after the first policy update past this real time in hours. `0` = no limit.                                                            |
+| `steps_per_update`                 | `2048`                                   | Collect whole episodes until at least this many steps before each PPO update. `0` = update after every episode.                                           |
+| `checkpoint_every_updates`         | `5`                                      | Save the policy as `models/ppo_checkpoint_<update>.zip` every this many updates (about 9 minutes each at 10x).                                            |
+| `max_steps`                        | `2400`                                   | Episode step cap during training (4800 s of simulated time at 2.0 s per step; the route takes about 3650 s at 4 m/s).                                     |
+| `simulation_speed`                 | `10.0`                                   | UE5 speed multiplier (overridden by the active speed profile). At most 10 with sim-time stepping, see [Speed Profiles](#52-speed-profiles).               |
 | `use_pause_stepping`               | `true`                                   | Deterministic pause-step mode. Recommended for all non-debug runs.                                                                                        |
 | `use_sim_time_stepping`            | `true`                                   | Advance each RL step by a fixed simulated time via `simContinueForTime()`. Requires `use_pause_stepping`.                                                 |
-| `sim_time_per_action`              | `0.05`                                   | Simulated seconds per RL action when `use_sim_time_stepping` is active.                                                                                   |
+| `sim_time_per_action`              | `2.0`                                    | Simulated seconds per RL action when `use_sim_time_stepping` is active.                                                                                   |
 | `frames_per_step`                  | `8`                                      | UE5 physics frames per RL step when using frame stepping (not sim-time stepping).                                                                         |
-| `time_step`                        | `0.05`                                   | Nominal RL step duration (overwritten by `sim_time_per_action` when both pause flags are active).                                                         |
-| `physics_update_timeout`           | `1.2`                                    | Watchdog timeout (s) waiting for frame/sim-time step completion.                                                                                          |
+| `time_step`                        | `2.0`                                    | Nominal RL step duration (overwritten by `sim_time_per_action` when both pause flags are active).                                                         |
+| `physics_update_timeout`           | `1.2`                                    | Watchdog timeout (s) waiting for step completion. For a sim-time step it counts on top of the real time the step takes.                                   |
 | `state_poll_interval`              | `0.003`                                  | Polling cadence (s) waiting for UE5 to re-pause after a step.                                                                                             |
 | `normalize_reward`                 | `true`                                   | Scale shaped reward into `[-1, 1]` before PPO consumes it.                                                                                                |
 | `reward_normalization_scale`       | `5.0`                                    | Absolute scale used for reward clipping.                                                                                                                  |
@@ -367,7 +375,7 @@ The file has four top-level sections:
 | `capture_live_start_pose`          | `true`                                   | After startup reload settles, adopt the live spawn pose as the reset anchor.                                                                              |
 | `no_rendering_mode`                | `true`                                   | Disable UE5 scene rendering during training (keeps physics active, reduces GPU load).                                                                     |
 | `draw_calibration_reference`       | `false`                                  | Draw calibration ridges, route line, and markers during training.                                                                                         |
-| `episode_log_path`                 | `"logs/airsim_training_episode_log.csv"` | CSV path for per-step AirSim training telemetry. Empty string disables.                                                                                   |
+| `episode_log_path`                 | `"logs/airsim_training_episode_log.csv"` | CSV path for the training telemetry: every 5th step and the last step of each episode. Empty string disables.                                             |
 | `progress_log_interval_steps`      | `100`                                    | Print a training heartbeat every N AirSim steps. `0` disables.                                                                                            |
 | `log_pause_watchdog_warnings`      | `false`                                  | Print pause watchdog timeout warnings (false keeps output clean).                                                                                         |
 | `control_interface`                | `"car_physics"`                          | UE5 control interface. Keep `"car_physics"` for the current ship setup.                                                                                   |
@@ -376,8 +384,11 @@ The file has four top-level sections:
 | `steering_dynamics_enabled`        | `true`                                   | Apply vessel-like steering dynamics before controls are sent to UE5.                                                                                      |
 | `steering_smoothing_alpha`         | `0.65`                                   | Low-pass blend factor for steering dynamics. Higher = tracks policy faster.                                                                               |
 | `max_steering_rate_per_second`     | `3.2`                                    | Maximum steering change per simulated second in normalized `[-1, 1]` space.                                                                               |
-| `guidance_residual_steering_scale` | `0.50`                                   | Guidance residual steering blend scale. Only applies when `guidance_assist_enabled = true`.                                                               |
-| `guidance_residual_throttle_scale` | `0.60`                                   | Guidance residual throttle blend scale. Only applies when `guidance_assist_enabled = true`.                                                               |
+| `target_speed_ms`                  | `4.0`                                    | Speed (m/s) at which the reward is highest. UE5 limits the ship to 5.6 m/s.                                                                               |
+| `max_throttle`                     | `0.1`                                    | UE5 throttle (0 to 1) of the policy's highest throttle action. About 0.03 holds 4 m/s.                                                                    |
+| `max_start_speed_ms`               | `4.5`                                    | Each training episode starts at a random speed (m/s) between 0 and this.                                                                                  |
+| `guidance_residual_steering_scale` | `0.45`                                   | Guidance residual steering blend scale. Only applies when `guidance_assist_enabled = true`.                                                               |
+| `guidance_residual_throttle_scale` | `0.55`                                   | Guidance residual throttle blend scale. Only applies when `guidance_assist_enabled = true`.                                                               |
 | `latency_warning_threshold`        | _(not set)_                              | Optional float (seconds). If a UE5 step round-trip exceeds this value, a latency warning is logged. Absent by default — add the key to enable.            |
 | `curriculum_enabled`               | `false`                                  | Activate checkpoint-based episode start randomization. See [Curriculum Learning](#53-curriculum-learning).                                                |
 | `curriculum_window_size`           | `8`                                      | Initial number of checkpoints in the start window.                                                                                                        |
@@ -457,9 +468,19 @@ python -m fw.main
 
 AirSim training behavior is controlled by the `training` section of `runtime_settings.json`. The default settings use the `safe` speed profile, pause stepping with sim-time stepping, reward normalization, and no curriculum or transfer learning.
 
-Training stops when the number of PPO policy updates reaches `training.max_policy_updates` (default: `400`).
+Training stops when the number of PPO policy updates reaches `training.max_policy_updates` (default: `400`), or after the first update past `training.max_training_hours` (default: `14`).
 
-Training telemetry is written per-step to `logs/airsim_training_episode_log.csv` (path configurable via `training.episode_log_path`).
+Policies are saved in `src/models/`:
+
+| File                            | Saved                                                                      |
+|---------------------------------|----------------------------------------------------------------------------|
+| `AirSimEnv_PPO_policy.zip`      | At the end of a completed training                                         |
+| `Best_AirSimEnv_PPO_policy.zip` | From the 21st update on, at each new highest mean total reward per episode |
+| `ppo_checkpoint_<n>.zip`        | Every `training.checkpoint_every_updates` updates                          |
+| `ppo_interrupt_<n>.zip`         | After Ctrl+C                                                               |
+| `ppo_crash_<n>.zip`             | When the training ends with an error, such as a lost UE5 connection        |
+
+Training telemetry is written (every 5th step and the last step of each episode) to `logs/airsim_training_episode_log.csv` (path configurable via `training.episode_log_path`).
 
 The vessel speed profile is loaded from `config.py` (`profile` key, e.g. `"default_profile"`) and threaded through to `SinglePPOAgent`. The profile must be registered in `ProfileRegistry`.
 
@@ -500,11 +521,13 @@ This setup is documented as a manual operating-procedure step. It is not enforce
 
 | Profile  | Sim speed    | Pause stepping | Sim-time stepping | sim_time_per_action | frames_per_step | Recommended use                                 |
 |----------|--------------|----------------|-------------------|---------------------|-----------------|-------------------------------------------------|
-| `safe`   | 20×          | yes            | yes               | 0.05 s              | 8               | New training (default)                          |
-| `fast`   | 40×          | yes            | yes               | 0.10 s              | 10              | Faster iteration                                |
-| `turbo`  | 80×          | yes            | yes               | 0.10 s              | 12              | Maximum throughput                              |
+| `safe`   | 10×          | yes            | yes               | 2.0 s               | 8               | Training (default)                              |
 | `normal` | 1×           | no             | no                | —                   | 1               | Debug / real-time                               |
 | `custom` | configurable | configurable   | configurable      | configurable        | configurable    | Manual override (uses explicit training values) |
+
+An unknown profile name is refused. A named profile overrides the timing keys above; a warning is logged when one of them has another value in the JSON.
+
+`safe` runs at 10× because UE5 times the steps with its own clock, which is stuck above about 10.2×.
 
 When `use_pause_stepping = true` and `use_sim_time_stepping = true`, the effective `time_step` is set to `sim_time_per_action` at runtime regardless of the `time_step` JSON value.
 
@@ -520,22 +543,7 @@ Set in `runtime_settings.json`:
 
 Curriculum learning is activated by setting `training.curriculum_enabled = true` in `runtime_settings.json`.
 
-Two complementary mechanisms are available:
-
-**Soft offtrack-limit decay** (always active regardless of `curriculum_enabled`): the off-track termination threshold starts permissive and tightens over early episodes, easing initial exploration.
-
-The decay constants are:
-
-| Constant                         | Value   | Description                                            |
-|----------------------------------|---------|--------------------------------------------------------|
-| `_SOFT_OFFTRACK_CTE_LIMIT_M`     | `90 m`  | Starting (permissive) cross-track limit                |
-| `_HARD_OFFTRACK_CTE_LIMIT_M`     | `150 m` | Maximum (fully lax) limit at episode 0                 |
-| `_OFFTRACK_LIMIT_DECAY_EPISODES` | `450`   | Episodes over which the limit decays from hard to soft |
-| `_EARLY_FAILURE_GRACE_STEPS`     | `4`     | Steps at episode start exempt from offtrack detection  |
-
-The effective limit starts at `_HARD_OFFTRACK_CTE_LIMIT_M` and decays toward `_SOFT_OFFTRACK_CTE_LIMIT_M` over the first 450 episodes. Episode starts are also exempt from offtrack checking for the first 4 steps to allow the pose to settle.
-
-**Checkpoint-based window/frontier curriculum** (activated by `curriculum_enabled = true`): episode start positions are drawn from a sliding window of checkpoints. After a configurable number of consecutive clean successes, the frontier advances and the window expands, progressively exposing the full route.
+Episode start positions are drawn from a sliding window of checkpoints. After a configurable number of consecutive clean successes, the frontier advances and the window expands, progressively exposing the full route.
 
 #### Success Criterion
 
@@ -841,7 +849,7 @@ This plot is saved headlessly (Matplotlib `Agg` backend) and requires no display
 
 ### 5.6 AirSim Training Safeguards
 
-`SinglePPOAgent` (`src/fw/policies/single_ppo_agent.py`) applies three AirSim-specific safeguards during `learn()`:
+`SinglePPOAgent` (`src/fw/policies/single_ppo_agent.py`) applies these AirSim-specific safeguards during `learn()`:
 
 #### 1. Untrainable Episode Filtering
 
@@ -849,7 +857,7 @@ Episodes with fewer than `MINIMUM_TRAINABLE_TRAJECTORY_LENGTH = 2` steps are dis
 
 #### 2. Best Policy Save Threshold
 
-The best policy (by mean reward) is only saved after `MINIMUM_ITERATIONS_FOR_BEST_SAVE = 20` iterations. This prevents saving a policy that happened to score well on a warm-up batch before the agent has had meaningful training.
+The best policy (highest mean total reward of the episodes of one update, saved before that update changes it) is only saved after `MINIMUM_ITERATIONS_FOR_BEST_SAVE = 20` iterations. This prevents saving a policy that happened to score well on a warm-up batch before the agent has had meaningful training.
 
 #### 3. Consecutive Untrainable Batch Abort
 
@@ -868,7 +876,11 @@ _interrupt_checkpoint = f"ppo_interrupt_{max(last_completed_iteration, 0)}"
 self.save_policy(_interrupt_checkpoint)
 ```
 
-The checkpoint is written to `{model_dir}/ppo_interrupt_{N}.zip` where `N` is the index of the last completed PPO iteration (0 if interrupted before iteration 1 completes). No final metrics CSV or plots are written on interrupt — only the raw policy weights are preserved. Training sessions where this happens have `interrupted: true` in `metadata.json`.
+The checkpoint is written to `{model_dir}/ppo_interrupt_{N}.zip` where `N` is the index of the last completed PPO iteration (0 if interrupted before iteration 1 completes). `training_metrics.csv` in `models/` is not written on interrupt. Training sessions where this happens have `interrupted: true` in `metadata.json`.
+
+#### 5. Periodic and Crash Checkpoints
+
+The policy is saved every `training.checkpoint_every_updates` updates. If the training ends with an error, the latest policy is saved as `ppo_crash_{N}.zip`: under its own name, because the policy itself may be the cause. `python -m airsim.train.train_airsim` then exits with code 1.
 
 ### 5.7 StrictSuccessStoppingCallback
 
@@ -1262,26 +1274,26 @@ File: `src/airsim/environments/airsim_env.py`
 
 **Observation space — `ppo_route_relative_car` (18-dimensional, vehicle-fixed frame):**
 
-| Index | Field                        | Description                                                                          |
-|-------|------------------------------|--------------------------------------------------------------------------------------|
-| 0     | `current_checkpoint_forward` | Forward distance to current checkpoint (log-scaled to `[-1, 1]`)                     |
-| 1     | `current_checkpoint_lateral` | Lateral offset to current checkpoint (log-scaled to `[-1, 1]`)                       |
-| 2     | `next_checkpoint_forward`    | Forward distance to next checkpoint (log-scaled to `[-1, 1]`)                        |
-| 3     | `next_checkpoint_lateral`    | Lateral offset to next checkpoint (log-scaled to `[-1, 1]`)                          |
-| 4     | `target_forward`             | Forward distance to final route target (log-scaled to `[-1, 1]`)                     |
-| 5     | `target_lateral`             | Lateral offset to final target (log-scaled to `[-1, 1]`)                             |
-| 6     | `heading_error_cos`          | Cosine of heading alignment error                                                    |
-| 7     | `heading_error_sin`          | Sine of heading alignment error                                                      |
-| 8     | `cross_track_error`          | Signed lateral deviation from route, clipped to `[-1, 1]` relative to offtrack limit |
-| 9     | `cross_track_error_delta`    | Rate of change of cross-track error, scaled by `_CROSS_TRACK_DELTA_SCALE_M = 20.0`   |
-| 10    | `forward_speed`              | Surge velocity normalized by `_SPEED_SCALE_MPS = 15.0`                               |
-| 11    | `yaw_rate`                   | Angular velocity normalized by `_YAW_RATE_SCALE_RADPS = 45°/s`                       |
-| 12    | `executed_action_steering`   | Last applied steering command                                                        |
-| 13    | `executed_action_throttle`   | Last applied throttle command                                                        |
-| 14    | `route_progress_ratio`       | Fraction of total route completed                                                    |
-| 15    | `checkpoint_progress_ratio`  | Progress within current checkpoint window                                            |
-| 16    | `previous_action_steering`   | Prior steering action (one-step history)                                             |
-| 17    | `los_heading_error`          | Line-of-sight heading error to next waypoint                                         |
+| Index | Field                        | Description                                                                                |
+|-------|------------------------------|--------------------------------------------------------------------------------------------|
+| 0     | `current_checkpoint_forward` | Forward distance to current checkpoint (log-scaled to `[-1, 1]`)                           |
+| 1     | `current_checkpoint_lateral` | Lateral offset to current checkpoint (log-scaled to `[-1, 1]`)                             |
+| 2     | `next_checkpoint_forward`    | Forward distance to next checkpoint (log-scaled to `[-1, 1]`)                              |
+| 3     | `next_checkpoint_lateral`    | Lateral offset to next checkpoint (log-scaled to `[-1, 1]`)                                |
+| 4     | `target_forward`             | Forward distance to final route target (log-scaled to `[-1, 1]`)                           |
+| 5     | `target_lateral`             | Lateral offset to final target (log-scaled to `[-1, 1]`)                                   |
+| 6     | `heading_error_cos`          | Cosine of heading alignment error                                                          |
+| 7     | `heading_error_sin`          | Sine of heading alignment error                                                            |
+| 8     | `cross_track_error`          | Signed lateral deviation from route / 150 m (`_CROSS_TRACK_LIMIT_M`), clipped to `[-1, 1]` |
+| 9     | `cross_track_error_delta`    | Rate of change of cross-track error, scaled by `_CROSS_TRACK_DELTA_SCALE_M = 20.0`         |
+| 10    | `forward_speed`              | Speed / (2 × `target_speed_ms`), clipped to `[0, 1]`                                       |
+| 11    | `yaw_rate`                   | Angular velocity normalized by `_YAW_RATE_SCALE_RADPS = 2°/s`                              |
+| 12    | `executed_action_steering`   | Last applied steering command                                                              |
+| 13    | `executed_action_throttle`   | Last applied throttle command                                                              |
+| 14    | `route_progress_ratio`       | Fraction of total route completed                                                          |
+| 15    | `checkpoint_progress_ratio`  | Progress within current checkpoint window                                                  |
+| 16    | `previous_action_steering`   | Prior steering action (one-step history)                                                   |
+| 17    | `los_heading_error`          | Line-of-sight heading error to next waypoint                                               |
 
 Distance fields (indices 0–5) use logarithmic compression via `_log_scale_signed(value, scale)`: values near zero receive finer resolution; the input magnitude equal to `scale` maps to exactly ±1; and the input equal to `0.3 × scale` maps to approximately ±0.5, giving the policy more precision when close to a checkpoint.
 
@@ -1304,20 +1316,22 @@ This prevents the agent from earning checkpoint rewards by drifting through a ch
 
 **Per-step dense reward formula (`calculate_reward()`):**
 
-| Component           | Formula                                                 | Typical range    |
-|---------------------|---------------------------------------------------------|------------------|
-| Baseline            | `+0.30`                                                 | constant         |
-| Track reward        | `+0.75 × exp(−CTE / 45.0)`                              | `[0, 0.75]`      |
-| Progress reward     | `+0.70 × clip(Δprogress / 20.0, −0.25, 1.0)`            | `[−0.175, 0.70]` |
-| Checkpoint bonus    | `+0.90 × clip(checkpoint_reward, 0, 1)`                 | `[0, 0.90]`      |
-| Heading×speed bonus | `+0.35 × cos(heading_error) × (speed / 15.0)`           | `[0, 0.35]`      |
-| Precision bonus     | `+0.35 × cos(heading_error)` when `CTE < 8 m`, else `0` | `[0, 0.35]`      |
-| CTE penalty         | `−0.25 × (CTE / offtrack_limit)`                        | `[−0.375, 0]`    |
-| CTE growth penalty  | `−0.20 × max(0, CTE_ratio − prev_CTE_ratio)`            | `[−0.30, 0]`     |
-| Heading penalty     | `−0.20 × (heading_error / π)`                           | `[−0.20, 0]`     |
-| Steering magnitude  | `−0.04 × steering`                                      | `[−0.04, 0]`     |
-| Steering rate       | `−0.06 × Δsteering`                                     | `[−0.12, 0]`     |
-| Yaw rate penalty    | `−0.05 × clip(yaw_rate / 45°/s, 0, 1)`                  | `[−0.05, 0]`     |
+| Component           | Formula                                                                               | Typical range    |
+|---------------------|---------------------------------------------------------------------------------------|------------------|
+| Progress reward     | `+0.70 × p`, with `p = clip(new metres / (target_speed × step duration), −0.25, 1.0)` | `[−0.175, 0.70]` |
+| Baseline            | `+0.30 × max(p, 0)`                                                                   | `[0, 0.30]`      |
+| Track reward        | `+0.75 × max(p, 0) × exp(−CTE / 45.0)`                                                | `[0, 0.75]`      |
+| Heading×speed bonus | `+0.70 × max(p, 0) × cos(heading_error) × speed_match`                                | `[0, 0.70]`      |
+| Precision bonus     | `+0.35 × max(p, 0) × cos(heading_error)` when `CTE < 8 m`, else `0`                   | `[0, 0.35]`      |
+| Checkpoint bonus    | `+0.90 × clip(checkpoint_reward, 0, 1)`                                               | `[0, 0.90]`      |
+| CTE penalty         | `−0.25 × (CTE / 90 m)`                                                                | `[−0.375, 0]`    |
+| CTE growth penalty  | `−0.20 × max(0, CTE_ratio − prev_CTE_ratio)`                                          | `[−0.30, 0]`     |
+| Heading penalty     | `−0.20 × (heading_error / π)`                                                         | `[−0.20, 0]`     |
+| Steering magnitude  | `−0.04 × steering`                                                                    | `[−0.04, 0]`     |
+| Steering rate       | `−0.06 × Δsteering`                                                                   | `[−0.12, 0]`     |
+| Yaw rate penalty    | `−0.05 × clip(yaw_rate / 2°/s, 0, 1)`                                                 | `[−0.05, 0]`     |
+
+`speed_match` is 1 at the target speed and 0 at rest and from twice the target speed. Only metres not sailed before in the episode count as new, so waiting or circling earns nothing.
 
 **Terminal event bonuses/penalties (added on top of dense reward):**
 
@@ -1330,18 +1344,11 @@ This prevents the agent from earning checkpoint rewards by drifting through a ch
 | Collision read failed                                            | `raw_reward = min(raw_reward, -0.5)`                                                    | —             |
 | Pause timeout truncation                                         | `+(-2.5)`                                                                               | —             |
 
-**Normalization:** when `normalize_reward = true`, `raw_reward` is divided by `reward_normalization_scale` (default `5.0`) and clipped to `[-1, 1]`.
+**Normalization:** when `normalize_reward = true`, `raw_reward` is divided by `reward_normalization_scale` (default `5.0`) and clipped to `[-1, 1]`. The success bonus is scaled separately and added after the clipping, so the last step can score up to 2.
 
 **Off-track termination:**
 
-The effective CTE limit decays from the hard limit to the soft limit over the first 450 episodes:
-
-| Constant                         | Value                                      |
-|----------------------------------|--------------------------------------------|
-| `_HARD_OFFTRACK_CTE_LIMIT_M`     | `150 m` (permissive, episode 0)            |
-| `_SOFT_OFFTRACK_CTE_LIMIT_M`     | `90 m` (final limit after decay)           |
-| `_OFFTRACK_LIMIT_DECAY_EPISODES` | `450` episodes                             |
-| `_EARLY_FAILURE_GRACE_STEPS`     | first `4` steps exempt from offtrack check |
+An episode ends when the ship is more than 90 m from the route (`_OFFTRACK_CTE_LIMIT_M`), except in its first 4 steps (`_EARLY_FAILURE_GRACE_STEPS`).
 
 **Curriculum success criterion (internal logic):**
 
@@ -1399,7 +1406,7 @@ There are three distinct export systems, each serving a different runtime path.
 
 **Training — `logs/airsim_training_episode_log.csv`**
 
-Written per environment step during training via `AirSimEnv` internal logging. Path is set by `training.episode_log_path`. Columns include checkpoint progress, speed, CTE, reward, and episode outcome. This is the file read by `analyze_training_log()` at startup.
+Written every 5th step and at the last step of each episode during training via `AirSimEnv` internal logging. Path is set by `training.episode_log_path`. Columns include checkpoint progress, speed, CTE, reward, and episode outcome. This is the file read by `analyze_training_log()` at startup.
 
 **Training — `logs/airsim_training_sessions/<session>/`**
 
@@ -1435,7 +1442,7 @@ Both inference and visualization runners create a timestamped session folder via
 
 ## 10. Testing
 
-Tests are located in `tests/airsim/` and related framework tests in `tests/fw/`. All 204 automated tests are designed to run without a live UE5 connection using mocks and deterministic stubs. Six additional manual system tests require an active UE5 session, plus three reference visualization/inference sessions and three trained-model exercise runs (normal PPO, transfer learning, curriculum learning). The most recent regression test (`test_actor_log_std_is_not_transferred`, sprint 11-12 final) anchors the exploration-preserving design of the transfer learning pipeline.
+Tests are located in `tests/airsim/` and related framework tests in `tests/fw/`. All over 1200 automated tests are designed to run without a live UE5 connection using mocks and deterministic stubs. Six additional manual system tests require an active UE5 session, plus three reference visualization/inference sessions and three trained-model exercise runs (normal PPO, transfer learning, curriculum learning). The most recent regression test (`test_actor_log_std_is_not_transferred`, sprint 11-12 final) anchors the exploration-preserving design of the transfer learning pipeline.
 
 ### Running Tests
 

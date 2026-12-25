@@ -205,6 +205,7 @@ def get_default_runtime_settings() -> Dict[str, Any]:
             "speed_profile": "custom",
             "max_steps": 2400,
             "steps_per_update": 2048,
+            "checkpoint_every_updates": 5,
             "max_training_hours": 14.0,
             "simulation_speed": DEFAULT_AIRSIM_SIMULATION_SPEED,
             "draw_calibration_reference": False,
@@ -251,27 +252,24 @@ def merge_runtime_settings(override: Dict[str, Any] | None) -> Dict[str, Any]:
 
 def get_runtime_settings() -> Dict[str, Any]:
     """
-    Load runtime settings from JSON and merge them with defaults.
+    Load runtime settings from JSON and merge them with defaults (the defaults alone
+    if the file does not exist).
 
     Returns:
         Dict[str, Any]: Runtime-settings dictionary ready for consumers.
+
+    Raises:
+        ValueError: If the file is not valid JSON.
     """
 
-    defaults = get_default_runtime_settings()
-
     if not _RUNTIME_SETTINGS_PATH.exists():
-        return defaults
+        return get_default_runtime_settings()
 
     try:
         with open(_RUNTIME_SETTINGS_PATH, "r", encoding="utf-8") as fh:
             loaded = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning(
-            "Could not load runtime settings from '%s'; using built-in defaults. %s",
-            _RUNTIME_SETTINGS_PATH,
-            exc,
-        )
-        return defaults
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"'{_RUNTIME_SETTINGS_PATH}' is not valid JSON: {exc}") from exc
     return merge_runtime_settings(loaded)
 
 

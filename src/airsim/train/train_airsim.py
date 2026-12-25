@@ -20,7 +20,7 @@ from pathlib import Path
 from fw.common.tools.config_utils import get_validated_bool
 from fw.common.tools.logging_utils import create_logfile_handler
 from fw.common.airsim.classes.asyncio_win995_filter import AsyncioWin995Filter
-from airsim.config.airsim_config import get_runtime_settings, merge_runtime_settings
+from airsim.config.airsim_config import get_default_runtime_settings, get_runtime_settings, merge_runtime_settings
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +134,20 @@ def _resolve_effective_training_settings(
     return runtime, airsim_cfg, effective_training_cfg
 
 
+def _warn_ignored_timing_settings(training_cfg: dict[str, Any]) -> None:
+    """
+    Warn about timing settings that differ from the active speed_profile, which overrides them.
+    """
+
+    profile_name = str(training_cfg.get("speed_profile", "custom")).strip().lower()
+    defaults = get_default_runtime_settings()["training"]
+    for key, value in TRAINING_SPEED_PROFILES.get(profile_name, {}).items():
+        configured = training_cfg.get(key, value)
+        if configured != value and configured != defaults.get(key):
+            logger.warning("training.%s = %s is ignored: speed_profile '%s' sets it to %s. "
+                           "Use speed_profile 'custom' to set it yourself.", key, configured, profile_name, value)
+
+
 def policy_env_settings(runtime_settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     The training settings a trained AirSimEnv policy depends on (step duration,
@@ -163,7 +177,8 @@ def _build_training_env_config(runtime_settings: dict[str, Any] | None = None) -
     """
 
     repo_root = Path(__file__).resolve().parents[2]
-    _, airsim_cfg, training_cfg = _resolve_effective_training_settings(runtime_settings)
+    runtime, airsim_cfg, training_cfg = _resolve_effective_training_settings(runtime_settings)
+    _warn_ignored_timing_settings(runtime.get("training", {}))
 
     episode_log_path = _resolve_repo_relative_path(
         str(training_cfg.get("episode_log_path", "logs/airsim_training_episode_log.csv")),
@@ -420,9 +435,16 @@ def run_training(runtime_settings: dict[str, Any] | None = None):
     runtime = merge_runtime_settings(
         runtime_settings if runtime_settings is not None else get_runtime_settings()
     )
-    # Applies to AirSimEnv only; a value in config.py takes precedence.
-    AIRSIM_HYPERPARAMETER_OVERRIDES[PPO_POLICY_NAME].setdefault(
-        "steps_per_update", int(runtime.get("training", {}).get("steps_per_update", 0)) or None)
+    training_cfg = runtime.get("training", {})
+    checkpoint_every_updates = int(training_cfg.get("checkpoint_every_updates", 5))
+    if checkpoint_every_updates < 1:
+        raise ValueError(f"training.checkpoint_every_updates must be at least 1, got {checkpoint_every_updates}.")
+    # Apply to AirSimEnv only; a value in config.py takes precedence.
+    overrides = AIRSIM_HYPERPARAMETER_OVERRIDES[PPO_POLICY_NAME]
+    overrides.setdefault("steps_per_update", int(training_cfg.get("steps_per_update", 0)) or None)
+    overrides.setdefault("eval_frequency", checkpoint_every_updates)
+    # Best_ = highest total reward per episode. The mean per step favours no distance sailed.
+    overrides.setdefault("episode_return_metric", True)
     tl_cfg = dict(runtime.get("transfer_learning", {}))
     if get_validated_bool(tl_cfg, "enabled", False):
         try:
@@ -452,6 +474,14 @@ def run_training(runtime_settings: dict[str, Any] | None = None):
             env.gym_env.close()
         except Exception:
             pass
+
+
+def exit_code(metrics: dict[str, Any]) -> int:
+    """
+    1 if a training in the metrics of run_training() failed, else 0.
+    """
+
+    return int(any(result.get("status") == "failure" for result in metrics.values()))
 
 
 def run_visualization(runtime_settings: dict[str, Any] | None = None, verbose: bool = False) -> None:
@@ -522,5 +552,6 @@ if __name__ == "__main__":
     if action == "train":
         metrics = run_training()
         logger.info("Training metrics: %s", metrics)
+        raise SystemExit(exit_code(metrics))
     else:
         run_visualization(verbose=verbose)

@@ -71,20 +71,13 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
 
     from airsim.config.airsim_config import (
         DEFAULT_THROTTLE_VISUAL_GAIN,
-        get_default_runtime_settings,
         get_runtime_settings,
-        merge_runtime_settings,
     )
     from fw.common.tools.config_utils import get_validated_bool
     from fw.common.tools.path_utils import resolve_path_relative_to_src
     from airsim.train.train_airsim import _resolve_effective_training_settings
 
-    runtime_settings = get_default_runtime_settings()
-
-    try:
-        runtime_settings = merge_runtime_settings(get_runtime_settings())
-    except Exception as exc:
-        logger.warning("Could not load runtime settings (%s). Using built-in defaults.", exc)
+    runtime_settings = get_runtime_settings()
 
     visualization_cfg = runtime_settings.get("visualization", {}) if isinstance(runtime_settings, dict) else {}
     airsim_runtime_cfg = runtime_settings.get("airsim", {}) if isinstance(runtime_settings, dict) else {}

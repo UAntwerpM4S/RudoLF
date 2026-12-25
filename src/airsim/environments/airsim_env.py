@@ -109,14 +109,11 @@ _CHECKPOINT_PASS_MAX_HEADING_RAD = math.radians(75.0)
 _SUCCESS_MAX_CROSS_TRACK_M = 60.0
 _SUCCESS_MAX_HEADING_RAD = math.radians(45.0)
 _STRICT_CTE_LIMIT_M = 10.0
-_HARD_OFFTRACK_CTE_LIMIT_M = 150.0
-_SOFT_OFFTRACK_CTE_LIMIT_M = 90.0
-_OFFTRACK_LIMIT_DECAY_EPISODES = 450
-_OFFTRACK_NEXT_CHECKPOINT_FACTOR = 1.6
+# Ends the episode. In UE5 the ship hits something from about 100 m right of the route in the dock.
+_OFFTRACK_CTE_LIMIT_M = 90.0
 _STRICT_TRACK_DECAY_M = 45.0
 _PRECISION_BONUS_THRESHOLD_M = 8.0
 _PRECISION_BONUS = 0.35
-_MIN_ADAPTIVE_OFFTRACK_M = 90.0
 _TARGET_SPEED_REWARD_WEIGHT = 0.70
 _STRICT_SUCCESS_BONUS = 5.0
 _STRICT_FAILURE_REWARD = -1.0
@@ -782,6 +779,7 @@ class AirSimEnv(BaseEnv):
             "airsim_y": float(airsim_y),
             "airsim_z": float(airsim_z),
             "airsim_yaw_deg": float(math.degrees(airsim_yaw)),
+            "requested_start_speed": start_speed,
             "outcome": "reset",
         }
         if self._log_next_reset_event:
@@ -899,7 +897,6 @@ class AirSimEnv(BaseEnv):
         )
 
         if success:
-            raw_reward += _SUCCESS_REWARD
             all_checkpoints_passed = True
         if collision:
             raw_reward += _COLLISION_PENALTY
@@ -914,6 +911,10 @@ class AirSimEnv(BaseEnv):
             raw_reward += _TIMEOUT_PENALTY
 
         reward = self._normalize_reward(raw_reward)
+        if success:
+            # Added after the clipping of the step's own reward, which would cut off most of it.
+            raw_reward += _SUCCESS_REWARD
+            reward += self._normalize_reward(_SUCCESS_REWARD)
 
         self._episode_reward_sum += reward
         self._episode_reward_steps += 1
@@ -1326,6 +1327,12 @@ class AirSimEnv(BaseEnv):
             self.bridge.set_controls(build_car_controls(self.bridge.airsim, steering=0.0, throttle=throttle))
             self._advance_simulation()
             elapsed_s += self.mdp_step_seconds
+        else:
+            logger.warning("AirSimEnv: the ship was not steady at its start speed after %.0f simulated s "
+                           "(speed %.2f m/s, requested %s, yaw rate %.2f deg/s); the episode starts as it is.",
+                           elapsed_s, self.ship_surge_speed,
+                           "none" if start_speed is None else f"{start_speed:.2f} m/s",
+                           math.degrees(self.ship_yaw_rate))
         return elapsed_s > 0.0
 
     def _set_pause_mode(self, is_paused: bool) -> None:
@@ -1917,50 +1924,6 @@ class AirSimEnv(BaseEnv):
             or self._route_progress_m >= self.route_length_m - self.checkpoints[-1]["radius"]
         )
 
-    def _distance_to_next_checkpoint(self) -> float:
-        """
-        Return Euclidean distance to the next active checkpoint.
-        """
-
-        next_idx = min(self.checkpoint_index + 1, len(self.checkpoints) - 1)
-        next_pos = self.checkpoints[next_idx]["pos"]
-        return float(np.linalg.norm(next_pos - self.ship_pos))
-
-    def _effective_offtrack_limit_m(self) -> float:
-        """
-        Return the active off-track threshold for the current episode step.
-
-        The larger of (a) a limit annealed from hard to soft over early episodes
-        and (b) 1.6x the distance to the next checkpoint (so wide turns are not
-        cut off), clipped to [soft, hard].
-        """
-
-        anneal_ratio = float(
-            np.clip(
-                (self._episode_index - 1) / max(_OFFTRACK_LIMIT_DECAY_EPISODES, 1),
-                0.0,
-                1.0,
-            )
-        )
-        scheduled_limit = float(
-            _HARD_OFFTRACK_CTE_LIMIT_M
-            - (_HARD_OFFTRACK_CTE_LIMIT_M - _SOFT_OFFTRACK_CTE_LIMIT_M) * anneal_ratio
-        )
-        checkpoint_aware_limit = float(
-            np.clip(
-                _OFFTRACK_NEXT_CHECKPOINT_FACTOR * self._distance_to_next_checkpoint(),
-                _MIN_ADAPTIVE_OFFTRACK_M,
-                _HARD_OFFTRACK_CTE_LIMIT_M,
-            )
-        )
-        return float(
-            np.clip(
-                max(scheduled_limit, checkpoint_aware_limit),
-                _SOFT_OFFTRACK_CTE_LIMIT_M,
-                _HARD_OFFTRACK_CTE_LIMIT_M,
-            )
-        )
-
     def _detect_collision(self) -> bool | None:
         """
         Return whether AirSim reported a collision this step.
@@ -2002,9 +1965,8 @@ class AirSimEnv(BaseEnv):
 
         current_cte = abs(float(current_state.get("cross_track_error", 0.0)))
         previous_cte = abs(float(previous_state.get("cross_track_error", current_cte)))
-        effective_limit = self._effective_offtrack_limit_m()
         enforce_offtrack = self.step_count > _EARLY_FAILURE_GRACE_STEPS
-        offtrack = bool(enforce_offtrack and current_cte > effective_limit)
+        offtrack = bool(enforce_offtrack and current_cte > _OFFTRACK_CTE_LIMIT_M)
 
         current_progress = float(current_state.get("route_progress_m", 0.0))
         previous_progress = float(previous_state.get("route_progress_m", current_progress))
@@ -2027,9 +1989,9 @@ class AirSimEnv(BaseEnv):
         heading_alignment = max(0.0, math.cos(self.heading_error))
         # 1 at the target speed, 0 at rest and from twice the target speed.
         speed_match = max(0.0, 1.0 - abs(self.ship_speed - self.target_speed_ms) / self.target_speed_ms)
-        cte_ratio = float(np.clip(current_cte / max(effective_limit, 1e-6), 0.0, 1.5))
+        cte_ratio = float(np.clip(current_cte / _OFFTRACK_CTE_LIMIT_M, 0.0, 1.5))
         previous_cte_ratio = float(
-            np.clip(previous_cte / max(effective_limit, 1e-6), 0.0, 1.5)
+            np.clip(previous_cte / _OFFTRACK_CTE_LIMIT_M, 0.0, 1.5)
         )
         cte_growth = max(0.0, cte_ratio - previous_cte_ratio)
 
@@ -2292,10 +2254,9 @@ class AirSimEnv(BaseEnv):
             "cross_track_error": float(self.cross_error),
             "cross_track_error_delta": float(self.cross_track_error_delta),
             "strict_cte_limit_m": float(_STRICT_CTE_LIMIT_M),
-            "hard_offtrack_cte_limit_m": float(_HARD_OFFTRACK_CTE_LIMIT_M),
-            "effective_offtrack_limit_m": float(self._effective_offtrack_limit_m()),
+            "offtrack_cte_limit_m": _OFFTRACK_CTE_LIMIT_M,
             "strict_cte_violation": bool(abs(self.cross_error) > _STRICT_CTE_LIMIT_M),
-            "hard_offtrack_violation": bool(abs(self.cross_error) > _HARD_OFFTRACK_CTE_LIMIT_M),
+            "offtrack_violation": bool(abs(self.cross_error) > _OFFTRACK_CTE_LIMIT_M),
             "episode_max_abs_cross_track_error": float(self._episode_max_abs_cross_track_error),
             "all_checkpoints_passed": bool(all_checkpoints_passed),
             "heading_error": float(self.heading_error),

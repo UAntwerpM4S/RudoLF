@@ -878,36 +878,37 @@ def test_reward_penalizes_wide_fast_checkpoint_farming(monkeypatch):
     env.close()
 
 
-def test_offtrack_limit_anneals_towards_stricter_tracking(monkeypatch):
+def _place(env, x: float, y: float, yaw: float = 0.0) -> None:
     """
-    The off-track threshold should tighten over episodes near checkpoints.
+    Put the fake ship somewhere; the next step moves it on from there.
+    """
+
+    env.bridge.x, env.bridge.y, env.bridge.yaw = x, y, yaw
+    env.bridge.pose_x, env.bridge.pose_y = x, y
+
+
+@pytest.mark.parametrize("side", (1.0, -1.0))
+@pytest.mark.parametrize("episode", (1, 2000))
+@pytest.mark.parametrize("x", (10.0, 200.0, 300.0))
+def test_the_episode_ends_90_m_off_the_route(monkeypatch, side, episode, x):
+    """
+    On both sides, in every episode and at any distance to the next checkpoint.
     """
 
     _patch_env_dependencies(monkeypatch)
-    from airsim.environments.airsim_env import AirSimEnv
-
-    env = AirSimEnv(
-        ship_pos=[0.0, 0.0],
-        target_pos=[500.0, 0.0],
-        use_pause_stepping=True,
-        use_sim_time_stepping=True,
-    )
+    env = _stepping_env(normalize_reward=True)
     env.reset()
-    env.checkpoint_index = len(env.checkpoints) - 2
-    env.ship_pos = env.checkpoints[-1]["pos"].copy()
-    env.ship_pos[0] -= 5.0
-
-    env._episode_index = 1
-    early_limit = env._effective_offtrack_limit_m()
-
-    env._episode_index = 2000
-    late_limit = env._effective_offtrack_limit_m()
-
-    assert early_limit > late_limit
-    assert early_limit == pytest.approx(150.0)
-    assert late_limit == pytest.approx(90.0)
-
-    env.close()
+    env._episode_index = episode
+    env.step_count = 20
+    monkeypatch.setattr(env.bridge, "continue_for_time", lambda seconds: setattr(
+        env.bridge, "timestamp", env.bridge.timestamp + int(seconds * 1e9)))
+    _place(env, x, side * 88.0)
+    _, _, terminated, truncated, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert not terminated and not truncated
+    _place(env, x, side * 92.0)
+    _, reward, terminated, truncated, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert terminated and not truncated
+    assert info["outcome"] == "offtrack" and reward <= -0.8
 
 
 def test_calculate_reward_offtrack_penalty_is_shaped(monkeypatch):
@@ -1338,7 +1339,7 @@ def test_arriving_pays_more_than_waiting_or_circling_before_the_target(monkeypat
 
     def _return(distance: float, speed: float, turn_back_m: float = 0.0) -> float:
         """
-        Discounted return over 2000 steps, including the arrival (clipped to 1).
+        Discounted return over 2000 steps, including the arrival.
         """
 
         env._best_route_progress_m = progress = 1000.0
@@ -1353,7 +1354,7 @@ def test_arriving_pays_more_than_waiting_or_circling_before_the_target(monkeypat
             env._best_route_progress_m = max(env._best_route_progress_m, new)
             progress = new
             if progress >= 1000.0 + distance:
-                return _discounted([*rewards, env._normalize_reward(reward + 5.0)])
+                return _discounted([*rewards, env._normalize_reward(reward) + env._normalize_reward(5.0)])
             rewards.append(env._normalize_reward(reward))
         return _discounted(rewards)
 
@@ -1467,3 +1468,148 @@ def test_shipped_settings_can_run_on_the_measured_ue5():
     assert 0.05 <= training["max_throttle"] <= 0.3
     assert 0 < training["max_training_hours"] <= 15
     assert training["steps_per_update"] >= 1024
+
+
+def test_arrival_adds_its_full_bonus_to_the_reward_of_the_step(monkeypatch):
+    """
+    The bonus of 5 (1.0 after scaling) is not clipped away.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(normalize_reward=True, max_throttle=1.0)
+    env.reset()
+    dense = []
+    calculate = env.calculate_reward
+
+    def _calculate(**kwargs):
+        """
+        Keep the reward before the bonus.
+        """
+
+        result = calculate(**kwargs)
+        dense.append(result[0])
+        return result
+
+    monkeypatch.setattr(env, "calculate_reward", _calculate)
+    for _ in range(10):
+        _, reward, terminated, _, info = env.step(np.array([0.0, 1.0], dtype=np.float32))
+        if terminated:
+            break
+    assert info["outcome"] == "success"
+    assert reward == pytest.approx(env._normalize_reward(dense[-1]) + 1.0)
+
+
+def test_the_track_penalties_scale_with_the_offtrack_limit(monkeypatch):
+    """
+    Lying still 45 m off the route costs 0.25 x 45 / 90, moving away to there also 0.20 x 45 / 90.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    env.heading_error = 0.0
+    on, off = ({"cross_track_error": cte, "route_progress_m": 0.0} for cte in (0.0, 45.0))
+    still = env.calculate_reward(on, on)[0]
+    assert env.calculate_reward(off, off)[0] - still == pytest.approx(-0.125)
+    assert env.calculate_reward(off, on)[0] - still == pytest.approx(-0.225)
+
+
+def test_checkpoints_pay(monkeypatch):
+    """
+    The same step scores higher when it passes a checkpoint.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    states = {"cross_track_error": 0.0, "route_progress_m": 8.0}, {"cross_track_error": 0.0, "route_progress_m": 0.0}
+    assert env.calculate_reward(*states, checkpoint_reward=1.0)[0] > env.calculate_reward(*states)[0] + 0.5
+
+
+def test_metres_already_sailed_do_not_count_again(monkeypatch):
+    """
+    step() remembers the furthest point of the episode.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0)
+    env.reset()
+    monkeypatch.setattr(env.bridge, "continue_for_time", lambda seconds: setattr(
+        env.bridge, "timestamp", env.bridge.timestamp + int(seconds * 1e9)))
+    rewards = []
+    for x in (30.0, 38.0, 30.0, 38.0, 46.0):
+        _place(env, x, 0.0)
+        rewards.append(env.step(np.array([0.0, 0.0], dtype=np.float32))[1])
+    assert rewards[1] > 0.1 and rewards[4] > 0.1
+    assert rewards[3] < 0.01
+
+
+def test_the_step_limit_truncates(monkeypatch):
+    """
+    PPO bootstraps the value after a truncation, not after a termination.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(max_steps=2)
+    env.reset()
+    for expected in (False, True):
+        _, _, terminated, truncated, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+        assert not terminated and truncated is expected
+        assert not info["terminations"] and info["truncations"] is expected     # what PPO reads
+
+
+def test_observed_turn_and_guidance_point_the_right_way(monkeypatch):
+    """
+    The yaw rate has the sign of the heading change, and beside the route the
+    line-of-sight error points back to it.
+    """
+
+    from airsim.environments.airsim_env import _OBSERVATION_FIELDS_BY_PROFILE
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(target_speed_ms=4.0)
+    env.reset()
+    fields = list(_OBSERVATION_FIELDS_BY_PROFILE[env.observation_profile])
+
+    def _observe(**state) -> dict:
+        """
+        Observation for the given bridge state.
+        """
+
+        for name, value in state.items():
+            setattr(env.bridge, name, value)
+        env._refresh_state_from_bridge(track_sync=False)
+        return dict(zip(fields, env._build_observation()))
+
+    before = (_observe(yaw=0.0), env.ship_heading)[1]
+    turning = _observe(yaw=0.02, ang_vel_z=np.radians(1.0), speed=4.0)
+    assert np.sign(turning["yaw_rate"]) == np.sign(env.ship_heading - before) != 0.0
+    assert abs(turning["yaw_rate"]) == pytest.approx(0.5)     # of 2 deg/s
+    assert turning["forward_speed"] == pytest.approx(0.5)             # of twice the target speed
+    for y in (30.0, -30.0):
+        beside = _observe(x=100.0, y=y, pose_x=100.0, pose_y=y, yaw=0.0, ang_vel_z=0.0)
+        assert np.sign(beside["los_heading_error"]) == -np.sign(y)
+
+
+def test_a_start_speed_that_is_not_reached_is_reported(monkeypatch, caplog):
+    """
+    The episode starts anyway; the log and the respawn event show the requested speed.
+    """
+
+    import airsim.environments.airsim_env as module
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0)
+    env.reset()
+    env.step(np.array([0.0, 0.0], dtype=np.float32))
+    state = _sailing_bridge(env, monkeypatch)
+    monkeypatch.setattr(module, "_MAX_START_SPEED_TIME_S", 4.0)
+    monkeypatch.setattr(env, "_rng", SimpleNamespace(uniform=lambda low, high: 1.0))
+    state["u"] = 5.0
+    env.drain_run_events()
+    env.mark_explicit_reset_context(True)
+    with caplog.at_level("WARNING"):
+        env.reset()
+    assert "requested 1.00 m/s" in caplog.text
+    respawn = [event for event in env.drain_run_events() if event["event_type"] == "respawn"][-1]
+    assert respawn["requested_start_speed"] == 1.0
