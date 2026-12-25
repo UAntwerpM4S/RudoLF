@@ -631,6 +631,8 @@ class SinglePPOAgent(BasePPOAgent):
 
         project_src_dir = Path(__file__).resolve().parents[2]
         is_airsim_env = self._is_airsim_env()
+        # Saved with the policy, so that inference runs with the settings of this training.
+        self.policy.env_settings = getattr(self.env, "policy_settings", None) if is_airsim_env else None
 
         training_session = (
             AirSimTrainingSession(

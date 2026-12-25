@@ -431,6 +431,7 @@ def test_step_reaches_target_and_terminates(monkeypatch):
     from airsim.environments.airsim_env import AirSimEnv
 
     env = AirSimEnv(
+        max_throttle=1.0,
         ship_pos=[0.0, 0.0],
         target_pos=[500.0, 0.0],
         use_pause_stepping=True,
@@ -760,6 +761,7 @@ def test_training_run_events_include_checkpoint_and_episode_end(monkeypatch):
     from airsim.environments.airsim_env import AirSimEnv
 
     env = AirSimEnv(
+        max_throttle=1.0,
         ship_pos=[0.0, 0.0],
         target_pos=[500.0, 0.0],
         use_pause_stepping=True,
@@ -797,6 +799,7 @@ def test_bridge_reset_mode_invokes_bridge_reset(monkeypatch):
     )
 
     env.reset()
+    env.step(np.array([0.0, 0.0], dtype=np.float32))
     env.reset()
 
     assert env.bridge.reset_calls == 2
@@ -936,7 +939,7 @@ def test_calculate_reward_offtrack_penalty_is_shaped(monkeypatch):
     )
 
     assert offtrack is True
-    assert raw_reward <= -3.5
+    assert raw_reward <= -3.0
     assert -1.0 < env._normalize_reward(raw_reward) < -0.5
 
     env.close()
@@ -1014,3 +1017,453 @@ def test_training_mode_rejects_pause_frame_stepping(monkeypatch):
             use_pause_stepping=True,
             use_sim_time_stepping=False,
         )
+
+
+def _stepping_env(**kwargs):
+    """
+    Training env with timed pause stepping on the fake bridge.
+    """
+
+    from airsim.environments.airsim_env import AirSimEnv
+
+    return AirSimEnv(ship_pos=[0.0, 0.0], target_pos=[500.0, 0.0], use_pause_stepping=True,
+                     use_sim_time_stepping=True, physics_update_timeout=0.05, **kwargs)
+
+
+def test_training_refuses_a_ue5_whose_timed_steps_never_end(monkeypatch):
+    """
+    No re-pause and a stuck clock: a step has no duration, so the first reset raises.
+    """
+
+    import airsim.environments.airsim_env as module
+
+    _patch_env_dependencies(monkeypatch)
+    monkeypatch.setattr(module, "_STEPPING_CHECK_TIMEOUT_S", 0.02)
+    env = _stepping_env()
+    env.bridge.freeze_progress = True
+    env.bridge.pause_after_advance = False
+    with pytest.raises(RuntimeError, match="clock is stuck"):
+        env.reset()
+
+
+def test_step_at_rest_completes_on_the_pause_when_the_clock_is_stuck(monkeypatch):
+    """
+    UE5 pauses again but its timestamp is constant: a ship at rest is not a timeout.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.bridge.freeze_progress = True
+    env.reset()
+    _, _, _, truncated, info = env.step(np.array([0.0, -1.0], dtype=np.float32))
+    assert info["pause_timeout"] is False
+    assert not truncated
+
+
+def test_step_waits_until_ue5_pauses_again(monkeypatch):
+    """
+    A changed state alone does not end a step: UE5 may still be in the middle of it.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    answers = iter([False, False, True])
+    polls = []
+    monkeypatch.setattr(env.bridge, "is_paused", lambda: polls.append(1) or next(answers))
+    env.step(np.array([0.0, 1.0], dtype=np.float32))
+    assert len(polls) == 3
+
+
+def test_training_writes_the_episode_log(monkeypatch, tmp_path):
+    """
+    episode_log_path holds each episode's last step, readable by analyze_training_log;
+    outside training nothing is written.
+    """
+
+    from airsim.train.training_log_analysis import analyze_training_log
+
+    _patch_env_dependencies(monkeypatch)
+    path = tmp_path / "logs" / "episodes.csv"
+    env = _stepping_env(episode_log_path=str(path), max_steps=2)
+    for _ in range(2):
+        env.reset()
+        while not any(env.step(np.array([0.0, -0.9], dtype=np.float32))[2:4]):
+            pass
+    env.close()
+    summary = analyze_training_log(path)
+    assert (summary.episode_count, summary.total_rows) == (2, 2)
+
+    other = tmp_path / "other.csv"
+    env = _stepping_env(episode_log_path=str(other), max_steps=1, training_mode=False)
+    env.reset()
+    env.step(np.array([0.0, 1.0], dtype=np.float32))
+    env.close()
+    assert not other.exists()
+
+
+def _run_with_a_real_time_clock(env, monkeypatch, pauses_again: bool = True) -> dict[str, float]:
+    """
+    Give the env's fake bridge a clock that runs in (fake) real time x simulation speed.
+    Returns the mutable state: "wall" and "ue5" time [s].
+    """
+
+    import airsim.environments.airsim_env as module
+
+    state = {"wall": 0.0, "ue5": 0.0, "end": float("inf")}
+    bridge = env.bridge
+
+    def _sleep(seconds: float) -> None:
+        """
+        Advance real time, and UE5's unless it is paused.
+        """
+
+        state["wall"] += seconds
+        if not bridge.paused:
+            state["ue5"] += seconds * env.simulation_speed
+            if pauses_again and state["ue5"] >= state["end"]:
+                bridge.paused = True
+        bridge.timestamp = int(state["ue5"] * 1e9)
+
+    def _continue_for_time(seconds: float) -> None:
+        """
+        Run on until the requested duration has passed.
+        """
+
+        state["end"] = state["ue5"] + seconds
+        bridge.paused = False
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(perf_counter=lambda: state["wall"], sleep=_sleep))
+    monkeypatch.setattr(bridge, "continue_for_time", _continue_for_time)
+    return state
+
+
+@pytest.mark.parametrize("speed", [1.0, 1.5, 10.0])
+def test_a_timed_step_lasts_its_full_duration_at_every_speed(monkeypatch, speed):
+    """
+    2.0 s steps also last 2.0 s when that takes longer than physics_update_timeout.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0, simulation_speed=speed)
+    state = _run_with_a_real_time_clock(env, monkeypatch)
+    env.reset()
+    before = state["ue5"]
+    _, _, _, _, info = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert state["ue5"] - before == pytest.approx(2.0, abs=0.01 * speed)
+    assert info["pause_timeout"] is False
+
+
+def test_a_ue5_that_never_pauses_is_refused_and_reported(monkeypatch, caplog):
+    """
+    If UE5 runs on although its clock runs, the first reset raises; a later step that
+    does not end in time is reported.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0, simulation_speed=10.0)
+    _run_with_a_real_time_clock(env, monkeypatch, pauses_again=False)
+    with pytest.raises(RuntimeError, match="did not pause again"):
+        env.reset()
+    env._stepping_checked = True
+    env.reset()
+    env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert "duration is not exact" in caplog.text
+
+
+def test_policy_file_holds_the_settings_it_was_trained_with(monkeypatch, tmp_path):
+    """
+    The env offers the settings inference needs, and they survive saving and loading;
+    a file without them loads with None.
+    """
+
+    from fw.policies.ppo_policy import PPOPolicy
+    from airsim.train.train_airsim import policy_env_settings
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=0.7, steering_smoothing_alpha=0.2)
+    assert set(env.policy_settings) == set(policy_env_settings({}))
+    policy = PPOPolicy(4, 2)
+    policy.save(str(tmp_path / "old"))
+    policy.env_settings = env.policy_settings
+    policy.save(str(tmp_path / "new"))
+    assert PPOPolicy.load(str(tmp_path / "old")).env_settings is None
+    loaded = PPOPolicy.load(str(tmp_path / "new")).env_settings
+    assert (loaded["time_step"], loaded["steering_smoothing_alpha"]) == (0.7, 0.2)
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_offtrack_rate_counts_both_sides(tmp_path, side):
+    """
+    The cross-track error in the log is signed.
+    """
+
+    from airsim.train.training_log_analysis import analyze_training_log
+
+    path = tmp_path / "log.csv"
+    path.write_text(f"episode,step,checkpoint_index,cross_track_error,speed\n1,1,0,{100 * side},5.0\n",
+                    encoding="utf-8")
+    assert analyze_training_log(path).high_speed_offtrack_ratio == 1.0
+
+
+def _sailing_bridge(env, monkeypatch) -> dict:
+    """
+    Let the env's fake bridge sail as the measured UE5 ship: it keeps its velocity in the
+    world frame over a teleport, sideways drift and turns die out in a few seconds, and it
+    slows down only by drag. Returns its state (surge, sway [m/s], yaw rate [rad/s]).
+    """
+
+    bridge, state = env.bridge, {"u": 0.0, "v": 0.0, "r": 0.0, "time": 0.0, "poses": []}
+    set_pose, get_state = bridge.set_pose, bridge.get_state
+
+    def _advance(seconds: float) -> None:
+        """
+        Integrate one step.
+        """
+
+        controls = bridge.current_controls
+        for _ in range(int(round(seconds / 0.1))):
+            state["u"] += 0.1 * (2.5 * controls.throttle - 0.0185 * state["u"])
+            state["v"] -= 0.1 * state["v"] / 5.0
+            state["r"] += 0.1 * (0.03 * controls.steering - state["r"]) / 5.0
+        state["time"] += seconds
+        bridge.timestamp += int(seconds * 1e9)
+        bridge.paused = True
+
+    def _set_pose(x, y, z, yaw, **kwargs) -> None:
+        """
+        Turn the ship under its velocity.
+        """
+
+        turn = yaw - bridge.yaw
+        u, v = state["u"], state["v"]
+        state["u"], state["v"] = u * np.cos(turn) + v * np.sin(turn), v * np.cos(turn) - u * np.sin(turn)
+        state["poses"].append(state["time"])
+        set_pose(x, y, z, yaw, **kwargs)
+
+    def _get_state() -> dict:
+        """
+        Telemetry with the velocity in the world frame.
+        """
+
+        c, s = np.cos(bridge.yaw), np.sin(bridge.yaw)
+        return {**get_state(), "speed": state["u"], "ang_vel_z": state["r"],
+                "vel_x": state["u"] * c - state["v"] * s, "vel_y": state["u"] * s + state["v"] * c}
+
+    monkeypatch.setattr(bridge, "continue_for_time", _advance)
+    monkeypatch.setattr(bridge, "set_pose", _set_pose)
+    monkeypatch.setattr(bridge, "get_state", _get_state)
+    return state
+
+
+def test_episodes_start_straight_with_a_random_speed(monkeypatch):
+    """
+    Whatever the heading, speed and turn at the end of an episode, the next one starts
+    without turn or sideways drift, at a speed spread over 0 to max_start_speed_ms, and
+    at the start pose.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0, max_start_speed_ms=4.5)
+    env.reset(seed=3)
+    state, speeds = _sailing_bridge(env, monkeypatch), []
+    start = env.bridge.x, env.bridge.y
+    for end_heading in np.linspace(-3.0, 3.0, 25):
+        env.step(np.array([0.0, 0.0], dtype=np.float32))
+        env.bridge.yaw, state["u"], state["v"], state["r"] = float(end_heading), 4.0, 0.0, 0.02
+        env.reset()
+        assert abs(state["v"]) < 0.15 and abs(np.degrees(state["r"])) < 0.15
+        assert (env.bridge.x, env.bridge.y) == start
+        assert state["poses"][-1] == state["time"]       # put back after sailing
+        speeds.append(state["u"])
+    assert min(speeds) < 1.0 and max(speeds) > 3.5 and max(speeds) <= 4.8
+    assert min(speeds) > -0.35     # not astern
+
+
+def test_outside_training_the_start_speed_is_left_alone(monkeypatch):
+    """
+    Inference only straightens the ship, for at most 20 s.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0, training_mode=False)
+    env.reset()
+    state = _sailing_bridge(env, monkeypatch)
+    state["u"], state["r"] = 4.0, 0.02
+    env.reset()
+    assert 0.0 < state["time"] <= 20.0
+    assert state["u"] > 2.5 and abs(np.degrees(state["r"])) < 0.15
+
+
+def test_a_second_reset_without_a_step_does_nothing(monkeypatch):
+    """
+    The VecEnv and the PPO rollout both reset between two episodes.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+    env.step(np.array([0.0, 1.0], dtype=np.float32))
+    first, _ = env.reset()
+    state = _sailing_bridge(env, monkeypatch)
+    episode = env._episode_index
+    env.drain_run_events()
+    env.mark_explicit_reset_context(True)
+    second, _ = env.reset()
+    assert np.array_equal(first, second)
+    assert state["time"] == 0.0 and not state["poses"] and env._episode_index == episode
+    assert [event["event_type"] for event in env.drain_run_events()] == ["respawn"]
+    env.step(np.array([0.0, 1.0], dtype=np.float32))
+    env.reset()
+    assert env._episode_index == episode + 1 and state["poses"]
+
+
+def _discounted(rewards: list[float]) -> float:
+    """
+    Discounted return with the training's gamma.
+    """
+
+    return float(sum(reward * 0.99 ** k for k, reward in enumerate(rewards)))
+
+
+def test_arriving_pays_more_than_waiting_or_circling_before_the_target(monkeypatch):
+    """
+    From any distance, sailing on to the target scores higher than lying still for the
+    rest of the episode, slowing down, or sailing back and forth over the same water.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0, normalize_reward=True)
+    env.reset()
+
+    def _return(distance: float, speed: float, turn_back_m: float = 0.0) -> float:
+        """
+        Discounted return over 2000 steps, including the arrival (clipped to 1).
+        """
+
+        env._best_route_progress_m = progress = 1000.0
+        direction, rewards = 1.0, []
+        for _ in range(2000):
+            if turn_back_m and not 1000.0 <= progress + 2.0 * direction * speed <= 1000.0 + turn_back_m:
+                direction = -direction
+            env.ship_speed, env.heading_error = speed, 0.0 if direction > 0 else np.pi
+            new = progress + 2.0 * direction * speed
+            reward = env.calculate_reward({"cross_track_error": 0.0, "route_progress_m": new},
+                                          {"cross_track_error": 0.0, "route_progress_m": progress})[0]
+            env._best_route_progress_m = max(env._best_route_progress_m, new)
+            progress = new
+            if progress >= 1000.0 + distance:
+                return _discounted([*rewards, env._normalize_reward(reward + 5.0)])
+            rewards.append(env._normalize_reward(reward))
+        return _discounted(rewards)
+
+    for distance in (50.0, 300.0, 900.0, 5000.0):
+        arrive = _return(distance, 4.0)
+        assert arrive > _return(distance, 0.0) + 0.5
+        assert arrive > _return(distance, 2.0)
+        assert arrive > _return(1e9, 4.0, turn_back_m=min(distance, 300.0) - 10.0)
+    assert abs(_return(1e9, 0.0)) < 1e-6
+
+
+def test_the_reward_is_highest_at_the_target_speed(monkeypatch):
+    """
+    On the route, sailing faster or slower than the target speed scores lower, also
+    with the progress made at that speed.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(sim_time_per_action=2.0, target_speed_ms=4.0)
+    env.reset()
+    env.heading_error = 0.0
+
+    def _reward(speed: float) -> float:
+        """
+        Reward of a step at a constant speed.
+        """
+
+        env.ship_speed = speed
+        return env.calculate_reward({"cross_track_error": 0.0, "route_progress_m": 2.0 * speed},
+                                    {"cross_track_error": 0.0, "route_progress_m": 0.0})[0]
+
+    rewards = {speed: _reward(speed) for speed in (0.0, 2.0, 3.5, 4.0, 4.5, 5.6)}
+    assert max(rewards, key=rewards.get) == 4.0
+    # Reaching checkpoints sooner (0.9 per 80 m) does not make up for sailing too fast.
+    assert rewards[4.0] + 0.9 * 8.0 / 80.0 > rewards[5.6] + 0.9 * 11.2 / 80.0 + 0.1
+
+
+def test_the_policy_throttle_covers_the_range_ue5_responds_to(monkeypatch):
+    """
+    The highest throttle action is max_throttle in UE5, the lowest none.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env(max_throttle=0.1)
+    env.reset()
+    for action, throttle in ((-1.0, 0.0), (0.0, 0.05), (1.0, 0.1)):
+        env.step(np.array([0.0, action], dtype=np.float32))
+        assert env.bridge.current_controls.throttle == pytest.approx(throttle)
+    with pytest.raises(ValueError, match="max_throttle"):
+        _stepping_env(max_throttle=0.0)
+
+
+def test_a_collision_while_coasting_does_not_end_the_next_episode(monkeypatch):
+    """
+    UE5 reports a collision until it is read once.
+    """
+
+    _patch_env_dependencies(monkeypatch)
+    env = _stepping_env()
+    env.reset()
+
+    def _read_and_clear():
+        """
+        As simGetCollisionInfo.
+        """
+
+        collided, env.bridge.collision = env.bridge.collision, False
+        return SimpleNamespace(has_collided=collided)
+
+    monkeypatch.setattr(env.bridge, "get_collision_info", _read_and_clear)
+    env.step(np.array([0.0, 0.0], dtype=np.float32))
+    env.bridge.collision = True
+    env.reset()
+    _, _, terminated, _, _ = env.step(np.array([0.0, 0.0], dtype=np.float32))
+    assert not terminated
+
+
+def test_training_settings_reach_the_env_that_is_trained(monkeypatch):
+    """
+    Settings that differ from the defaults survive runtime settings, factory and the
+    deep copy that the VecEnv trains; none is silently replaced by a default.
+    """
+
+    import copy
+    from fw.configuration import env_factory
+    from airsim.train.train_airsim import _build_training_env_config, policy_env_settings
+
+    _patch_env_dependencies(monkeypatch)
+    monkeypatch.setattr(env_factory, "AirSimEnv", __import__("airsim.environments.airsim_env", fromlist=["x"]).AirSimEnv)
+    runtime = {"training": {"speed_profile": "custom", "use_pause_stepping": True, "use_sim_time_stepping": True,
+                            "sim_time_per_action": 1.5, "simulation_speed": 5.0, "target_speed_ms": 3.0,
+                            "max_throttle": 0.2, "max_start_speed_ms": 2.0, "steering_smoothing_alpha": 0.3,
+                            "max_steering_rate_per_second": 0.4, "steering_dynamics_enabled": False}}
+    env = copy.deepcopy(env_factory.AirSimEnvironment("AirSimEnv", _build_training_env_config(runtime)).env)
+    assert (env.simulation_speed, env.max_start_speed_ms) == (5.0, 2.0)
+    assert (env.target_speed_ms, env.max_throttle, env.mdp_step_seconds) == (3.0, 0.2, 1.5)
+    assert env.policy_settings == policy_env_settings(runtime)
+
+
+def test_shipped_settings_can_run_on_the_measured_ue5():
+    """
+    runtime_settings.json: training below UE5's clock limit, in its useful throttle
+    range, with a time limit.
+    """
+
+    from airsim.communication.airsim_bridge import max_ue5_clock_speed
+    from airsim.config.airsim_config import get_runtime_settings
+
+    training = get_runtime_settings()["training"]
+    assert training["simulation_speed"] < max_ue5_clock_speed()
+    assert 0.05 <= training["max_throttle"] <= 0.3
+    assert 0 < training["max_training_hours"] <= 15
+    assert training["steps_per_update"] >= 1024

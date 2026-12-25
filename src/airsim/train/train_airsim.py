@@ -25,6 +25,7 @@ from airsim.config.airsim_config import get_runtime_settings, merge_runtime_sett
 logger = logging.getLogger(__name__)
 
 
+# Timed steps need UE5's clock, which is stuck above about 10x: see max_ue5_clock_speed().
 TRAINING_SPEED_PROFILES = {
     "normal": {
         "simulation_speed": 1.0,
@@ -35,34 +36,14 @@ TRAINING_SPEED_PROFILES = {
         "state_poll_interval": 0.01,
     },
     "safe": {
-        "simulation_speed": 20.0,
+        "simulation_speed": 10.0,
         "use_pause_stepping": True,
         "use_sim_time_stepping": True,
-        "sim_time_per_action": 0.05,
+        "sim_time_per_action": 2.0,  # as PySimEnv
         "frames_per_step": 8,
-        "time_step": 0.05,
+        "time_step": 2.0,
         "physics_update_timeout": 1.2,
         "state_poll_interval": 0.003,
-    },
-    "fast": {
-        "simulation_speed": 40.0,
-        "use_pause_stepping": True,
-        "use_sim_time_stepping": True,
-        "sim_time_per_action": 0.1,
-        "frames_per_step": 10,
-        "time_step": 0.1,
-        "physics_update_timeout": 1.0,
-        "state_poll_interval": 0.003,
-    },
-    "turbo": {
-        "simulation_speed": 80.0,
-        "use_pause_stepping": True,
-        "use_sim_time_stepping": True,
-        "sim_time_per_action": 0.1,
-        "frames_per_step": 12,
-        "time_step": 0.1,
-        "physics_update_timeout": 1.2,
-        "state_poll_interval": 0.002,
     },
 }
 
@@ -136,6 +117,9 @@ def _resolve_effective_training_settings(
     effective_training_cfg = dict(training_cfg)
     if profile_name in TRAINING_SPEED_PROFILES:
         effective_training_cfg.update(TRAINING_SPEED_PROFILES[profile_name])
+    elif profile_name != "custom":
+        raise ValueError(f"Unknown training.speed_profile '{profile_name}' in runtime_settings.json; "
+                         f"use one of {[*TRAINING_SPEED_PROFILES, 'custom']}.")
 
     if get_validated_bool(effective_training_cfg, "use_pause_stepping", False) and get_validated_bool(
         effective_training_cfg, "use_sim_time_stepping", False
@@ -148,6 +132,28 @@ def _resolve_effective_training_settings(
         )
 
     return runtime, airsim_cfg, effective_training_cfg
+
+
+def policy_env_settings(runtime_settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """
+    The training settings a trained AirSimEnv policy depends on (step duration,
+    steering dynamics, target speed, throttle range, guidance and observation), for running it outside training.
+    """
+
+    _, _, training_cfg = _resolve_effective_training_settings(runtime_settings)
+    return {
+        "time_step": float(training_cfg.get("time_step", 0.1)),
+        "steering_dynamics_enabled": get_validated_bool(training_cfg, "steering_dynamics_enabled", True),
+        "steering_smoothing_alpha": float(training_cfg.get("steering_smoothing_alpha", 0.65)),
+        "max_steering_rate_per_second": float(training_cfg.get("max_steering_rate_per_second", 3.2)),
+        "target_speed_ms": float(training_cfg.get("target_speed_ms", 4.0)),
+        "max_throttle": float(training_cfg.get("max_throttle", 0.1)),
+        "guidance_assist_enabled": get_validated_bool(training_cfg, "guidance_assist_enabled", False),
+        "guidance_residual_steering_scale": float(training_cfg.get("guidance_residual_steering_scale", 0.45)),
+        "guidance_residual_throttle_scale": float(training_cfg.get("guidance_residual_throttle_scale", 0.55)),
+        "control_interface": str(training_cfg.get("control_interface", "car_physics")),
+        "observation_profile": str(training_cfg.get("observation_profile", "ppo_route_relative_car")),
+    }
 
 
 def _build_training_env_config(runtime_settings: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -237,10 +243,10 @@ def _build_training_env_config(runtime_settings: dict[str, Any] | None = None) -
                 training_cfg, "guidance_assist_enabled", False
             ),
             "guidance_residual_steering_scale": float(
-                training_cfg.get("guidance_residual_steering_scale", 0.50)
+                training_cfg.get("guidance_residual_steering_scale", 0.45)
             ),
             "guidance_residual_throttle_scale": float(
-                training_cfg.get("guidance_residual_throttle_scale", 0.60)
+                training_cfg.get("guidance_residual_throttle_scale", 0.55)
             ),
             "steering_dynamics_enabled": get_validated_bool(
                 training_cfg, "steering_dynamics_enabled", True
@@ -251,6 +257,9 @@ def _build_training_env_config(runtime_settings: dict[str, Any] | None = None) -
             "max_steering_rate_per_second": float(
                 training_cfg.get("max_steering_rate_per_second", 3.2)
             ),
+            "target_speed_ms": float(training_cfg.get("target_speed_ms", 4.0)),
+            "max_throttle": float(training_cfg.get("max_throttle", 0.1)),
+            "max_start_speed_ms": float(training_cfg.get("max_start_speed_ms", 4.5)),
             "control_interface": str(
                 training_cfg.get("control_interface", "car_physics")
             ),
@@ -272,7 +281,8 @@ def _build_training_stop_condition(
     runtime_settings: dict[str, Any] | None = None,
 ):
     """
-    Stop condition: max_policy_updates policy updates (default 1500).
+    Stop condition: max_policy_updates policy updates (default 1500), or sooner after
+    max_training_hours (0 or absent: no time limit).
     """
 
     _, _, training_cfg = _resolve_effective_training_settings(runtime_settings)
@@ -283,31 +293,8 @@ def _build_training_stop_condition(
     return StopCondition(
         stop_criterion=Criterion.NBR_POLICY_UPDATES,
         max_time_steps=max_policy_updates,
+        max_hours=float(training_cfg.get("max_training_hours", 0.0)) or None,
     )
-
-
-def _build_visualize_env_config(runtime_settings: dict[str, Any] | None = None) -> dict[str, Any]:
-    """
-    Build the AirSim visualization config from runtime settings.
-    """
-
-    runtime = merge_runtime_settings(
-        runtime_settings if runtime_settings is not None else get_runtime_settings()
-    )
-    visualization_cfg = dict(runtime.get("visualization", {}))
-    airsim_cfg = dict(runtime.get("airsim", {}))
-    return {
-        **airsim_cfg,
-        "training_mode": False,
-        "use_pause_stepping": False,
-        "draw_calibration_reference": get_validated_bool(
-            visualization_cfg, "draw_calibration_reference", True
-        ),
-        "simulation_speed": 1.0,
-        "max_steps": int(visualization_cfg.get("max_steps", 14000)),
-        "load_world_on_start": True,
-        "capture_live_start_pose": False,
-    }
 
 
 def _run_training_with_transfer(
@@ -403,7 +390,7 @@ def run_training(runtime_settings: dict[str, Any] | None = None):
     from fw.scheduling.trainer import Trainer
     from fw.configuration.profile_applier import apply_profile
     from fw.configuration.config_profile import ProfileRegistry
-    from fw.configuration.config import PPO_POLICY_NAME, get_config_parameters
+    from fw.configuration.config import AIRSIM_HYPERPARAMETER_OVERRIDES, PPO_POLICY_NAME, get_config_parameters
     from fw.configuration.env_factory import airsim_env_name, get as get_environment
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -433,6 +420,9 @@ def run_training(runtime_settings: dict[str, Any] | None = None):
     runtime = merge_runtime_settings(
         runtime_settings if runtime_settings is not None else get_runtime_settings()
     )
+    # Applies to AirSimEnv only; a value in config.py takes precedence.
+    AIRSIM_HYPERPARAMETER_OVERRIDES[PPO_POLICY_NAME].setdefault(
+        "steps_per_update", int(runtime.get("training", {}).get("steps_per_update", 0)) or None)
     tl_cfg = dict(runtime.get("transfer_learning", {}))
     if get_validated_bool(tl_cfg, "enabled", False):
         try:
@@ -464,44 +454,33 @@ def run_training(runtime_settings: dict[str, Any] | None = None):
             pass
 
 
-def run_visualization(runtime_settings: dict[str, Any] | None = None):
+def run_visualization(runtime_settings: dict[str, Any] | None = None, verbose: bool = False) -> None:
     """
-    Run AirSim visualization from runtime settings and return the Trainer.
+    Run the trained AirSimEnv policy (visualization.inference_model_path) live in UE5.
     """
 
-    from fw.scheduling.trainer import Trainer
-    from fw.configuration.profile_applier import apply_profile
-    from fw.configuration.config_profile import ProfileRegistry
-    from fw.configuration.config import PPO_POLICY_NAME, get_config_parameters
-    from fw.configuration.env_factory import airsim_env_name, get as get_environment
+    from airsim.inference.run_inference import run_inference
+    from fw.common.tools.path_utils import resolve_path_relative_to_src
 
-    env_config = _build_visualize_env_config(runtime_settings)
-    env = get_environment(airsim_env_name, configuration=env_config)
-    envs = [env]
-
-    fw_config = get_config_parameters()
-    profile_name = fw_config.get("profile", "default_airsim_profile")
-    profile = ProfileRegistry.get(profile_name)
-    profile.validate()
-
-    # Same as run_training and main_with_airsim.py
-    apply_profile(profile, env=env.gym_env)
-
-    trainer = Trainer(PPO_POLICY_NAME, envs, profile, "SimpleScheduler")
-
-    print("\n" + "=" * 60)
-    print("  VISUALIZING TRAINED POLICY IN AIRSIM")
-    print("=" * 60)
-    print("  Source: airsim/config/runtime_settings.json\n")
-
-    try:
-        trainer.visualize(envs)
-        return trainer
-    finally:
-        try:
-            env.gym_env.close()
-        except Exception:
-            pass
+    runtime = merge_runtime_settings(
+        runtime_settings if runtime_settings is not None else get_runtime_settings()
+    )
+    visualization_cfg = dict(runtime.get("visualization", {}))
+    airsim_cfg = dict(runtime.get("airsim", {}))
+    model_path = str(visualization_cfg.get("inference_model_path", "models/AirSimEnv_PPO_policy.zip"))
+    run_inference(
+        model_path=str(resolve_path_relative_to_src(model_path, Path(__file__).resolve().parents[2])),
+        ip=str(airsim_cfg.get("ip", "")),
+        port=int(airsim_cfg.get("port", 41451)),
+        # An episode is not longer than in training.
+        max_steps=min(int(visualization_cfg.get("max_steps", 14000)),
+                      int(runtime.get("training", {}).get("max_steps", 14000))),
+        num_episodes=int(visualization_cfg.get("episodes", 1)),
+        device=str(visualization_cfg.get("device", "cpu")),
+        runtime_settings=runtime,
+        draw_calibration_reference=get_validated_bool(visualization_cfg, "draw_calibration_reference", True),
+        verbose=get_validated_bool(visualization_cfg, "verbose", verbose),
+    )
 
 
 if __name__ == "__main__":
@@ -544,4 +523,4 @@ if __name__ == "__main__":
         metrics = run_training()
         logger.info("Training metrics: %s", metrics)
     else:
-        run_visualization()
+        run_visualization(verbose=verbose)

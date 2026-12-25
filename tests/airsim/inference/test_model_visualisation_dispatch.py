@@ -134,3 +134,26 @@ def test_main_with_airsim_model_visualisation_exits_cleanly_when_ue5_is_unreacha
     captured = capsys.readouterr()
     assert "UE5-dependent AirSim visualisation was requested" in captured.out
     assert "AirSimBridge could not connect to UE5" in captured.out
+
+
+def test_visualize_without_flags_runs_the_airsim_policy(monkeypatch):
+    """
+    A visualize action from fw.main with both visualise flags off runs the trained
+    AirSimEnv policy through run_inference.
+    """
+
+    import multiprocessing
+    import airsim.config.airsim_config as airsim_config
+    import airsim.inference.run_inference as run_inference_module
+
+    called = {}
+    monkeypatch.setenv("FW_MAIN_ACTION_OVERRIDE", "visualize")
+    monkeypatch.setattr(airsim_config, "get_runtime_settings", lambda: {
+        "visualization": {"model_visualise": False, "inference_visualise": False}})
+    monkeypatch.setattr(run_inference_module, "run_inference", lambda **kwargs: called.update(kwargs))
+    monkeypatch.setattr(multiprocessing, "set_start_method", lambda *args, **kwargs: None)
+
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("fw.main_with_airsim", run_name="__main__")
+    assert exc.value.code == 0
+    assert called["model_path"].endswith("AirSimEnv_PPO_policy.zip")

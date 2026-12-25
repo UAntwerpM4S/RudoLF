@@ -663,6 +663,12 @@ class AirSimEnvironment(BaseEnvironment):
         guidance_assist_enabled = get_validated_bool(cfg, "guidance_assist_enabled", False)
         guidance_residual_steering_scale = float(cfg.get("guidance_residual_steering_scale", 0.45))
         guidance_residual_throttle_scale = float(cfg.get("guidance_residual_throttle_scale", 0.55))
+        steering_dynamics_enabled = get_validated_bool(cfg, "steering_dynamics_enabled", True)
+        steering_smoothing_alpha = float(cfg.get("steering_smoothing_alpha", 0.65))
+        max_steering_rate_per_second = float(cfg.get("max_steering_rate_per_second", 3.2))
+        target_speed_ms = float(cfg.get("target_speed_ms", 4.0))
+        max_throttle = float(cfg.get("max_throttle", 0.1))
+        max_start_speed_ms = float(cfg.get("max_start_speed_ms", 4.5))
         control_interface = str(cfg.get("control_interface", "car_physics"))
         observation_profile = str(cfg.get("observation_profile", "ppo_route_relative_car"))
 
@@ -711,6 +717,12 @@ class AirSimEnvironment(BaseEnvironment):
             guidance_assist_enabled=guidance_assist_enabled,
             guidance_residual_steering_scale=guidance_residual_steering_scale,
             guidance_residual_throttle_scale=guidance_residual_throttle_scale,
+            steering_dynamics_enabled=steering_dynamics_enabled,
+            steering_smoothing_alpha=steering_smoothing_alpha,
+            max_steering_rate_per_second=max_steering_rate_per_second,
+            target_speed_ms=target_speed_ms,
+            max_throttle=max_throttle,
+            max_start_speed_ms=max_start_speed_ms,
             control_interface=control_interface,
             observation_profile=observation_profile,
             latency_warning_threshold=(

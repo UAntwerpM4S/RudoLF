@@ -21,6 +21,7 @@ if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
 from airsim.environments.airsim_env import AirSimEnv  # noqa: E402
+from airsim.train.train_airsim import policy_env_settings  # noqa: E402
 from fw.common.airsim.tools.airsim_export import (  # noqa: E402
     AirSimSessionExporter,
     build_airsim_env_snapshot,
@@ -293,12 +294,13 @@ def run_inference(
     target_pos: Optional[List[float]] = None,
     ip: str = "",
     port: int = 41451,
-    max_steps: int = 14000,
+    max_steps: int = 2400,
     num_episodes: int = 3,
     device: str = "cpu",
     draw_calibration_reference: bool = True,
     draw_ship_trail_in_ue5: bool = True,
     verbose: bool = False,
+    runtime_settings: Optional[dict] = None,
 ) -> None:
     """
     Run live inference in UE5 using the native `AirSimEnv` loop.
@@ -317,6 +319,8 @@ def run_inference(
         draw_ship_trail_in_ue5: Whether to draw the blue ship trail in UE5
             at the end of each episode.
         verbose: Whether to emit detailed runtime logs.
+        runtime_settings: Settings for a policy file that does not hold its own; None
+            reads runtime_settings.json.
     """
 
     logger.setLevel(logging.INFO if verbose else logging.WARNING)
@@ -335,6 +339,12 @@ def run_inference(
     print(banner)
 
     policy = load_policy(str(resolved_model_path), device=device)
+    env_settings = policy_env_settings(runtime_settings)
+    if policy.env_settings is not None:
+        env_settings.update(policy.env_settings)
+    print(f"  Step   : {env_settings['time_step']:g} s per action, "
+          + ("as the policy was trained" if policy.env_settings is not None
+             else "from runtime_settings.json (this policy file does not hold its own settings)"))
     with AirSimSessionExporter(
         session_name=f"inference_{resolved_model_path.stem}",
         metadata={
@@ -352,6 +362,7 @@ def run_inference(
                 "num_episodes": num_episodes,
                 "device": device,
                 "simulation_speed": 1.0,
+                **env_settings,
                 "draw_calibration_reference": bool(draw_calibration_reference),
                 "draw_ship_trail_in_ue5": bool(draw_ship_trail_in_ue5),
                 "episode_loop": "AirSimEnv.reset -> policy -> AirSimEnv.step",
@@ -373,6 +384,7 @@ def run_inference(
             simulation_speed=1.0,
             capture_live_start_pose=True,
             csv_log_path=str(session_exporter.bridge_log_path),
+            **env_settings,
         )
         session_exporter.update_metadata(
             {

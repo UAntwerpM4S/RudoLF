@@ -101,13 +101,15 @@ def build_car_controls(
     return controls
 
 
-def map_direct_policy_action(airsim_module: Any, action: np.ndarray):
+def map_direct_policy_action(airsim_module: Any, action: np.ndarray, max_throttle: float = 1.0):
     """
     Map an action from a policy trained directly in AirSim to `CarControls`.
 
     Args:
         airsim_module: The imported `cosysairsim` module.
-        action: [steering, throttle_raw], both in [-1, 1]; throttle is rescaled to [0, 1].
+        action: [steering, throttle_raw], both in [-1, 1]; throttle is rescaled to
+            [0, max_throttle].
+        max_throttle: UE5 throttle of the highest throttle action.
 
     Returns:
         `cosysairsim.CarControls` for `bridge.set_controls()`.
@@ -121,7 +123,7 @@ def map_direct_policy_action(airsim_module: Any, action: np.ndarray):
     return build_car_controls(
         airsim_module,
         steering=float(action[0]),
-        throttle=float((action[1] + 1.0) / 2.0),
+        throttle=float((action[1] + 1.0) / 2.0) * max_throttle,
         brake=0.0,
     )
 

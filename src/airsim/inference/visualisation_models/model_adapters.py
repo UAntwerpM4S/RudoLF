@@ -24,16 +24,12 @@ from airsim.communication.control_mapping import (
 from airsim.config.airsim_config import DEFAULT_THROTTLE_VISUAL_GAIN
 from fw.common.airsim.tools.angles import interpolate_angle, wrapped_angle_delta
 from fw.common.airsim.tools.path_utils import resolve_model_path
-from fw.common.default_positions import (
-    DEFAULT_FRAMEWORK_SHIP_POS,
-    DEFAULT_FRAMEWORK_TARGET_POS,
-)
+from fw.configuration import env_factory
+from fw.configuration.config import get_config_parameters
+from fw.configuration.config_profile import ProfileRegistry, VesselProfile
+from fw.configuration.profile_applier import apply_profile
 from fw.policies.ppo_policy import PPOPolicy
-from fw.environments.fh_sim_env import FhSimEnv
-from fw.environments.py_sim_env import PySimEnv
 
-_DEFAULT_SHIP_POS = list(DEFAULT_FRAMEWORK_SHIP_POS)
-_DEFAULT_TARGET_POS = list(DEFAULT_FRAMEWORK_TARGET_POS)
 _SRC_DIR = Path(__file__).resolve().parents[3]
 _MAX_VISUAL_UPDATE_HZ = 240.0
 
@@ -362,7 +358,6 @@ def _animate_framework_state(
 
     start_x, start_y, start_yaw, start_vx, start_vy, start_yaw_rate = previous_motion_state
     target_x, target_y, target_yaw, target_vx, target_vy, target_yaw_rate = target_motion_state
-    _prefetched_pose = None
 
     def _send_pose(fraction: float) -> None:
         """
@@ -387,10 +382,11 @@ def _animate_framework_state(
                 preserve_current_z=True, preserve_roll_pitch=True,
             )
         else:
+            # Reads UE5's height, roll and pitch anew for every pose: reusing them
+            # within a segment (0.1 s at 20x) freezes the ship's motion on the water.
             bridge.set_pose(
                 ix, iy, bridge.render_z, iyaw,
                 preserve_current_z=True, preserve_roll_pitch=True,
-                _current_pose=_prefetched_pose,
             )
 
     def _send_controls(fraction: float) -> None:
@@ -439,14 +435,6 @@ def _animate_framework_state(
         _send_controls(1.0)
         return target_motion_state, target_actuator_state
 
-    if not vehicle_object_name and not use_kinematics_in_ue5 and bridge.is_connected:
-        # Optional prefetch; on failure set_pose() gets _current_pose=None.
-        # noinspection PyBroadException
-        try:
-            _prefetched_pose = bridge.get_vehicle_pose()
-        except Exception:
-            pass
-
     start_time = time.perf_counter()
     deadline = start_time + total_duration
     _last_pose_time = start_time - visual_update_interval
@@ -474,6 +462,27 @@ def _animate_framework_state(
     return target_motion_state, target_actuator_state
 
 
+def _build_configured_environment(environment_name: str, max_steps: int) -> tuple[Any, VesselProfile]:
+    """
+    Build the replay env as fw.main does: ship, dynamics, route, wind/current and
+    surrogate from config.py, with its profile applied and the env's own time step.
+
+    Built directly, not through the factory's instance cache, so max_steps and a
+    policy's yaw-rate scale do not reach an env fw.main uses.
+
+    Returns:
+        (env, profile).
+    """
+
+    config = get_config_parameters()
+    profile = ProfileRegistry.get(config.get("profile", "default_profile"))
+    env_config = env_factory.ENVIRONMENT_CONFIG_BUILDERS[environment_name](config)
+    env = env_factory.ENVIRONMENT_CLASSES[environment_name](environment_name, env_config).gym_env
+    apply_profile(profile, env=env, simulator=env.phys_sim)
+    env.max_steps = int(max_steps)
+    return env, profile
+
+
 class ModelVisualisationAdapter(ABC):
     """
     Base adapter for one model family: policy loading, environment creation and state extraction.
@@ -483,6 +492,8 @@ class ModelVisualisationAdapter(ABC):
     model_origin: str = ""
     supported_environment_names: tuple[str, ...] = ()
     filename_keywords: tuple[str, ...] = ()
+    # Profile of the last built environment (see adapt_action).
+    profile: Optional[VesselProfile] = None
 
     def matches_model_path(self, model_path: str) -> bool:
         """
@@ -550,10 +561,35 @@ class ModelVisualisationAdapter(ABC):
 
     def environment_builders(self) -> dict[str, Callable[[int], object]]:
         """
-        Return environment name to factory(max_steps).
+        Return environment name to factory(max_steps): config.py's environment, whose
+        profile is kept for adapt_action.
         """
 
-        raise NotImplementedError
+        def _builder(name: str) -> Callable[[int], object]:
+            """
+            Factory for one environment name.
+            """
+
+            def _build(max_steps: int) -> object:
+                """
+                Build the environment and keep its profile.
+                """
+
+                env, self.profile = _build_configured_environment(name, max_steps)
+                return env
+
+            return _build
+
+        return {name: _builder(name) for name in self.supported_environment_names}
+
+    def adapt_action(self, action: np.ndarray) -> np.ndarray:
+        """
+        Apply the profile's action settings (e.g. fixed thrust), as in the 2D visualization.
+        """
+
+        if self.profile is None:
+            return action
+        return apply_profile(self.profile, action=action)
 
     def extract_pose(self, env, ship_index: int = 0) -> tuple[float, float, float]:
         """
@@ -668,42 +704,16 @@ class PySimVisualisationAdapter(ModelVisualisationAdapter):
     supported_environment_names = ("PySimEnv",)
     filename_keywords = ("pysimenv", "py_sim", "framework")
 
-    def environment_builders(self) -> dict[str, Callable[[int], object]]:
-        """
-        PySimEnv factory with the default start and target positions.
-        """
-
-        return {
-            "PySimEnv": lambda max_steps: PySimEnv(
-                max_steps=max_steps,
-                start_pos=_DEFAULT_SHIP_POS,
-                target_pos=_DEFAULT_TARGET_POS,
-            ),
-        }
-
 
 class FhSimVisualisationAdapter(ModelVisualisationAdapter):
     """
-    Adapter for FhSimEnv models.
+    Adapter for FhSimEnv models (PySimEnv on an FhSimBridge).
     """
 
     family = "fhsim"
     model_origin = "fhsim"
     supported_environment_names = ("FhSimEnv",)
     filename_keywords = ("fhsimenv", "fh_sim", "fhsim")
-
-    def environment_builders(self) -> dict[str, Callable[[int], object]]:
-        """
-        FhSimEnv factory with the default start and target positions.
-        """
-
-        return {
-            "FhSimEnv": lambda max_steps: FhSimEnv(
-                max_steps=max_steps,
-                start_pos=_DEFAULT_SHIP_POS,
-                target_pos=_DEFAULT_TARGET_POS,
-            ),
-        }
 
 
 _VISUALISATION_ADAPTERS: dict[str, ModelVisualisationAdapter] = {

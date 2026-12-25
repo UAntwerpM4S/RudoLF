@@ -1,3 +1,5 @@
+import time
+
 from enum import auto, Enum
 from typing import Optional, Tuple
 
@@ -40,7 +42,8 @@ class StopCondition:
         max_time_steps: int = 2000,
         target_reward: Optional[float]=None,
         target_loss: Optional[float]=None,
-        patience: Optional[int] = None
+        patience: Optional[int] = None,
+        max_hours: Optional[float] = None,
     ):
         """
         Initialize the stop condition.
@@ -52,6 +55,8 @@ class StopCondition:
             target_loss (float, optional): Target loss threshold for stopping.
             patience (int, optional): Consecutive successful evaluations needed to
                 stop (minimum 1, default 1).
+            max_hours (float, optional): Also stop after this many hours of real time
+                since creation or reset(), checked after each policy update.
 
         Raises:
             ValueError: If a target required by the criterion is missing.
@@ -62,6 +67,8 @@ class StopCondition:
         self.max_time_steps = max_time_steps
         self.patience = max(1, patience) if patience is not None else 1
         self._counter = 0
+        self.max_hours = max_hours
+        self._start = time.monotonic()
 
         # Validate criterion-specific parameters
         if stop_criterion == Criterion.TARGET_REWARD:
@@ -86,13 +93,14 @@ class StopCondition:
 
     def reset(self) -> None:
         """
-        Reset the patience counter.
+        Reset the patience counter and the time limit's clock.
 
         Call at the start of each environment's training run, so an env does not
         inherit a partially filled counter from the previous one.
         """
 
         self._counter = 0
+        self._start = time.monotonic()
 
 
     def should_stop(
@@ -119,6 +127,8 @@ class StopCondition:
 
         if current_step >= self.max_time_steps:
             return True, f"Reached max_time_steps = {self.max_time_steps}"
+        if self.max_hours is not None and time.monotonic() - self._start >= self.max_hours * 3600.0:
+            return True, f"Reached the time limit of {self.max_hours:g} hours"
 
         if self.stop_criterion == Criterion.TARGET_REWARD:
             if mean_reward is None:
@@ -174,4 +184,6 @@ class StopCondition:
             Criterion.AUTO_CONVERGE: "automatic convergence detection (not implemented)",
         }.get(self.stop_criterion)
 
-        return base if self.stop_criterion == Criterion.NBR_POLICY_UPDATES else f"{base} (max steps: {self.max_time_steps})"
+        if self.stop_criterion != Criterion.NBR_POLICY_UPDATES:
+            base = f"{base} (max steps: {self.max_time_steps})"
+        return base if self.max_hours is None else f"{base}, at most {self.max_hours:g} hours"

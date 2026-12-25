@@ -63,6 +63,7 @@ class _DummyAirSimEnv(_DummyEnv):
     """
 
     type_name = "AirSimEnv"
+    policy_settings = {"time_step": 2.0}
 
 
 def test_learn_reraises_keyboard_interrupt_and_skips_final_checkpoint(tmp_path, monkeypatch):
@@ -155,6 +156,7 @@ def test_learn_raises_after_repeated_untrainable_airsim_batches(tmp_path, monkey
 
     with pytest.raises(RuntimeError, match="untrainable rollout batches"):
         agent.learn(stop_condition=StopCondition(max_time_steps=10))
+    assert agent.policy.env_settings == {"time_step": 2.0}   # saved with the policy, for inference
 
 
 def test_single_ppo_agent_can_be_instantiated_without_profile(tmp_path):

@@ -2,7 +2,7 @@
 AirSim entry point for training and visualization, driven by the AirSim runtime settings.
 
 - Training: AirSimEnv via train_airsim.run_training.
-- Visualization: framework-model replay, AirSimEnv inference, or the generic Trainer.visualize.
+- Visualization: framework-model replay (model_visualise), else AirSimEnv inference.
 
 Run directly (`python -m fw.main_with_airsim`) or via delegation from `fw.main` when
 env_type is "AirSimEnv".
@@ -77,13 +77,7 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
     )
     from fw.common.tools.config_utils import get_validated_bool
     from fw.common.tools.path_utils import resolve_path_relative_to_src
-    from fw.configuration.env_factory import (
-        airsim_env_name,
-    )
-    from fw.configuration.config import get_config_parameters
-    from fw.configuration.profile_applier import apply_profile
-    from fw.configuration.config_profile import ProfileRegistry
-    from airsim.train.train_airsim import TRAINING_SPEED_PROFILES
+    from airsim.train.train_airsim import _resolve_effective_training_settings
 
     runtime_settings = get_default_runtime_settings()
 
@@ -93,33 +87,9 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
         logger.warning("Could not load runtime settings (%s). Using built-in defaults.", exc)
 
     visualization_cfg = runtime_settings.get("visualization", {}) if isinstance(runtime_settings, dict) else {}
-    training_cfg = runtime_settings.get("training", {}) if isinstance(runtime_settings, dict) else {}
     airsim_runtime_cfg = runtime_settings.get("airsim", {}) if isinstance(runtime_settings, dict) else {}
 
-    profile_name = str(training_cfg.get("speed_profile", "custom")).strip().lower()
-    effective_training_cfg = dict(training_cfg)
-    if profile_name in TRAINING_SPEED_PROFILES:
-        effective_training_cfg.update(TRAINING_SPEED_PROFILES[profile_name])
-        logger.info("Training speed profile: %s", profile_name)
-    elif profile_name != "custom":
-        logger.warning(
-            "Unknown training.speed_profile '%s'. Using explicit training settings.",
-            profile_name,
-        )
-    if get_validated_bool(effective_training_cfg, "use_pause_stepping", False) and get_validated_bool(
-        effective_training_cfg, "use_sim_time_stepping", False
-    ):
-        effective_training_cfg["time_step"] = float(
-            effective_training_cfg.get(
-                "sim_time_per_action",
-                effective_training_cfg.get("time_step", 0.1),
-            )
-        )
-        logger.info(
-            "MDP step: %.3fs simulated time per RL action",
-            float(effective_training_cfg['time_step']),
-        )
-
+    _, _, effective_training_cfg = _resolve_effective_training_settings(runtime_settings)
     if get_validated_bool(effective_training_cfg, "use_pause_stepping", False):
         if get_validated_bool(effective_training_cfg, "use_sim_time_stepping", False):
             logger.info(
@@ -158,25 +128,18 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
                 _own_file_handler = _new_file_handler
                 logger.info("Log file renamed to: %s", _log_file_path)
 
-    def _run_airsim_visualization_from_runtime() -> bool:
+    def _run_airsim_visualization_from_runtime() -> None:
         """
-        Run the AirSim visualizer selected in the runtime settings.
-
-        Returns:
-            True if a dedicated runner was executed, False if the caller should use
-            the generic trainer.visualize path.
+        Replay a framework model in UE5 if model_visualise is set, else run the trained
+        AirSimEnv policy.
         """
 
         model_visualise = get_validated_bool(visualization_cfg, "model_visualise", False)
         inference_visualise = get_validated_bool(visualization_cfg, "inference_visualise", False)
 
-        if not (model_visualise or inference_visualise):
-            return False
-
         if model_visualise and inference_visualise:
             logger.warning("Both model_visualise and inference_visualise are true. "
                             "Running model_visualise and skipping inference_visualise.")
-            inference_visualise = False
 
         ip = airsim_runtime_cfg.get("ip", "")
         port = int(airsim_runtime_cfg.get("port", 41451))
@@ -230,38 +193,17 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
                 startup_settle_s=float(visualization_cfg.get("startup_settle_s", 0.4)),
                 verbose=get_validated_bool(visualization_cfg, "verbose", _verbose_airsim),
             )
-            return True
+            return
 
-        if inference_visualise:
-            import airsim.inference.run_inference as run_inference_module
+        from airsim.train.train_airsim import run_visualization
 
-            logging.getLogger("airsim").setLevel(_airsim_log_level)
-            run_inference_module.run_inference(
-                model_path=str(resolve_path_relative_to_src(str(visualization_cfg.get("inference_model_path", "models/AirSimEnv_PPO_policy.zip")), _SRC_DIR)),
-                ip=ip,
-                port=port,
-                max_steps=max_steps,
-                num_episodes=episodes,
-                device=device,
-                draw_calibration_reference=draw_ref,
-                verbose=get_validated_bool(visualization_cfg, "verbose", _verbose_airsim),
-            )
-            return True
-
-        return False
-
-    def _is_airsim_selected(env_wrappers) -> bool:
-        """
-        True if any of the environment wrappers (with `gym_env`) wraps an AirSimEnv.
-        """
-
-        return any(getattr(env.gym_env, "type_name", "") == airsim_env_name for env in env_wrappers)
+        logging.getLogger("airsim").setLevel(_airsim_log_level)
+        run_visualization(runtime_settings, verbose=_verbose_airsim)
 
     if action == "visualize":
         try:
-            if _run_airsim_visualization_from_runtime():
-                raise SystemExit(0)
-            # No dedicated visualizer selected: fall through to trainer.visualize below.
+            _run_airsim_visualization_from_runtime()
+            raise SystemExit(0)
         except ConnectionError as exc:
             print(f"[main_with_airsim] {exc}")
             print(
@@ -285,114 +227,3 @@ if __name__ == "__main__" or __name__ == "fw.main_with_airsim":
             logger.info("Training metrics: %s", metrics)
 
         raise SystemExit(0)
-
-    # --- Generic Trainer.visualize path (visualize without model/inference_visualise) ---
-    from fw.scheduling.trainer import Trainer
-    from fw.configuration.config import PPO_POLICY_NAME
-    from fw.configuration.env_factory import (
-        get as get_environment,
-        initialize_all_environments,
-    )
-    from airsim.config.airsim_config import get_airsim_config, AirSimConfig
-
-    initialize_all_environments()
-
-    is_training = action == "train"
-    airsim_env_cfg = dict(airsim_runtime_cfg)
-    effective_max_steps = (
-        int(effective_training_cfg.get("max_steps", 14000))
-        if is_training
-        else int(visualization_cfg.get("max_steps", 14000))
-    )
-    effective_simulation_speed = (
-        float(effective_training_cfg.get("simulation_speed", airsim_runtime_cfg.get("simulation_speed", 1.0)))
-        if is_training
-        else float(airsim_runtime_cfg.get("simulation_speed", 1.0))
-    )
-    airsim_env_cfg.update({
-        "training_mode": is_training,
-        "draw_calibration_reference": get_validated_bool(
-            effective_training_cfg,
-            "draw_calibration_reference",
-            get_validated_bool(visualization_cfg, "draw_calibration_reference", True),
-        ),
-        "no_rendering_mode": get_validated_bool(effective_training_cfg, "no_rendering_mode", False),
-        "load_world_on_start": effective_training_cfg.get("load_world_on_start", None),
-        "capture_live_start_pose": effective_training_cfg.get("capture_live_start_pose", None),
-        "episode_log_path": str(effective_training_cfg.get("episode_log_path", "")),
-        "normalize_reward": get_validated_bool(effective_training_cfg, "normalize_reward", True),
-        "reward_normalization_scale": float(
-            effective_training_cfg.get("reward_normalization_scale", 5.0)
-        ),
-        "reset_mode": str(effective_training_cfg.get("reset_mode", "rewind_pose")),
-        "progress_log_interval_steps": int(effective_training_cfg.get("progress_log_interval_steps", 0)),
-        "log_pause_watchdog_warnings": get_validated_bool(effective_training_cfg, "log_pause_watchdog_warnings", False),
-        "use_sim_time_stepping": get_validated_bool(effective_training_cfg, "use_sim_time_stepping", False),
-        "sim_time_per_action": float(effective_training_cfg.get("sim_time_per_action", effective_training_cfg.get("time_step", 0.1))),
-        "use_pause_stepping": get_validated_bool(effective_training_cfg, "use_pause_stepping", is_training),
-        "simulation_speed": effective_simulation_speed,
-        "max_steps": effective_max_steps,
-        "frames_per_step": int(effective_training_cfg.get("frames_per_step", 8)),
-        "time_step": float(effective_training_cfg.get("time_step", 0.1)),
-        "physics_update_timeout": float(effective_training_cfg.get("physics_update_timeout", 1.0)),
-        "state_poll_interval": float(effective_training_cfg.get("state_poll_interval", 0.005)),
-        "guidance_assist_enabled": get_validated_bool(effective_training_cfg, "guidance_assist_enabled", False),
-        "guidance_residual_steering_scale": float(
-            effective_training_cfg.get("guidance_residual_steering_scale", 0.50)
-        ),
-        "guidance_residual_throttle_scale": float(
-            effective_training_cfg.get("guidance_residual_throttle_scale", 0.60)
-        ),
-        "control_interface": str(effective_training_cfg.get("control_interface", "car_physics")),
-        "observation_profile": str(
-            effective_training_cfg.get("observation_profile", "ppo_route_relative_car")
-        ),
-    })
-    if "latency_warning_threshold" in effective_training_cfg:
-        airsim_env_cfg["latency_warning_threshold"] = float(effective_training_cfg["latency_warning_threshold"])
-    envs = [get_environment(airsim_env_name, configuration=airsim_env_cfg)]
-
-    # When delegated from fw.main, stop if env_factory fell back to a non-AirSim env
-    # (e.g. PySimEnv), to avoid running that env twice.
-    if _action_was_explicit and not _is_airsim_selected(envs):
-        logger.warning(
-            "AirSimEnv requested via fw.main, but UE5 is unavailable and "
-            "env_factory returned a fallback env. Skipping this AirSim step."
-        )
-        raise SystemExit(1)
-
-    # Apply the configured profile and create the Trainer.
-    _airsim_fw_config = get_config_parameters()
-    _airsim_profile_name = _airsim_fw_config.get("profile", "default_airsim_profile")
-    _airsim_profile = ProfileRegistry.get(_airsim_profile_name)
-    _airsim_profile.validate()
-
-    for _airsim_env_wrapper in envs:
-        apply_profile(_airsim_profile, env=_airsim_env_wrapper.gym_env)
-        _airsim_sim = (
-            getattr(_airsim_env_wrapper.gym_env, "phys_sim", None)
-            or getattr(_airsim_env_wrapper.gym_env, "_phys_sim", None)
-        )
-        if _airsim_sim is not None:
-            apply_profile(_airsim_profile, simulator=_airsim_sim)
-
-    trainer = Trainer(PPO_POLICY_NAME, envs, _airsim_profile, "SimpleScheduler")
-
-    # Optional AirSim bridge to mirror a non-AirSim env in UE5.
-    airsim_cfg = get_airsim_config()
-    airsim_bridge = None
-    if get_validated_bool(airsim_cfg, "use_airsim", False) and not _is_airsim_selected(envs):
-        from airsim.communication.airsim_bridge import AirSimBridge
-        bridge_cfg = AirSimConfig(
-            ip=airsim_cfg.get("ip", ""),
-            port=airsim_cfg.get("port", 41451)
-        )
-        temp_bridge = AirSimBridge(bridge_cfg)
-        if temp_bridge.is_connected:
-            airsim_bridge = temp_bridge
-            logging.getLogger("airsim").setLevel(_airsim_log_level)
-        else:
-            logger.warning("AirSim bridge not connected - running without.")
-    elif _is_airsim_selected(envs):
-        logging.getLogger("airsim").setLevel(_airsim_log_level)
-    trainer.visualize(envs, airsim_bridge=airsim_bridge)

@@ -4,6 +4,8 @@ Tests for the standalone AirSim training entry point helpers.
 
 from __future__ import annotations
 
+import pytest
+
 from pathlib import Path
 
 
@@ -114,38 +116,38 @@ def test_build_training_env_config_uses_runtime_settings(tmp_path):
     assert Path(config["episode_log_path"]).as_posix().endswith(expected_suffix.as_posix())
 
 
-def test_build_visualize_env_config_uses_runtime_settings():
+def test_run_visualization_runs_the_trained_policy_live(monkeypatch):
     """
-    Visualization env config is built from the runtime settings.
+    The AirSimEnv policy runs with the visualization settings, and no longer than
+    training.max_steps.
     """
 
-    from airsim.train.train_airsim import _build_visualize_env_config
+    import airsim.inference.run_inference as run_inference_module
+    from airsim.train.train_airsim import run_visualization
 
-    runtime_settings = {
-        "visualization": {
-            "draw_calibration_reference": False,
-            "max_steps": 4321,
-        },
-        "airsim": {
-            "use_airsim": True,
-            "ip": "10.0.0.2",
-            "port": 5000,
-            "save_slot": "visual_slot",
-        },
-    }
+    called = {}
+    monkeypatch.setattr(run_inference_module, "run_inference", lambda **kwargs: called.update(kwargs))
+    run_visualization({
+        "training": {"max_steps": 3000},
+        "visualization": {"draw_calibration_reference": False, "max_steps": 60000, "episodes": 2,
+                          "inference_model_path": "models/Some_AirSimEnv_policy.zip"},
+        "airsim": {"ip": "10.0.0.2", "port": 5000},
+    })
+    assert Path(called["model_path"]).name == "Some_AirSimEnv_policy.zip"
+    assert (called["ip"], called["port"]) == ("10.0.0.2", 5000)
+    assert (called["max_steps"], called["num_episodes"]) == (3000, 2)
+    assert called["draw_calibration_reference"] is False
 
-    config = _build_visualize_env_config(runtime_settings)
 
-    assert config["training_mode"] is False
-    assert config["use_pause_stepping"] is False
-    assert config["draw_calibration_reference"] is False
-    assert config["simulation_speed"] == 1.0
-    assert config["max_steps"] == 4321
-    assert config["ip"] == "10.0.0.2"
-    assert config["port"] == 5000
-    assert config["save_slot"] == "visual_slot"
-    assert config["load_world_on_start"] is True
-    assert config["capture_live_start_pose"] is False
+def test_unknown_speed_profile_is_refused():
+    """
+    A removed or misspelled profile does not silently fall back to other settings.
+    """
+
+    from airsim.train.train_airsim import _build_training_env_config
+
+    with pytest.raises(ValueError, match="turbo"):
+        _build_training_env_config({"training": {"speed_profile": "turbo"}})
 
 
 def test_build_training_env_config_defaults_to_direct_policy_control():
@@ -170,6 +172,19 @@ def test_build_training_env_config_defaults_to_direct_policy_control():
     assert config["max_steering_rate_per_second"] == 3.2
 
 
+def test_speed_profiles_with_timed_steps_stay_below_the_ue5_clock_limit():
+    """
+    Above the limit UE5's clock is stuck, so a timed step never ends.
+    """
+
+    from airsim.train.train_airsim import TRAINING_SPEED_PROFILES
+    from airsim.communication.airsim_bridge import max_ue5_clock_speed
+
+    for name, profile in TRAINING_SPEED_PROFILES.items():
+        if profile.get("use_sim_time_stepping"):
+            assert profile["simulation_speed"] < max_ue5_clock_speed(), name
+
+
 def test_build_training_env_config_applies_speed_profile_defaults():
     """
     Named speed profiles set their training defaults.
@@ -186,11 +201,11 @@ def test_build_training_env_config_applies_speed_profile_defaults():
         }
     )
 
-    assert config["simulation_speed"] == 20.0
+    assert config["simulation_speed"] == 10.0
     assert config["use_pause_stepping"] is True
     assert config["use_sim_time_stepping"] is True
-    assert config["sim_time_per_action"] == 0.05
-    assert config["time_step"] == 0.05
+    assert config["sim_time_per_action"] == 2.0
+    assert config["time_step"] == 2.0
     assert config["frames_per_step"] == 8
     assert config["physics_update_timeout"] == 1.2
     assert config["state_poll_interval"] == 0.003
@@ -234,3 +249,64 @@ def test_get_runtime_settings_falls_back_to_defaults_for_invalid_json(tmp_path, 
 
     assert runtime["training"]["max_steps"] == airsim_config.get_default_runtime_settings()["training"]["max_steps"]
     assert runtime["airsim"]["save_slot"] == airsim_config.DEFAULT_AIRSIM_SAVE_SLOT
+
+
+def test_steering_settings_reach_the_env_and_inference_uses_the_training_step(monkeypatch):
+    """
+    The wrapper forwards the steering settings, and a trained policy runs with the
+    training's step duration and steering dynamics.
+    """
+
+    from fw.configuration import env_factory
+    from airsim.train.train_airsim import (
+        _build_training_env_config,
+        policy_env_settings,
+    )
+
+    runtime = {"training": {"speed_profile": "safe", "steering_dynamics_enabled": False,
+                            "steering_smoothing_alpha": 0.1, "max_steering_rate_per_second": 0.5}}
+    captured = {}
+
+    class _Env:
+        """
+        AirSimEnv stand-in.
+        """
+
+        def __init__(self, **kwargs):
+            """
+            Keep the arguments.
+            """
+
+            captured.update(kwargs)
+
+    monkeypatch.setattr(env_factory, "AirSimEnv", _Env)
+    env_factory.AirSimEnvironment("AirSimEnv", _build_training_env_config(runtime))
+    settings = policy_env_settings(runtime)
+    for source in (captured, settings):
+        assert source["steering_dynamics_enabled"] is False
+        assert source["steering_smoothing_alpha"] == 0.1
+        assert source["max_steering_rate_per_second"] == 0.5
+        assert source["time_step"] == 2.0
+
+
+def test_training_stops_at_the_time_limit(monkeypatch):
+    """
+    max_training_hours ends the training after the first policy update past it; 0 or
+    no value means no limit.
+    """
+
+    from fw.configuration import stop_condition as module
+    from airsim.train.train_airsim import _build_training_stop_condition
+
+    now = [100.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    limited = _build_training_stop_condition({"training": {"max_policy_updates": 400, "max_training_hours": 14.0}})
+    unlimited = _build_training_stop_condition({"training": {"max_policy_updates": 400, "max_training_hours": 0}})
+    now[0] += 13.9 * 3600
+    assert not limited.should_stop(5, 0.0, 0.0)[0]
+    now[0] += 0.2 * 3600
+    assert limited.should_stop(5, 0.0, 0.0)[0] and "14 hours" in limited.should_stop(5, 0.0, 0.0)[1]
+    assert not unlimited.should_stop(5, 0.0, 0.0)[0]
+    assert "at most 14 hours" in str(limited)
+    limited.reset()
+    assert not limited.should_stop(5, 0.0, 0.0)[0]
